@@ -180,4 +180,45 @@ class DiagramSnapshotStaleEmptyCacheTest {
         // then
         assertThat(snapshotService.loadSnapshot(DIAGRAM_ID)).isEqualTo(YjsUpdateFormat.encode(List.of(fullState)));
     }
+
+    @Test
+    @DisplayName(
+        "동시성 - 빈 DB를 읽던 loadSnapshot이 끝나기 전에 REST 교체가 캐시를 갱신해도 최종 값은 새 snapshot이다"
+    )
+    void concurrentLoadAndRestReplace_neverLeavesStaleEmpty() throws Exception {
+        // given - 로더가 "DB 비어 있음"을 읽은 채 멈춰 있는 동안 교체 경로가 DB 갱신 + 캐시 갱신을 수행한다
+        final var fullState = new byte[] { 4, 5, 6 };
+        final var expected = YjsUpdateFormat.encode(List.of(fullState));
+        final var loaderInsideRead = new java.util.concurrent.CountDownLatch(1);
+        final var releaseLoader = new java.util.concurrent.CountDownLatch(1);
+        final var reads = new java.util.concurrent.atomic.AtomicInteger();
+        when(diagramRepository.findYdocSnapshotById(DIAGRAM_ID)).thenAnswer((invocation) -> {
+            if (reads.getAndIncrement() == 0) {
+                loaderInsideRead.countDown();
+                releaseLoader.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            return Optional.empty();
+        });
+        when(diagramRepository.findContentRevisionForUpdate(DIAGRAM_ID)).thenReturn(5L);
+        when(diagramRepository.updateYdocSnapshotAndRevisionById(eq(DIAGRAM_ID), any(byte[].class), eq(5L))).thenReturn(
+            1L
+        );
+        final var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            final var loader = executor.submit(() -> snapshotService.loadSnapshot(DIAGRAM_ID));
+            assertThat(loaderInsideRead.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            final var replacer = executor.submit(() ->
+                snapshotService.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)
+            );
+            releaseLoader.countDown();
+            loader.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(replacer.get(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        } finally {
+            executor.shutdownNow();
+        }
+
+        // then - 어떤 순서로 끝나도 캐시에는 빈 값이 남지 않고 교체된 snapshot이 보인다
+        assertThat(snapshotService.getCachedSnapshot(DIAGRAM_ID)).contains(expected);
+        assertThat(snapshotService.loadSnapshot(DIAGRAM_ID)).isEqualTo(expected);
+    }
 }

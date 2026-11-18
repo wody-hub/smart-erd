@@ -22,6 +22,7 @@ import com.smarterd.domain.project.repository.ProjectRepository;
 import com.smarterd.domain.team.entity.Team;
 import com.smarterd.domain.team.entity.TeamMember;
 import com.smarterd.domain.team.entity.TeamMemberRole;
+import com.smarterd.domain.team.event.TeamMembershipChangedEvent;
 import com.smarterd.domain.team.repository.TeamMemberRepository;
 import com.smarterd.domain.team.repository.TeamRepository;
 import com.smarterd.domain.user.entity.User;
@@ -30,6 +31,7 @@ import com.smarterd.domain.user.service.AuthService;
 import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,6 +58,9 @@ public class TeamService {
 
     /** 인증 서비스 (사용자 조회) */
     private final AuthService authService;
+
+    /** 멤버십 변경 도메인 이벤트 발행기 (권한 캐시 무효화 등) */
+    private final ApplicationEventPublisher eventPublisher;
 
     /** 프로젝트 레포지토리 (팀 삭제 cascade용) */
     private final ProjectRepository projectRepository;
@@ -149,6 +154,7 @@ public class TeamService {
 
         final var member = TeamMember.builder().team(team).user(targetUser).role(request.role()).build();
         teamMemberRepository.save(Objects.requireNonNull(member));
+        eventPublisher.publishEvent(new TeamMembershipChangedEvent(team.getId()));
 
         return TeamMemberResponse.from(member);
     }
@@ -176,6 +182,7 @@ public class TeamService {
             .findByTeamAndUser(team, targetUser)
             .orElseThrow(() -> new DomainAccessDeniedException(MessageCode.ERROR_ACCESS_DENIED_NOT_MEMBER.code()));
         teamMemberRepository.delete(Objects.requireNonNull(member));
+        eventPublisher.publishEvent(new TeamMembershipChangedEvent(team.getId()));
     }
 
     /**
@@ -208,6 +215,7 @@ public class TeamService {
             .findByTeamAndUser(team, targetUser)
             .orElseThrow(() -> new DomainAccessDeniedException(MessageCode.ERROR_ACCESS_DENIED_NOT_MEMBER.code()));
         member.changeRole(request.role());
+        eventPublisher.publishEvent(new TeamMembershipChangedEvent(team.getId()));
 
         return TeamMemberResponse.from(member);
     }
@@ -298,6 +306,7 @@ public class TeamService {
         domainRepository.deleteByTeam(team);
         dictionarySetRepository.deleteByTeam(team);
         teamRepository.delete(team); // members는 orphanRemoval
+        eventPublisher.publishEvent(new TeamMembershipChangedEvent(team.getId()));
     }
 
     /**

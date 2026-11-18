@@ -6,6 +6,7 @@ import com.smarterd.domain.diagram.websocket.relay.DiagramMessageHandler;
 import com.smarterd.domain.diagram.websocket.relay.DiagramMessageTypes;
 import com.smarterd.domain.diagram.websocket.session.DiagramWriteAccessPolicy;
 import jakarta.annotation.PostConstruct;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,8 +34,8 @@ import org.springframework.stereotype.Component;
 @Slf4j
 public class DiagramWebSocketMessageDispatcher {
 
-    /** 같은 (diagramId, userId)의 거부 경고 로그 최소 간격(밀리초). */
-    private static final long DENIAL_LOG_INTERVAL_MILLIS = 30_000L;
+    /** 같은 (diagramId, userId)의 거부 경고 로그 최소 간격(나노초, 단조 시계 기준). */
+    private static final long DENIAL_LOG_INTERVAL_NANOS = Duration.ofSeconds(30).toNanos();
 
     /** 거부 경고 로그 throttle 맵이 이 크기를 넘으면 만료 항목을 정리한다. */
     private static final int DENIAL_LOG_PURGE_THRESHOLD = 1024;
@@ -43,7 +44,7 @@ public class DiagramWebSocketMessageDispatcher {
 
     private final DiagramWriteAccessPolicy writeAccessPolicy;
 
-    private final Map<String, Long> lastDenialLogMillis = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastDenialLogNanos = new ConcurrentHashMap<>();
 
     private Map<Byte, DiagramMessageHandler> messageHandlerMap = Map.of();
 
@@ -161,16 +162,16 @@ public class DiagramWebSocketMessageDispatcher {
     }
 
     private void logDenial(DiagramMessageContext context, byte messageType) {
-        final var now = System.currentTimeMillis();
+        final var now = System.nanoTime();
         final var key = context.diagramId() + ":" + context.userId();
-        final var previous = lastDenialLogMillis.get(key);
-        if (previous != null && now - previous < DENIAL_LOG_INTERVAL_MILLIS) {
+        final var previous = lastDenialLogNanos.get(key);
+        if (previous != null && now - previous < DENIAL_LOG_INTERVAL_NANOS) {
             return;
         }
-        if (lastDenialLogMillis.size() > DENIAL_LOG_PURGE_THRESHOLD) {
-            lastDenialLogMillis.values().removeIf((loggedAt) -> now - loggedAt >= DENIAL_LOG_INTERVAL_MILLIS);
+        if (lastDenialLogNanos.size() > DENIAL_LOG_PURGE_THRESHOLD) {
+            lastDenialLogNanos.values().removeIf((loggedAt) -> now - loggedAt >= DENIAL_LOG_INTERVAL_NANOS);
         }
-        lastDenialLogMillis.put(key, now);
+        lastDenialLogNanos.put(key, now);
         log.warn(
             "쓰기 권한 없는 사용자의 문서 변경 메시지를 무시 (type=0x{}, diagramId={}, userId={}, session={})",
             String.format("%02x", Byte.toUnsignedInt(messageType)),

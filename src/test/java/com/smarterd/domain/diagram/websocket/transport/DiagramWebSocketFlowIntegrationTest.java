@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -39,8 +40,11 @@ import com.smarterd.domain.diagram.websocket.relay.handler.YjsUpdateMessageHandl
 import com.smarterd.domain.diagram.websocket.room.DiagramRealtimeSessionPortAdapter;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import com.smarterd.domain.diagram.websocket.session.AuthenticatedSession;
+import com.smarterd.domain.diagram.websocket.session.CachedDiagramWriteAccessPolicy;
 import com.smarterd.domain.diagram.websocket.session.DiagramWebSocketSessionResolver;
 import com.smarterd.domain.diagram.websocket.session.DiagramWriteAccessPolicy;
+import com.smarterd.domain.diagram.websocket.session.DiagramWriteAccessResolver;
+import com.smarterd.domain.team.event.TeamMembershipChangedEvent;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.List;
@@ -491,6 +495,37 @@ class DiagramWebSocketFlowIntegrationTest {
         failing.set(false);
         send(fixture, editor, DiagramMessageTypes.MSG_YJS_UPDATE, 0x04);
         assertThat(peer.inbox()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("같은 사용자의 다중 세션 - 조회는 1회를 공유하고, 멤버십 변경 직후 모든 세션이 함께 거부된다")
+    void sameUserMultipleSessions_shareOneLookupAndAreRevokedTogether() throws Exception {
+        final var resolver = mock(DiagramWriteAccessResolver.class);
+        when(resolver.canEdit(any(), any())).thenReturn(true).thenReturn(false);
+        final var policy = new CachedDiagramWriteAccessPolicy(resolver);
+        final var fixture = createFixture(100, policy);
+        final var diagramId = 107L;
+        final var tabA = newSession("tabA", "editor", "editorLogin", "Editor", diagramId);
+        final var tabB = newSession("tabB", "editor", "editorLogin", "Editor", diagramId);
+        final var peer = newSession("peer", "peer", "peerLogin", "Peer", diagramId);
+        fixture.handler().afterConnectionEstablished(tabA.session());
+        fixture.handler().afterConnectionEstablished(tabB.session());
+        fixture.handler().afterConnectionEstablished(peer.session());
+        peer.clearInbox();
+
+        send(fixture, tabA, DiagramMessageTypes.MSG_YJS_UPDATE, 0x01);
+        send(fixture, tabB, DiagramMessageTypes.MSG_YJS_UPDATE, 0x02);
+        assertThat(messageTypes(peer.inbox())).contains(DiagramMessageTypes.MSG_YJS_UPDATE);
+        assertThat(peer.inbox()).hasSize(2);
+        verify(resolver, times(1)).canEdit(any(), any());
+        peer.clearInbox();
+
+        policy.onTeamMembershipChanged(new TeamMembershipChangedEvent(1L));
+        send(fixture, tabA, DiagramMessageTypes.MSG_YJS_UPDATE, 0x03);
+        send(fixture, tabB, DiagramMessageTypes.MSG_SYNC_STEP2, 0x04);
+
+        assertThat(peer.inbox()).isEmpty();
+        verify(resolver, times(2)).canEdit(any(), any());
     }
 
     private void requestSnapshot(Fixture fixture, SessionProbe requester) throws Exception {
