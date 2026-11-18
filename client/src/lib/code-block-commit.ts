@@ -44,6 +44,11 @@ export interface BoundBlockIds {
 /** 사용자 편집 이력에서 확인한 구조 변경은 텍스트 유사도보다 우선한다. */
 export type BlockEditKind = 'field' | 'block-paste' | 'duplicate' | 'replace-lines' | 'reorder';
 
+/** 미등록 이름을 보류할 때 커밋 거절 사유로 노출하는 값. */
+export const UNKNOWN_TERM_REASON = 'unknown-term';
+/** 파서가 미등록 논리명에 부여하는 진단 키. */
+const UNKNOWN_TERM_DIAGNOSTIC_KEY = 'erd.dsl.error.unknownTerm';
+
 const tableFields: CodeBlockTableField[] = ['label', 'logicalTableName'];
 const columnFields: CodeBlockColumnField[] = ['name', 'logicalName', 'type', 'pk', 'nullable'];
 
@@ -68,6 +73,52 @@ function snapshotDictionary(snapshot: ProjectionSnapshot): DslDictionary {
     ),
     domainById: new Map(snapshot.dictionary.domains.map((domain) => [domain.id, domain as Domain])),
   };
+}
+/**
+ * 엄격한 단어 조합 판정용 사전을 만든다. 명시 사전이 없으면 스냅샷의 단어로 인덱스를 만들고,
+ * 단어가 없으면 모든 새 이름이 미등록으로 판정된다(닫힌 방향).
+ */
+function registrationDictionary(
+  snapshot: ProjectionSnapshot,
+  explicit: DslDictionary | undefined,
+): DslDictionary {
+  if (explicit) return explicit;
+  return {
+    ...snapshotDictionary(snapshot),
+    wordMatchIndex: buildWordMatchIndex(snapshot.dictionary.words ?? []),
+  };
+}
+/**
+ * 이번 편집이 바꾼 이름(패치 대상)에 한해 미등록 진단을 모은다.
+ * 편집 전부터 있던 미등록 이름(레거시 데이터)은 패치가 없으므로 근거가 되지 않는다.
+ */
+function unknownChangedNames(
+  edited: string,
+  dictionary: DslDictionary,
+  syntax: NonNullable<DslBlockParseResult['syntax']>,
+  columnIds: string[],
+  patches: CodeBlockFieldPatch[],
+): DslError[] {
+  const tableChanged = patches.some(
+    (patch) =>
+      patch.target === 'table' && (patch.field === 'label' || patch.field === 'logicalTableName'),
+  );
+  const changedColumnIds = new Set(
+    patches.flatMap((patch) =>
+      patch.target === 'column' && (patch.field === 'name' || patch.field === 'logicalName')
+        ? [patch.columnId]
+        : [],
+    ),
+  );
+  if (!tableChanged && !changedColumnIds.size) return [];
+  const strict = parseDslBlock(edited, dictionary, { unknownTermSeverity: 'warning' });
+  return strict.diagnostics
+    .filter((diagnostic) => diagnostic.messageKey === UNKNOWN_TERM_DIAGNOSTIC_KEY)
+    .filter((diagnostic) => {
+      const index = syntax.columns.findIndex((column) => column.line === diagnostic.line);
+      return index < 0 ? tableChanged : changedColumnIds.has(columnIds[index]);
+    })
+    .map((diagnostic) => ({ ...diagnostic, severity: 'error' as const }));
 }
 /** sidecar만 주어진 경우 이름·컬럼 순서 기준 텍스트를 복원한다. */
 function asBlock(base: TableBlock | BlockMetadata): BlockCommitBase {
@@ -193,6 +244,22 @@ export function bindBlockIds(
   return { status: 'bound', tableId: block.tableId, parsed, original };
 }
 
+/**
+ * 미등록 이름 보류의 마커·안내에 쓸 오류 진단을 고른다. 경고로 낮춘 파서 진단은 제외한다.
+ * @param failure 커밋 거절 결과
+ * @returns 보류 사유가 미등록 이름이면 해당 진단, 아니면 빈 배열
+ */
+export function unknownTermDiagnostics(
+  failure: Pick<BlockCommitFailure, 'reasons' | 'diagnostics'>,
+) {
+  return failure.reasons.includes(UNKNOWN_TERM_REASON)
+    ? failure.diagnostics.filter(
+        (diagnostic) =>
+          diagnostic.messageKey === UNKNOWN_TERM_DIAGNOSTIC_KEY && diagnostic.severity === 'error',
+      )
+    : [];
+}
+
 /** 패치 주소를 구분 문자와 무관한 안정 키로 만든다. */
 function fieldKey(target: 'table' | 'column', id: string, field: string): string {
   return JSON.stringify([target, id, field]);
@@ -245,6 +312,11 @@ export interface ComputeBlockCommitInput {
   commitId: string;
   dictionary?: DslDictionary;
   editKind?: BlockEditKind;
+  /**
+   * 이번 편집이 바꾼 이름이 단어사전(모든 토큰)과 용어에 등록돼 있는지 확인한다. 기본값은 true.
+   * 원격 재기준화처럼 커밋하지 않는 계산은 false로 끈다.
+   */
+  enforceRegisteredNames?: boolean;
 }
 /** 현재 문서의 관측 충돌. 적용 전 UI 선택이 필요하며 커밋은 반환하지 않는다. */
 export interface BlockFieldConflict {
@@ -397,6 +469,22 @@ export function computeBlockCommit(
       if (patch.baseValue !== patch.nextValue) patches.push(patch);
     }
   }
+  // 파싱은 경고로 유지해 블록 범위·ID 결합을 보존하고, 새로 바꾼 이름의 미등록 여부는 커밋 단계에서 보류한다.
+  if (input.enforceRegisteredNames !== false) {
+    const unknown = unknownChangedNames(
+      edited,
+      registrationDictionary(currentSnapshot, input.dictionary),
+      syntax,
+      base.metadata.columnIds,
+      patches,
+    );
+    if (unknown.length)
+      return {
+        status: 'invalid',
+        reasons: [UNKNOWN_TERM_REASON],
+        diagnostics: [...parsed.diagnostics, ...unknown],
+      };
+  }
   const conflicts: BlockFieldConflict[] = [];
   for (const patch of patches) {
     const value = readValue(currentMetadata, patch)!;
@@ -544,6 +632,8 @@ export function mergeRemoteIntoLocalEdit({
     dictionaryFingerprint: base.dictionaryFingerprint ?? '',
     commitId: '',
     dictionary,
+    // 재기준화는 값 병합만 다루며 이름 등록 정책은 커밋 시점에 적용한다.
+    enforceRegisteredNames: false,
   });
   if (!('kind' in commit)) return commit;
   const bound = bindBlockIds(bindingBase, edited, dictionary);

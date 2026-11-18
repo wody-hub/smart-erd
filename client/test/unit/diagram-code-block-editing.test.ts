@@ -5,6 +5,7 @@ import {
   type CodeBlockEditingOptions,
 } from '../../src/lib/diagram-code-block-editing.js';
 import { generateTableBlock, type ProjectionSnapshot } from '../../src/lib/dsl-block-projection.js';
+import { registeredNameDictionary } from '../helpers/registered-dictionary.js';
 import type {
   CodeBlockCommit,
   CodeBlockCommitResult,
@@ -446,5 +447,39 @@ test('duplicate recovery still reports a same-field conflict against current aut
   h.controller.resolve('t', 'mine');
   assert.equal(h.commits.length, 1);
   assert.equal(h.controller.get('t')!.state.status, 'CLEAN');
+  h.controller.dispose();
+});
+
+test('unregistered new name is held with zero writes and local text; registration re-validates automatically', () => {
+  const h = harness();
+  const edited = h.block.text.replace('value ::INT', '신규 코드 ::INT');
+  h.edit(edited);
+  h.tick(6000);
+  const block = h.controller.get('t')!;
+  assert.equal(h.commits.length, 0, 'strict policy: no commit while the name is unregistered');
+  assert.equal(block.state.status, 'INVALID');
+  assert.deepEqual(block.failure?.reasons, ['unknown-term']);
+  assert.equal(h.visible(), edited, 'local text is preserved');
+  assert.equal(h.snapshot.nodes[0].data.columns[0].name, 'value', 'ERD keeps the last valid state');
+  // 단어·용어 등록 = 사전 버전 변경. 호출자는 revalidateUnknownTerms로 알린다.
+  h.tick(1000);
+  assert.equal(h.commits.length, 0, 'still held without a dictionary change');
+  h.snapshot.dictionary = registeredNameDictionary(['신규 코드']);
+  h.controller.revalidateUnknownTerms();
+  h.tick(1000);
+  assert.equal(h.commits.length, 1);
+  assert.equal(h.controller.get('t')?.state.status, 'CLEAN');
+  assert.equal(h.controller.get('t')?.failure, undefined);
+  h.controller.dispose();
+});
+test('re-validation keeps a still-unregistered block held and ignores non unknown-term blocks', () => {
+  const h = harness();
+  h.edit(h.block.text.replace('value ::INT', '미등록 ::INT'));
+  h.tick(6000);
+  h.snapshot.dictionary = registeredNameDictionary(['다른 이름']);
+  h.controller.revalidateUnknownTerms();
+  h.tick(6000);
+  assert.equal(h.commits.length, 0);
+  assert.deepEqual(h.controller.get('t')?.failure?.reasons, ['unknown-term']);
   h.controller.dispose();
 });

@@ -7,6 +7,7 @@ import {
   type BlockCommitConflictFailure,
   type BlockEditKind,
   type BlockFieldConflict,
+  UNKNOWN_TERM_REASON,
 } from './code-block-commit.js';
 import {
   createBlockCommitState,
@@ -474,6 +475,21 @@ export class CodeBlockEditingController {
     block.state.dirtySince ??= this.options.now();
     this.fail(id, { status: 'unsupported', reasons: ['structure-changed'], diagnostics: [] });
     this.options.changed(id);
+  }
+  /**
+   * 사전(단어·용어) 버전이 바뀌면 미등록 이름으로 보류된 블록만 최신 사전으로 다시 검증한다.
+   * 로컬 텍스트는 건드리지 않으며, 여전히 미등록이면 같은 보류 상태로 돌아온다.
+   * @returns 없음
+   */
+  revalidateUnknownTerms(): void {
+    for (const [id, block] of this.blocks) {
+      if (!block.failure?.reasons.includes(UNKNOWN_TERM_REASON)) continue;
+      if (block.state.dirtySince === undefined || block.state.inFlightVersion !== undefined)
+        continue;
+      block.base = { ...block.base, dictionaryFingerprint: this.options.fingerprint() };
+      block.failure = undefined;
+      this.dispatch(id, { type: 'readiness', ready: this.ready, now: this.options.now() });
+    }
   }
   /**
    * 마운트 해제 시 늦은 응답과 모든 타이머를 무효화한다.

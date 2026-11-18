@@ -10,6 +10,7 @@ import {
   ownCommitEchoPatchIndexes,
 } from '../../src/lib/code-block-commit.js';
 import type { CodeBlockCommit } from '../../src/lib/code-block-commit-contract.js';
+import { registeredNameDictionary } from '../helpers/registered-dictionary.js';
 
 /** 안정 ID·관계 속성을 가진 스냅샷을 만든다. */
 export function fixture(): ProjectionSnapshot {
@@ -65,6 +66,7 @@ for (const [base, local, current, expected] of [
 test('rename binds stable IDs and emits zero structural/edge operations', () => {
   const snapshot = fixture(),
     block = generateTableBlock('t', snapshot);
+  snapshot.dictionary = registeredNameDictionary(['새이름😀']);
   const text = block.text.replace('첫째 ::INT', '새이름😀 ::BIGINT');
   const bound = bindBlockIds(block, text);
   assert.equal(bound.status, 'bound');
@@ -162,6 +164,7 @@ test('remote-only fields update base without rewriting text or emitting stale va
     block = generateTableBlock('t', snapshot),
     text = block.text.replace('첫째 ::INT', '로컬😀 ::INT');
   const remote = structuredClone(snapshot);
+  remote.dictionary = registeredNameDictionary(['로컬😀']);
   remote.nodes[0].data.columns[0].type = 'BIGINT';
   const merged = mergeRemoteIntoLocalEdit({
     base: block,
@@ -425,6 +428,7 @@ for (const label of ['occupied', '기존논리명'])
       id: 'other',
       data: { label: 'occupied', logicalTableName: '기존논리명', columns: [] },
     });
+    snapshot.dictionary = registeredNameDictionary([label]);
     const base = generateTableBlock('t', snapshot);
     const result = computeBlockCommit({
       base,

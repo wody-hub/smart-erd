@@ -1,10 +1,12 @@
 import type { Column, ERDEdge, TableNodeData } from '../types/erd.js';
-import type { Domain, Term } from '../types/dictionary.js';
+import type { Domain, Term, Word } from '../types/dictionary.js';
 
 /** 함수·Y.Doc 없이 전달하는 사전 뷰. 추가 속성도 변경 감지에 사용한다. */
 export interface ProjectionDictionary {
   terms: (Pick<Term, 'id' | 'logicalName'> & Partial<Term>)[];
   domains: (Pick<Domain, 'id' | 'logicalName'> & Partial<Domain>)[];
+  /** 단어 목록. 엄격한 단어 조합(미등록 이름 보류) 판정에 쓰며, 없으면 모든 새 이름을 미등록으로 본다. */
+  words?: Word[];
 }
 
 /** 위치·선택 상태에 의존하지 않는 동기 읽기 결과. 호출 중 입력을 변경하지 않는다. */

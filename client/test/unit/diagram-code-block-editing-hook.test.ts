@@ -11,7 +11,7 @@ import type { editor } from 'monaco-editor';
 import type { TFunction } from 'i18next';
 import type { useDiagramCodeBlockEditing } from '../../src/collaboration/channel/diagram/use-diagram-code-block-editing.js';
 import type { DiagramCodeProjectionPatch } from '../../src/collaboration/channel/diagram/diagram-code-projection-state.js';
-import { bindBlockIds } from '../../src/lib/code-block-commit.js';
+import { bindBlockIds, unknownTermDiagnostics } from '../../src/lib/code-block-commit.js';
 import { CodeBlockEditingController } from '../../src/lib/diagram-code-block-editing.js';
 import * as projectionModel from '../../src/lib/dsl-live-projection-model.js';
 import * as editingModel from '../../src/lib/dsl-editable-projection-model.js';
@@ -22,6 +22,7 @@ import {
 } from '../../src/lib/dsl-block-projection.js';
 import type { CodeBlockCommit } from '../../src/lib/code-block-commit-contract.js';
 import { sourceHookHarness } from '../helpers/source-hook-harness.js';
+import { registeredNameDictionary } from '../helpers/registered-dictionary.js';
 import { createProjectionMonacoModel } from '../helpers/projection-monaco-model.js';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
@@ -97,7 +98,7 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
         useDiagramErdCodeBlockActions: () => ({ commitCodeBlock }),
       },
       'use-diagram-command-feedback': { useDiagramRejectedCommandToast: () => () => {} },
-      'code-block-commit': { bindBlockIds },
+      'code-block-commit': { bindBlockIds, unknownTermDiagnostics },
       'code-block-recovery-session': {
         ...recoverySession,
         browserRecoveryJournal: () => journal,
@@ -392,6 +393,30 @@ test('hook: dirty remote change keeps text/cursor and patches a clean preceding 
       h.state().blocks.find((block) => block.base.tableId === 'b')?.state.status,
       'BLOCKED',
     );
+  } finally {
+    h.close();
+  }
+});
+test('hook: unregistered new name is held with a named marker, zero writes, and clears after registration', async () => {
+  const h = await mounted();
+  try {
+    h.edit('value_b ::INT', '없는단어 ::INT');
+    h.tick(6000);
+    assert.equal(h.commits.length, 0);
+    assert.equal(
+      h.state().blocks.find((block) => block.base.tableId === 'b')?.state.status,
+      'INVALID',
+    );
+    assert.ok(h.markers().length > 0);
+    assert.ok(
+      h.markers().every((marker) => marker.message.includes('erd.unifiedEditing.unknownTerm')),
+    );
+    assert.match(h.model.getValue(), /없는단어 ::INT/);
+    Object.assign(h.doc.dictionary, registeredNameDictionary(['없는단어']));
+    h.controller().revalidateUnknownTerms();
+    h.tick(1000);
+    assert.equal(h.commits.length, 1);
+    assert.equal(h.markers().length, 0);
   } finally {
     h.close();
   }
@@ -710,6 +735,7 @@ test('hook: multiple edits inside one block avoid full text collection', async (
       reads++;
       return getValue(...args);
     };
+    Object.assign(h.doc.dictionary, registeredNameDictionary(['renamed_b']));
     h.model.applyEdits(edits);
     assert.equal(reads, 0);
     h.tick(800);

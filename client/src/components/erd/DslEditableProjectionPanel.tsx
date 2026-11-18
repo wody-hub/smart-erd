@@ -14,6 +14,7 @@ import { useErdDictionary } from '@/components/erd/ErdDictionaryContext';
 import Spinner from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { useDarkMode } from '@/hooks/useDarkMode';
+import { unknownTermDiagnostics } from '@/lib/code-block-commit';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
 
 /** 내부 플래그의 편집 전용 패널 입력. */
@@ -41,14 +42,16 @@ export default function DslEditableProjectionPanel({
 }: DslEditableProjectionPanelProps) {
   const { t } = useTranslation();
   const accountId = useAuthStore((state) => state.loginId);
-  const { terms, domains, dictionaryRevision } = useErdDictionary();
+  const { terms, domains, words, dictionaryRevision } = useErdDictionary();
+  // 지문은 투영 텍스트에 영향을 주는 용어·도메인만 담는다. 단어는 미등록 이름 판정용이라
+  // 등록되어도 편집 중 블록이 사전 변경으로 거절되지 않고, 버전 변경으로만 재검증된다.
   const dictionary = useMemo(
     () => ({
       version: dictionaryRevision,
       fingerprint: JSON.stringify({ terms, domains }),
-      dictionary: { terms, domains },
+      dictionary: { terms, domains, words },
     }),
-    [dictionaryRevision, terms, domains],
+    [dictionaryRevision, terms, domains, words],
   );
   const projection = useDiagramCodeProjection(true, runtime, dictionary);
   const hasUnappliedSharedDraft = useDiagramUnappliedSharedDraft(runtime);
@@ -146,13 +149,36 @@ export default function DslEditableProjectionPanel({
               <span>
                 {block.base.metadata.tableLogicalName || block.base.metadata.tablePhysicalName}
               </span>
-              <span>{t(`erd.unifiedEditing.${block.state.status}`)}</span>
+              <span>
+                {t(
+                  block.failure && unknownTermDiagnostics(block.failure).length > 0
+                    ? 'erd.unifiedEditing.unknownTermStatus'
+                    : `erd.unifiedEditing.${block.state.status}`,
+                )}
+              </span>
               {block.remotePending && <span>{t('erd.unifiedEditing.remotePending')}</span>}
             </div>
             {block.state.blockedReason === 'entity-removed' && (
               <p role="note">{t('erd.unifiedEditing.entityRemoved')}</p>
             )}
             {block.failure &&
+              unknownTermDiagnostics(block.failure).length > 0 &&
+              block.state.status !== 'CONFLICT' && (
+                // 단어 등록 인라인 액션(P2)은 이 안내 옆에 둔다. 진입점은 useDslEditorCompletion의 기존 단어 등록 흐름.
+                <p role="note" data-testid="dsl-block-unknown-term">
+                  {t('erd.unifiedEditing.unknownTermHold', {
+                    names: [
+                      ...new Set(
+                        unknownTermDiagnostics(block.failure).map(
+                          (diagnostic) => diagnostic.messageArgs?.name ?? '',
+                        ),
+                      ),
+                    ].join(', '),
+                  })}
+                </p>
+              )}
+            {block.failure &&
+              unknownTermDiagnostics(block.failure).length === 0 &&
               block.state.status !== 'CONFLICT' &&
               block.state.blockedReason !== 'entity-removed' && (
                 <p role="note">

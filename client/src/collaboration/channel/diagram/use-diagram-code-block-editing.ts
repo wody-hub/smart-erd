@@ -13,7 +13,7 @@ import { useDiagramRejectedCommandToast } from './use-diagram-command-feedback';
 import { useDiagramErdCodeBlockActions } from './use-diagram-erd-code-block-actions';
 import type { useDiagramCodeProjection } from './use-diagram-code-projection';
 import type { ProjectionDictionaryVersion } from '@/collaboration/plugins/erd/erd-code-projection-port';
-import { bindBlockIds } from '@/lib/code-block-commit';
+import { bindBlockIds, unknownTermDiagnostics } from '@/lib/code-block-commit';
 import { CodeBlockEditingController, type EditingBlock } from '@/lib/diagram-code-block-editing';
 import { diffProjection, type DslProjection, type TableBlock } from '@/lib/dsl-block-projection';
 import {
@@ -78,6 +78,10 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
   useEffect(() => {
     refreshRef.current?.();
   }, [input.t]);
+  /** 단어·용어가 등록되면 미등록 이름으로 보류된 블록을 최신 사전으로 자동 재검증한다. */
+  useEffect(() => {
+    controllerRef.current?.revalidateUnknownTerms();
+  }, [input.dictionary.version]);
   useEffect(() => () => cleanupRef.current?.(), []);
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -237,6 +241,24 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       const range = collections.get(block.base.tableId)?.getRange(0);
       if (!range) return [];
       const reason = block.failure.reasons[0];
+      const unknown = unknownTermDiagnostics(block.failure);
+      if (unknown.length)
+        return unknown.map((diagnostic) => {
+          const line = Math.min(model.getLineCount(), range.startLineNumber + diagnostic.line - 1);
+          return {
+            startLineNumber: line,
+            endLineNumber: line,
+            startColumn: Math.min(diagnostic.startColumn, model.getLineMaxColumn(line)),
+            endColumn: Math.min(
+              Math.max(diagnostic.endColumn, diagnostic.startColumn + 1),
+              model.getLineMaxColumn(line),
+            ),
+            severity: monaco.MarkerSeverity.Error,
+            message: latest.current.t('erd.unifiedEditing.unknownTerm', {
+              name: diagnostic.messageArgs?.name ?? '',
+            }),
+          };
+        });
       const key =
         reason === 'dictionary-linked'
           ? 'dictionaryLinked'

@@ -171,7 +171,6 @@ test.describe('unified existing-field editing @smoke', () => {
     'Requires VITE_ERD_UNIFIED_EDIT_MODE=internal and all allowlist',
   );
   for (const [name, from, to, field, expected] of [
-    ['column rename', 'value ::INT', 'changed_value ::INT', 'name', 'changed_value'],
     ['type', 'value ::INT', 'value ::TEXT', 'type', 'TEXT'],
     ['PK/NN', 'value ::INT', 'value ::INT [PK]', 'pk', true],
     ['NN', 'value ::INT', 'value ::INT [NN]', 'nullable', false],
@@ -207,35 +206,48 @@ test.describe('unified existing-field editing @smoke', () => {
         await h.close();
       }
     });
-  test('table rename and undo/redo each revert exactly one commit on both browsers', async ({
+  /** 사전에 없는 이름으로의 변경은 엄격한 단어 조합 정책에 따라 커밋하지 않고 보류한다. */
+  for (const [name, from, to] of [
+    ['column rename', 'value ::INT', 'changed_value ::INT'],
+    ['table rename', 'users', 'people'],
+  ] as const)
+    test(`${name} to an unregistered name is held with a marker and zero document changes`, async ({
+      browser,
+    }) => {
+      const h = await setup(browser);
+      try {
+        const before = await readDocument(h.owner);
+        await editPanel(h.owner, from, to);
+        await expect.poll(async () => (await readPanel(h.owner)).markers.length).toBeGreaterThan(0);
+        await expect(h.owner.getByTestId('dsl-block-status')).toHaveAttribute(
+          'data-state',
+          'INVALID',
+        );
+        await expect(h.owner.getByTestId('dsl-block-unknown-term')).toBeVisible();
+        // 초기 타이머와 max-wait를 모두 지나도 미등록 이름은 쓰지 않는다.
+        await h.owner.waitForTimeout(5200);
+        expect(await readDocument(h.owner)).toEqual(before);
+        expect(await readDocument(h.peer)).toEqual(before);
+        expect((await readPanel(h.owner)).text).toContain(to);
+      } finally {
+        await h.close();
+      }
+    });
+  test('column type edit and undo/redo each revert exactly one commit on both browsers', async ({
     browser,
   }) => {
     const h = await setup(browser);
     try {
-      await editPanel(h.owner, 'users', 'people');
-      await expect
-        .poll(
-          async () =>
-            (await readDocument(h.peer)).nodes.find((node) => node.id === 'a')?.data.label,
-        )
-        .toBe('people');
-      await expect.poll(async () => (await readPanel(h.owner)).text).toContain('Table people');
+      const columnType = async (page: Page) =>
+        (await readDocument(page)).nodes
+          .find((node) => node.id === 'a')
+          ?.data.columns.find((column) => column.id === 'value')?.type;
+      await editPanel(h.owner, 'value ::INT', 'value ::TEXT');
+      await expect.poll(() => columnType(h.peer)).toBe('TEXT');
       await h.owner.keyboard.press('Control+z');
-      for (const page of [h.owner, h.peer])
-        await expect
-          .poll(
-            async () =>
-              (await readDocument(page)).nodes.find((node) => node.id === 'a')?.data.label,
-          )
-          .toBe('users');
+      for (const page of [h.owner, h.peer]) await expect.poll(() => columnType(page)).toBe('INT');
       await h.owner.keyboard.press('Control+Shift+z');
-      for (const page of [h.owner, h.peer])
-        await expect
-          .poll(
-            async () =>
-              (await readDocument(page)).nodes.find((node) => node.id === 'a')?.data.label,
-          )
-          .toBe('people');
+      for (const page of [h.owner, h.peer]) await expect.poll(() => columnType(page)).toBe('TEXT');
     } finally {
       await h.close();
     }
@@ -262,26 +274,26 @@ test.describe('unified existing-field editing @smoke', () => {
         await h.close();
       }
     });
-  test('different blocks and different fields in the same block merge', async ({ browser }) => {
+  test('different blocks and different columns in the same block merge', async ({ browser }) => {
     const h = await setup(browser);
     try {
       await Promise.all([
-        editPanel(h.owner, 'value ::INT', 'mine ::INT'),
-        editPanel(h.peer, 'orders', 'purchases'),
+        editPanel(h.owner, 'value ::INT', 'value ::BIGINT'),
+        editPanel(h.peer, 'order_id ::BIGINT', 'order_id ::TEXT'),
       ]);
-      await expect.poll(async () => (await readPanel(h.peer)).text).toContain('mine ::INT');
-      await expect.poll(async () => (await readPanel(h.owner)).text).toContain('Table purchases');
+      await expect.poll(async () => (await readPanel(h.peer)).text).toContain('value ::BIGINT');
+      await expect.poll(async () => (await readPanel(h.owner)).text).toContain('order_id ::TEXT');
       await h.owner.evaluate(() =>
         (window.monaco as unknown as typeof Monaco).editor
           .getEditors()
           .find((item) => item.getModel()?.uri.scheme === 'erd-unified-edit')
           ?.focus(),
       );
-      await editPanel(h.owner, 'mine ::INT', 'mine ::TEXT');
-      await editPanel(h.peer, 'users', 'members');
+      await editPanel(h.owner, 'value ::BIGINT', 'value ::TEXT');
+      await editPanel(h.peer, 'user_id ::BIGINT', 'user_id ::TEXT');
       for (const page of [h.owner, h.peer]) {
-        await expect.poll(async () => (await readPanel(page)).text).toContain('mine ::TEXT');
-        await expect.poll(async () => (await readPanel(page)).text).toContain('Table members');
+        await expect.poll(async () => (await readPanel(page)).text).toContain('value ::TEXT');
+        await expect.poll(async () => (await readPanel(page)).text).toContain('user_id ::TEXT');
         await expect(page.getByTestId('dsl-block-conflict')).toHaveCount(0);
       }
     } finally {
