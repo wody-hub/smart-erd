@@ -22,6 +22,8 @@ export default defineConfig((configEnv) => {
   };
 
   return {
+    // 워크트리가 node_modules를 심볼릭 링크로 공유하면 Vite 의존성 캐시가 충돌하므로 env로 분리할 수 있게 한다.
+    cacheDir: env.VITE_CACHE_DIR || undefined,
     plugins: [react()],
     build: {
       chunkSizeWarningLimit: 7500,
