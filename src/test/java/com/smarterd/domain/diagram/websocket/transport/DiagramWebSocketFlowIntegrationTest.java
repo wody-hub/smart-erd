@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,6 +40,7 @@ import com.smarterd.domain.diagram.websocket.room.DiagramRealtimeSessionPortAdap
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import com.smarterd.domain.diagram.websocket.session.AuthenticatedSession;
 import com.smarterd.domain.diagram.websocket.session.DiagramWebSocketSessionResolver;
+import com.smarterd.domain.diagram.websocket.session.DiagramWriteAccessPolicy;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.List;
@@ -216,7 +219,9 @@ class DiagramWebSocketFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("서버 기준으로 비어 있으면 peer STEP2와 별개로 EMPTY를 보내고, 이후 데이터가 쌓이면 snapshot으로 전달한다")
+    @DisplayName(
+        "서버 기준으로 비어 있으면 peer STEP2와 별개로 EMPTY를 보내고, 이후 데이터가 쌓이면 snapshot으로 전달한다"
+    )
     void peerStep2_serverEmptyStillConfirms() throws Exception {
         final var fixture = createFixture(100);
         final var peer = newSession("peer", "u1", "login1", "User", 1L, 3);
@@ -336,6 +341,158 @@ class DiagramWebSocketFlowIntegrationTest {
         }
     }
 
+    /** userId가 "viewer"인 세션만 쓰기 권한이 없는 정책. */
+    private static final DiagramWriteAccessPolicy VIEWER_IS_READ_ONLY = (diagramId, userId) -> !"viewer".equals(userId);
+
+    private void send(Fixture fixture, SessionProbe from, int... payloadValues) throws Exception {
+        final var payload = new byte[payloadValues.length];
+        for (var i = 0; i < payloadValues.length; i++) {
+            payload[i] = (byte) payloadValues[i];
+        }
+        fixture.handler().handleBinaryMessage(from.session(), new BinaryMessage(payload));
+    }
+
+    private void send(Fixture fixture, SessionProbe from, byte[] payload) throws Exception {
+        fixture.handler().handleBinaryMessage(from.session(), new BinaryMessage(payload));
+    }
+
+    @Test
+    @DisplayName("VIEWER의 YJS_UPDATE - 다른 세션으로 relay되지 않고 누적 버퍼에도 쌓이지 않는다")
+    void viewerYjsUpdate_isNeitherRelayedNorAppended() throws Exception {
+        final var fixture = createFixture(100, VIEWER_IS_READ_ONLY);
+        final var diagramId = 101L;
+        final var viewer = newSession("sv", "viewer", "viewerLogin", "Viewer", diagramId);
+        final var editor = newSession("se", "editor", "editorLogin", "Editor", diagramId);
+        fixture.handler().afterConnectionEstablished(viewer.session());
+        fixture.handler().afterConnectionEstablished(editor.session());
+        viewer.clearInbox();
+        editor.clearInbox();
+
+        send(fixture, viewer, DiagramMessageTypes.MSG_YJS_UPDATE, 0x11, 0x22);
+
+        assertThat(editor.inbox()).isEmpty();
+        assertThat(fixture.roomManager().hasUpdates(diagramId)).isFalse();
+    }
+
+    @Test
+    @DisplayName("VIEWER의 SYNC_STEP2 - peer에게 relay되지 않는다 (peer가 Y.applyUpdate로 적용하는 경로 차단)")
+    void viewerSyncStep2_isNotRelayed() throws Exception {
+        final var fixture = createFixture(100, VIEWER_IS_READ_ONLY);
+        final var diagramId = 102L;
+        final var viewer = newSession("sv", "viewer", "viewerLogin", "Viewer", diagramId);
+        final var editor = newSession("se", "editor", "editorLogin", "Editor", diagramId);
+        fixture.handler().afterConnectionEstablished(viewer.session());
+        fixture.handler().afterConnectionEstablished(editor.session());
+        editor.clearInbox();
+
+        send(fixture, viewer, DiagramMessageTypes.MSG_SYNC_STEP2, 0x01, 0x02);
+
+        assertThat(editor.inbox()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("VIEWER의 COMPACTED_SNAPSHOT - 스냅샷 교체 유스케이스에 도달하지 않는다")
+    void viewerCompactedSnapshot_doesNotReachReplaceUseCase() throws Exception {
+        final var fixture = createFixture(100, VIEWER_IS_READ_ONLY);
+        final var diagramId = 103L;
+        final var viewer = newSession("sv", "viewer", "viewerLogin", "Viewer", diagramId);
+        fixture.handler().afterConnectionEstablished(viewer.session());
+
+        send(fixture, viewer, DiagramMessageTypes.MSG_COMPACTED_SNAPSHOT, 0x01, 0x02, 0x03);
+
+        verify(fixture.snapshotService(), never()).isCompactionInCoolDown(any());
+        verify(fixture.snapshotService(), never()).replaceSnapshot(any(), any());
+    }
+
+    @Test
+    @DisplayName("VIEWER의 읽기 전용 타입 - SYNC_STEP1/awareness relay, snapshot/presence 요청 응답이 허용된다")
+    void viewerReadOnlyTypes_areAllowed() throws Exception {
+        final var fixture = createFixture(100, VIEWER_IS_READ_ONLY);
+        final var diagramId = 104L;
+        fixture.persisted().set(YjsUpdateFormat.encode(List.of(new byte[] { 0x0A, 0x0B })));
+        final var viewer = newSession("sv", "viewer", "viewerLogin", "Viewer", diagramId, 3);
+        final var editor = newSession("se", "editor", "editorLogin", "Editor", diagramId, 3);
+        fixture.handler().afterConnectionEstablished(viewer.session());
+        fixture.handler().afterConnectionEstablished(editor.session());
+        viewer.clearInbox();
+        editor.clearInbox();
+
+        send(fixture, viewer, DiagramMessageTypes.MSG_SYNC_STEP1, 0x00);
+        final var awarenessJson = "{\"state\":{\"user\":{\"loginId\":\"viewerLogin\"}}}".getBytes();
+        final var awareness = new byte[awarenessJson.length + 1];
+        awareness[0] = DiagramMessageTypes.MSG_AWARENESS;
+        System.arraycopy(awarenessJson, 0, awareness, 1, awarenessJson.length);
+        send(fixture, viewer, awareness);
+        send(fixture, viewer, DiagramMessageTypes.MSG_SNAPSHOT_REQUEST_V2);
+        send(fixture, viewer, DiagramMessageTypes.MSG_PRESENCE_SNAPSHOT_REQUEST);
+
+        assertThat(messageTypes(editor.inbox()))
+            .contains(DiagramMessageTypes.MSG_SYNC_STEP1)
+            .contains(DiagramMessageTypes.MSG_AWARENESS);
+        assertThat(messageTypes(viewer.inbox()))
+            .contains(DiagramMessageTypes.MSG_SNAPSHOT_RESPONSE_V2)
+            .contains(DiagramMessageTypes.MSG_PRESENCE_SNAPSHOT);
+    }
+
+    @Test
+    @DisplayName("MEMBER/ADMIN - YJS_UPDATE relay+append, SYNC_STEP2 relay, COMPACTED_SNAPSHOT 처리가 모두 통과한다")
+    void editorWriteTypes_areAllowed() throws Exception {
+        final var fixture = createFixture(100, VIEWER_IS_READ_ONLY);
+        final var diagramId = 105L;
+        final var editor = newSession("se", "editor", "editorLogin", "Editor", diagramId);
+        final var peer = newSession("sp", "admin", "adminLogin", "Admin", diagramId);
+        fixture.handler().afterConnectionEstablished(editor.session());
+        fixture.handler().afterConnectionEstablished(peer.session());
+        peer.clearInbox();
+
+        send(fixture, editor, DiagramMessageTypes.MSG_YJS_UPDATE, 0x11);
+        send(fixture, editor, DiagramMessageTypes.MSG_SYNC_STEP2, 0x22);
+        send(fixture, editor, DiagramMessageTypes.MSG_COMPACTED_SNAPSHOT, 0x33);
+
+        assertThat(messageTypes(peer.inbox()))
+            .contains(DiagramMessageTypes.MSG_YJS_UPDATE)
+            .contains(DiagramMessageTypes.MSG_SYNC_STEP2);
+        assertThat(fixture.roomManager().hasUpdates(diagramId)).isTrue();
+        verify(fixture.snapshotService()).isCompactionInCoolDown(diagramId);
+    }
+
+    @Test
+    @DisplayName("역할 강등 - 정책이 쓰기 불가로 바뀐 뒤의 같은 연결 메시지는 거부되고, 정책 예외도 fail-closed다")
+    void demotion_andPolicyFailure_failClosed() throws Exception {
+        final var writable = new AtomicBoolean(true);
+        final var failing = new AtomicBoolean(false);
+        final DiagramWriteAccessPolicy policy = (diagramId, userId) -> {
+            if (failing.get()) {
+                throw new IllegalStateException("policy down");
+            }
+            return writable.get();
+        };
+        final var fixture = createFixture(100, policy);
+        final var diagramId = 106L;
+        final var editor = newSession("se", "editor", "editorLogin", "Editor", diagramId);
+        final var peer = newSession("sp", "peer", "peerLogin", "Peer", diagramId);
+        fixture.handler().afterConnectionEstablished(editor.session());
+        fixture.handler().afterConnectionEstablished(peer.session());
+        peer.clearInbox();
+
+        send(fixture, editor, DiagramMessageTypes.MSG_YJS_UPDATE, 0x01);
+        assertThat(peer.inbox()).hasSize(1);
+        peer.clearInbox();
+
+        writable.set(false);
+        send(fixture, editor, DiagramMessageTypes.MSG_YJS_UPDATE, 0x02);
+        assertThat(peer.inbox()).isEmpty();
+
+        writable.set(true);
+        failing.set(true);
+        send(fixture, editor, DiagramMessageTypes.MSG_YJS_UPDATE, 0x03);
+        assertThat(peer.inbox()).isEmpty();
+
+        failing.set(false);
+        send(fixture, editor, DiagramMessageTypes.MSG_YJS_UPDATE, 0x04);
+        assertThat(peer.inbox()).hasSize(1);
+    }
+
     private void requestSnapshot(Fixture fixture, SessionProbe requester) throws Exception {
         fixture
             .handler()
@@ -346,6 +503,10 @@ class DiagramWebSocketFlowIntegrationTest {
     }
 
     private Fixture createFixture(int maxMessagesPerSecond) {
+        return createFixture(maxMessagesPerSecond, (diagramId, userId) -> true);
+    }
+
+    private Fixture createFixture(int maxMessagesPerSecond, DiagramWriteAccessPolicy writeAccessPolicy) {
         final var properties = new WebSocketProperties();
         properties.setMaxMessagesPerSecond(maxMessagesPerSecond);
         properties.setMaxSessionsPerRoom(10);
@@ -404,7 +565,7 @@ class DiagramWebSocketFlowIntegrationTest {
             new CompactedSnapshotMessageHandler(new ApplyDiagramCompactedSnapshotUseCase(roomManager, snapshotService)),
             new PresenceSnapshotRequestMessageHandler(diagramRealtimeSessionUseCase)
         );
-        final var messageDispatcher = new DiagramWebSocketMessageDispatcher(handlers);
+        final var messageDispatcher = new DiagramWebSocketMessageDispatcher(handlers, writeAccessPolicy);
         final var inboundMessageContextFactory = new DiagramInboundMessageContextFactory(
             diagramSessionTransportUseCase,
             messageSender,

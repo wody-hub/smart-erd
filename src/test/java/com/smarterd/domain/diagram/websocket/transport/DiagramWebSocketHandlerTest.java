@@ -285,7 +285,10 @@ class DiagramWebSocketHandlerTest {
             ),
             presenceNotifier
         );
-        final var messageDispatcher = new DiagramWebSocketMessageDispatcher(new ArrayList<>(handlers));
+        final var messageDispatcher = new DiagramWebSocketMessageDispatcher(
+            new ArrayList<>(handlers),
+            (diagramId, userId) -> true
+        );
         final var resourceKeyFactory = new DiagramCollaborationResourceKeyFactory();
         final var sessionResolver = new DiagramWebSocketSessionResolver(
             resourceKeyFactory,
