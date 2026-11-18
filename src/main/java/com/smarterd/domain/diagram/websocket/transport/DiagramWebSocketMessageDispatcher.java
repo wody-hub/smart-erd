@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -164,14 +165,21 @@ public class DiagramWebSocketMessageDispatcher {
     private void logDenial(DiagramMessageContext context, byte messageType) {
         final var now = System.nanoTime();
         final var key = context.diagramId() + ":" + context.userId();
-        final var previous = lastDenialLogNanos.get(key);
-        if (previous != null && now - previous < DENIAL_LOG_INTERVAL_NANOS) {
-            return;
-        }
         if (lastDenialLogNanos.size() > DENIAL_LOG_PURGE_THRESHOLD) {
             lastDenialLogNanos.values().removeIf((loggedAt) -> now - loggedAt >= DENIAL_LOG_INTERVAL_NANOS);
         }
-        lastDenialLogNanos.put(key, now);
+        // 원자적 갱신: 같은 키의 동시 세션 중 정확히 하나만 로그를 남긴다.
+        final var shouldLog = new AtomicBoolean();
+        lastDenialLogNanos.compute(key, (ignored, previous) -> {
+            if (previous == null || now - previous >= DENIAL_LOG_INTERVAL_NANOS) {
+                shouldLog.set(true);
+                return now;
+            }
+            return previous;
+        });
+        if (!shouldLog.get()) {
+            return;
+        }
         log.warn(
             "쓰기 권한 없는 사용자의 문서 변경 메시지를 무시 (type=0x{}, diagramId={}, userId={}, session={})",
             String.format("%02x", Byte.toUnsignedInt(messageType)),

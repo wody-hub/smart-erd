@@ -214,8 +214,11 @@ public class TeamService {
         final var member = teamMemberRepository
             .findByTeamAndUser(team, targetUser)
             .orElseThrow(() -> new DomainAccessDeniedException(MessageCode.ERROR_ACCESS_DENIED_NOT_MEMBER.code()));
-        member.changeRole(request.role());
-        eventPublisher.publishEvent(new TeamMembershipChangedEvent(team.getId()));
+        if (member.getRole() != request.role()) {
+            member.changeRole(request.role());
+            // 역할이 실제로 바뀐 경우에만 알린다. 무변경 요청이 다른 사용자의 권한 캐시를 흔들지 않게 한다.
+            eventPublisher.publishEvent(new TeamMembershipChangedEvent(team.getId()));
+        }
 
         return TeamMemberResponse.from(member);
     }

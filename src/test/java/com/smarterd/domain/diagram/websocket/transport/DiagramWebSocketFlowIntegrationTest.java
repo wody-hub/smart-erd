@@ -3,6 +3,7 @@ package com.smarterd.domain.diagram.websocket.transport;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -44,6 +45,7 @@ import com.smarterd.domain.diagram.websocket.session.CachedDiagramWriteAccessPol
 import com.smarterd.domain.diagram.websocket.session.DiagramWebSocketSessionResolver;
 import com.smarterd.domain.diagram.websocket.session.DiagramWriteAccessPolicy;
 import com.smarterd.domain.diagram.websocket.session.DiagramWriteAccessResolver;
+import com.smarterd.domain.diagram.websocket.session.WriteAccessVerdict;
 import com.smarterd.domain.team.event.TeamMembershipChangedEvent;
 import java.nio.ByteBuffer;
 import java.time.Instant;
@@ -501,7 +503,9 @@ class DiagramWebSocketFlowIntegrationTest {
     @DisplayName("같은 사용자의 다중 세션 - 조회는 1회를 공유하고, 멤버십 변경 직후 모든 세션이 함께 거부된다")
     void sameUserMultipleSessions_shareOneLookupAndAreRevokedTogether() throws Exception {
         final var resolver = mock(DiagramWriteAccessResolver.class);
-        when(resolver.canEdit(any(), any())).thenReturn(true).thenReturn(false);
+        when(resolver.resolve(any(), any()))
+            .thenReturn(new WriteAccessVerdict(true, 1L))
+            .thenReturn(new WriteAccessVerdict(false, 1L));
         final var policy = new CachedDiagramWriteAccessPolicy(resolver);
         final var fixture = createFixture(100, policy);
         final var diagramId = 107L;
@@ -517,7 +521,7 @@ class DiagramWebSocketFlowIntegrationTest {
         send(fixture, tabB, DiagramMessageTypes.MSG_YJS_UPDATE, 0x02);
         assertThat(messageTypes(peer.inbox())).contains(DiagramMessageTypes.MSG_YJS_UPDATE);
         assertThat(peer.inbox()).hasSize(2);
-        verify(resolver, times(1)).canEdit(any(), any());
+        verify(resolver, times(1)).resolve(any(), any());
         peer.clearInbox();
 
         policy.onTeamMembershipChanged(new TeamMembershipChangedEvent(1L));
@@ -525,7 +529,29 @@ class DiagramWebSocketFlowIntegrationTest {
         send(fixture, tabB, DiagramMessageTypes.MSG_SYNC_STEP2, 0x04);
 
         assertThat(peer.inbox()).isEmpty();
-        verify(resolver, times(2)).canEdit(any(), any());
+        verify(resolver, times(2)).resolve(any(), any());
+    }
+
+    @Test
+    @DisplayName(
+        "철회 후 COMPACTED_SNAPSHOT - 편집 중에는 처리되지만 권한이 사라지면 스냅샷 교체 유스케이스에 도달하지 않는다"
+    )
+    void compactedSnapshot_afterRevocation_isRejected() throws Exception {
+        final var writable = new AtomicBoolean(true);
+        final var fixture = createFixture(100, (diagramId, userId) -> writable.get());
+        final var diagramId = 108L;
+        final var editor = newSession("se", "editor", "editorLogin", "Editor", diagramId);
+        fixture.handler().afterConnectionEstablished(editor.session());
+
+        send(fixture, editor, DiagramMessageTypes.MSG_COMPACTED_SNAPSHOT, 0x01);
+        verify(fixture.snapshotService(), times(1)).isCompactionInCoolDown(diagramId);
+
+        writable.set(false);
+        send(fixture, editor, DiagramMessageTypes.MSG_COMPACTED_SNAPSHOT, 0x02);
+        send(fixture, editor, DiagramMessageTypes.MSG_COMPACTED_SNAPSHOT, 0x03);
+
+        verify(fixture.snapshotService(), times(1)).isCompactionInCoolDown(diagramId);
+        verify(fixture.snapshotService(), times(1)).replaceSnapshot(eq(diagramId), any());
     }
 
     private void requestSnapshot(Fixture fixture, SessionProbe requester) throws Exception {

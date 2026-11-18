@@ -16,6 +16,10 @@ import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -183,36 +187,41 @@ class DiagramSnapshotStaleEmptyCacheTest {
 
     @Test
     @DisplayName(
-        "동시성 - 빈 DB를 읽던 loadSnapshot이 끝나기 전에 REST 교체가 캐시를 갱신해도 최종 값은 새 snapshot이다"
+        "동시성 - 로더가 빈 DB를 읽는 중에 REST 교체가 DB UPDATE를 끝낸 뒤 로더가 끝나도 최종 값은 새 snapshot이다"
     )
     void concurrentLoadAndRestReplace_neverLeavesStaleEmpty() throws Exception {
-        // given - 로더가 "DB 비어 있음"을 읽은 채 멈춰 있는 동안 교체 경로가 DB 갱신 + 캐시 갱신을 수행한다
+        // given - 순서를 latch로 고정한다: ① 로더가 빈 DB를 읽는 중 정지 → ② 교체 경로가 DB UPDATE 완료 → ③ 로더 해제
         final var fullState = new byte[] { 4, 5, 6 };
         final var expected = YjsUpdateFormat.encode(List.of(fullState));
-        final var loaderInsideRead = new java.util.concurrent.CountDownLatch(1);
-        final var releaseLoader = new java.util.concurrent.CountDownLatch(1);
-        final var reads = new java.util.concurrent.atomic.AtomicInteger();
+        final var loaderInsideRead = new CountDownLatch(1);
+        final var replacerUpdatedDb = new CountDownLatch(1);
+        final var releaseLoader = new CountDownLatch(1);
+        final var reads = new AtomicInteger();
         when(diagramRepository.findYdocSnapshotById(DIAGRAM_ID)).thenAnswer((invocation) -> {
             if (reads.getAndIncrement() == 0) {
                 loaderInsideRead.countDown();
-                releaseLoader.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                releaseLoader.await(60, TimeUnit.SECONDS);
             }
             return Optional.empty();
         });
         when(diagramRepository.findContentRevisionForUpdate(DIAGRAM_ID)).thenReturn(5L);
-        when(diagramRepository.updateYdocSnapshotAndRevisionById(eq(DIAGRAM_ID), any(byte[].class), eq(5L))).thenReturn(
-            1L
+        when(diagramRepository.updateYdocSnapshotAndRevisionById(eq(DIAGRAM_ID), any(byte[].class), eq(5L))).thenAnswer(
+            (invocation) -> {
+                replacerUpdatedDb.countDown();
+                return 1L;
+            }
         );
-        final var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        final var executor = Executors.newFixedThreadPool(2);
         try {
             final var loader = executor.submit(() -> snapshotService.loadSnapshot(DIAGRAM_ID));
-            assertThat(loaderInsideRead.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(loaderInsideRead.await(60, TimeUnit.SECONDS)).isTrue();
             final var replacer = executor.submit(() ->
                 snapshotService.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)
             );
+            assertThat(replacerUpdatedDb.await(60, TimeUnit.SECONDS)).isTrue();
             releaseLoader.countDown();
-            loader.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(replacer.get(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            loader.get(60, TimeUnit.SECONDS);
+            assertThat(replacer.get(60, TimeUnit.SECONDS)).isTrue();
         } finally {
             executor.shutdownNow();
         }

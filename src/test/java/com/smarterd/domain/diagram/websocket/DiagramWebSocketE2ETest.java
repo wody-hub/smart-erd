@@ -11,12 +11,15 @@ import com.smarterd.domain.diagram.entity.Diagram;
 import com.smarterd.domain.diagram.repository.DiagramRepository;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.relay.DiagramMessageTypes;
+import com.smarterd.domain.diagram.websocket.session.DiagramWriteAccessResolver;
+import com.smarterd.domain.diagram.websocket.session.WriteAccessVerdict;
 import com.smarterd.domain.diagram.websocket.ticket.WsTicketService;
 import com.smarterd.domain.project.entity.Project;
 import com.smarterd.domain.project.repository.ProjectRepository;
 import com.smarterd.domain.team.entity.Team;
 import com.smarterd.domain.team.entity.TeamMember;
 import com.smarterd.domain.team.entity.TeamMemberRole;
+import com.smarterd.domain.team.event.TeamMembershipChangedEvent;
 import com.smarterd.domain.team.repository.TeamMemberRepository;
 import com.smarterd.domain.team.repository.TeamRepository;
 import com.smarterd.domain.team.service.TeamService;
@@ -41,6 +44,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.lang.NonNull;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketHandler;
@@ -56,6 +61,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 @Testcontainers(disabledWithoutDocker = true)
+@RecordApplicationEvents
 class DiagramWebSocketE2ETest {
 
     @LocalServerPort
@@ -66,6 +72,12 @@ class DiagramWebSocketE2ETest {
 
     @Autowired
     private TeamService teamService;
+
+    @Autowired
+    private DiagramWriteAccessResolver writeAccessResolver;
+
+    @Autowired
+    private ApplicationEvents applicationEvents;
 
     @Autowired
     private UserRepository userRepository;
@@ -248,6 +260,63 @@ class DiagramWebSocketE2ETest {
         ).isInstanceOf(EntityNotFoundException.class);
         // VIEWER는 읽기 연결을 위해 발급은 받는다 (쓰기는 메시지 단계에서 거부)
         assertThat(wsTicketService.issueVerifiedTicket(seed.viewerLogin(), seed.diagramId(), 1).ticket()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("E2E - 단일 SELECT 조회기는 역할별 결과가 REST의 verifyEditable과 일치하고 팀 ID를 돌려준다")
+    void writeAccessResolver_matchesRestEditableRule() {
+        final var seed = seedDiagram();
+        final var team = teamRepository.findById(seed.teamId()).orElseThrow();
+
+        for (final var login : List.of(seed.adminLogin(), seed.memberLogin(), seed.viewerLogin())) {
+            final var user = userRepository.findByLoginId(login).orElseThrow();
+            final var restEditable = isRestEditable(team, user);
+            final var verdict = writeAccessResolver.resolve(seed.diagramId(), String.valueOf(user.getId()));
+            assertThat(verdict.writable()).as(login).isEqualTo(restEditable);
+            assertThat(verdict.teamId()).as(login).isEqualTo(seed.teamId());
+        }
+        final var outsider = userRepository.findByLoginId(seed.outsiderLogin()).orElseThrow();
+        final var outsiderVerdict = writeAccessResolver.resolve(seed.diagramId(), String.valueOf(outsider.getId()));
+        assertThat(outsiderVerdict.writable()).isFalse();
+        assertThat(outsiderVerdict.teamId()).isEqualTo(seed.teamId());
+        assertThat(writeAccessResolver.resolve(Long.MAX_VALUE - 1, seed.memberId())).isEqualTo(
+            WriteAccessVerdict.DENIED_UNKNOWN_DIAGRAM
+        );
+        assertThat(writeAccessResolver.resolve(seed.diagramId(), "not-a-number").writable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("E2E - 역할이 실제로 바뀔 때만 멤버십 변경 이벤트가 발행된다 (무변경 요청은 발행하지 않는다)")
+    void roleChangeEvent_publishedOnlyWhenRoleActuallyChanges() {
+        final var seed = seedDiagram();
+        final var memberId = Long.valueOf(seed.memberId());
+
+        teamService.updateMemberRole(
+            seed.adminLogin(),
+            seed.teamId(),
+            memberId,
+            new UpdateMemberRoleRequest(TeamMemberRole.MEMBER)
+        );
+        assertThat(applicationEvents.stream(TeamMembershipChangedEvent.class)).isEmpty();
+
+        teamService.updateMemberRole(
+            seed.adminLogin(),
+            seed.teamId(),
+            memberId,
+            new UpdateMemberRoleRequest(TeamMemberRole.VIEWER)
+        );
+        assertThat(applicationEvents.stream(TeamMembershipChangedEvent.class).toList()).containsExactly(
+            new TeamMembershipChangedEvent(seed.teamId())
+        );
+    }
+
+    private boolean isRestEditable(Team team, User user) {
+        try {
+            teamService.verifyEditable(team, user);
+            return true;
+        } catch (DomainAccessDeniedException e) {
+            return false;
+        }
     }
 
     /**
