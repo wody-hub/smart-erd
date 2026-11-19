@@ -1,5 +1,8 @@
 import type { DictionaryLensIssue } from './dictionary-lens.js';
 
+/** 스프레드시트가 UTF-8 한글을 알아보도록 CSV 맨 앞에 붙이는 BOM. */
+const UTF8_BOM = String.fromCharCode(0xfeff);
+
 /** 점검 목록의 분류. 누가 고쳐야 하는지로 나눈다. */
 export type DictionaryLensCategory = 'dictionary' | 'document' | 'type' | 'unregistered';
 
@@ -170,5 +173,5 @@ export function dictionaryLensGroupsToCsv(
         .join(','),
     ),
   ];
-  return `﻿${rows.join('\r\n')}\r\n`;
+  return `${UTF8_BOM}${rows.join('\r\n')}\r\n`;
 }
