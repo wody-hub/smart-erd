@@ -25,7 +25,7 @@ export interface DictionaryLensGroup {
   termPhysicalName?: string;
   /** 이 그룹의 컬럼 수(영향 범위) */
   columns: number;
-  /** 영향받는 테이블 이름(중복 제거, 등장 순서) */
+  /** 영향받는 테이블 이름(테이블 ID 기준 중복 제거, 등장 순서) */
   tables: string[];
   /** 개별 발생 위치(문서 순서) */
   issues: DictionaryLensIssue[];
@@ -51,6 +51,8 @@ export function dictionaryLensCategory(issue: DictionaryLensIssue): DictionaryLe
  */
 export function groupDictionaryLens(issues: readonly DictionaryLensIssue[]): DictionaryLensGroup[] {
   const groups = new Map<string, DictionaryLensGroup>();
+  /** 그룹별로 이미 센 테이블 ID(이름이 같은 다른 테이블을 하나로 세지 않는다). */
+  const tableIds = new Map<string, Set<string>>();
   for (const issue of issues) {
     const category = dictionaryLensCategory(issue);
     const current = category === 'type' ? (issue.actualType ?? '') : issue.name;
@@ -74,12 +76,17 @@ export function groupDictionaryLens(issues: readonly DictionaryLensIssue[]): Dic
         tables: [],
         issues: [],
       };
+      tableIds.set(key, new Set());
       groups.set(key, group);
     }
     group.columns += 1;
     group.issues.push(issue);
     const table = issue.tableLogicalName?.trim() || issue.tablePhysicalName || issue.tableId;
-    if (!group.tables.includes(table)) group.tables.push(table);
+    const seen = tableIds.get(key)!;
+    if (!seen.has(issue.tableId)) {
+      seen.add(issue.tableId);
+      group.tables.push(table);
+    }
   }
   return [...groups.values()].sort(
     (a, b) => b.columns - a.columns || a.logicalName.localeCompare(b.logicalName, 'ko'),
@@ -140,7 +147,7 @@ export function countDictionaryLensCategories(
  */
 export function csvCell(value: string | number): string {
   const text = String(value);
-  const guarded = /^[=+\-@]/.test(text) ? `'${text}` : text;
+  const guarded = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
   return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
 }
 

@@ -2442,7 +2442,9 @@
           "term": "Term physical name",
           "columns": "Columns",
           "tables": "Tables"
-        }
+        },
+        "revealFailed": "Could not find that column line. The document may have changed.",
+        "toCodeFor": "Go to code for ‘{{logical}}’"
       },
       "openList": "Open the check list"
     },

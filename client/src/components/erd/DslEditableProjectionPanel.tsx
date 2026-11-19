@@ -141,7 +141,11 @@ export default function DslEditableProjectionPanel({
     onShowLensDetail: setLensDetail,
   });
   const lensSummary = useMemo(() => summarizeDictionaryLens(lens), [lens]);
-  const lensGroups = useMemo(() => groupDictionaryLens(lens), [lens]);
+  // 목록을 열었을 때만 용어 단위로 묶는다.
+  const lensGroups = useMemo(
+    () => (lensListOpen ? groupDictionaryLens(lens) : []),
+    [lens, lensListOpen],
+  );
   const duplicates = useMemo(
     () =>
       projection.blocks.flatMap((block) =>
@@ -355,7 +359,7 @@ export default function DslEditableProjectionPanel({
         open={lensListOpen}
         onOpenChange={setLensListOpen}
         groups={lensGroups}
-        onReveal={(issue) => editing.reveal(issue.tableId, issue.columnIndex)}
+        onReveal={(issue) => editing.reveal(issue.tableId, issue.columnId)}
         onNavigateToTable={
           onNavigateToTable
             ? (issue) =>

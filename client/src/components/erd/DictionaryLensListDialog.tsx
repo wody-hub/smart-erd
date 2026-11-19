@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { ChevronDown, ChevronRight, Download, Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,7 +58,8 @@ function downloadCsv(filename: string, text: string): void {
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
-  URL.revokeObjectURL(url);
+  // 일부 브라우저는 즉시 해제하면 다운로드를 취소하므로 잠시 뒤에 해제한다.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -92,10 +94,12 @@ export default function DictionaryLensListDialog({
   const categoryLabel = (value: DictionaryLensCategory) =>
     t(`erd.dictionaryLens.list.category.${value}`);
 
-  /** 코드 줄로 이동하려고 팝업을 닫는다. 팝업이 포커스를 되돌려 가지 않도록 한 프레임 뒤에 이동한다. */
+  /** 닫힌 뒤에 이동할 항목. 팝업이 완전히 닫혀 포커스 트랩이 풀린 다음 에디터로 이동한다. */
+  const pendingReveal = useRef<DictionaryLensIssue | null>(null);
+  /** 코드 줄로 이동하려고 팝업을 닫는다. 이동은 닫힘 뒤 포커스 복귀 시점에 한다. */
   const reveal = (issue: DictionaryLensIssue) => {
+    pendingReveal.current = issue;
     onOpenChange(false);
-    requestAnimationFrame(() => onReveal(issue));
   };
 
   const toggle = (key: string) =>
@@ -123,7 +127,14 @@ export default function DictionaryLensListDialog({
       <DialogContent
         className="flex max-h-[85vh] max-w-3xl flex-col gap-3"
         data-testid="dsl-dictionary-lens-list"
-        onCloseAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          // 코드로 이동할 때만 포커스를 열었던 버튼으로 되돌리지 않는다(Esc·바깥 클릭은 기본 동작 유지).
+          const issue = pendingReveal.current;
+          if (!issue) return;
+          pendingReveal.current = null;
+          event.preventDefault();
+          if (!onReveal(issue)) toast.error(t('erd.dictionaryLens.list.revealFailed'));
+        }}
       >
         <DialogHeader>
           <DialogTitle>{t('erd.dictionaryLens.list.title')}</DialogTitle>
@@ -227,6 +238,9 @@ export default function DictionaryLensListDialog({
                     size="sm"
                     variant="outline"
                     onClick={() => reveal(group.issues[0])}
+                    aria-label={t('erd.dictionaryLens.list.toCodeFor', {
+                      logical: group.logicalName,
+                    })}
                     data-testid="dsl-dictionary-lens-reveal"
                   >
                     {t('erd.dictionaryLens.list.toCode')}

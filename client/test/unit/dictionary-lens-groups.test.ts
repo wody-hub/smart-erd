@@ -128,6 +128,8 @@ test('CSV: BOM, CRLF, 쉼표·따옴표 이스케이프, 수식 시작 문자 �
   assert.equal(csvCell('say "hi"'), '"say ""hi"""');
   assert.equal(csvCell('=SUM(A1)'), "'=SUM(A1)", '스프레드시트 수식 주입 방지');
   assert.equal(csvCell(3), '3');
+  assert.equal(csvCell('\t=1+1'), "'\t=1+1", '앞의 탭 뒤 수식도 막는다');
+  assert.equal(csvCell('\r=1+1'), '"\'\r=1+1"', '앞의 CR 뒤 수식도 막고 따옴표로 감싼다');
   const csv = dictionaryLensGroupsToCsv(
     groupDictionaryLens([
       issue({ columnId: 'a' }),
@@ -142,4 +144,14 @@ test('CSV: BOM, CRLF, 쉼표·따옴표 이스케이프, 수식 시작 문자 �
     '상태,분류:dictionary,status,state,status,2,테이블 A | 테이블 B',
   );
   assert.ok(csv.endsWith('\r\n'));
+});
+
+test('테이블 수는 이름이 아니라 테이블 ID 기준이다(이름이 같은 다른 테이블도 따로 센다)', () => {
+  const [group] = groupDictionaryLens([
+    issue({ columnId: 'a', tableId: 't1', tableLogicalName: '같은 이름' }),
+    issue({ columnId: 'b', tableId: 't2', tableLogicalName: '같은 이름' }),
+    issue({ columnId: 'c', tableId: 't2', tableLogicalName: '같은 이름', columnIndex: 2 }),
+  ]);
+  assert.equal(group.tables.length, 2, '서로 다른 테이블 2개');
+  assert.equal(group.columns, 3);
 });

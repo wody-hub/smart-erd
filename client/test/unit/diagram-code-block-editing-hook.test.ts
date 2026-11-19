@@ -824,7 +824,7 @@ test('hook: reveal moves the editor to the column line (name token) without writ
   const h = await mounted(2, undefined, { logical: true });
   try {
     const before = h.model.getValue();
-    const ok = h.state().reveal('b', 0);
+    const ok = h.state().reveal('b', 'b-col');
     assert.equal(ok, true);
     const line =
       h.model
@@ -840,7 +840,13 @@ test('hook: reveal moves the editor to the column line (name token) without writ
     assert.equal(h.focusCount(), 1);
     assert.equal(h.model.getValue(), before);
     assert.equal(h.commits.length, 0);
-    assert.equal(h.state().reveal('missing', 0), false, 'unknown block is a no-op');
+    assert.equal(h.state().reveal('missing', 'x'), false, 'unknown block is a no-op');
+    assert.equal(
+      h.state().reveal('b', 'removed-column'),
+      false,
+      'a removed column is not guessed by index',
+    );
+    assert.equal(h.focusCount(), 1, 'failed reveals do not move focus');
   } finally {
     h.close();
   }
