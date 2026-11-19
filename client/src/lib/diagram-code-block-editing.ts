@@ -7,6 +7,7 @@ import {
   type BlockCommitConflictFailure,
   type BlockEditKind,
   type BlockFieldConflict,
+  TERM_LINK_REASON,
   UNKNOWN_TERM_REASON,
 } from './code-block-commit.js';
 import {
@@ -477,13 +478,15 @@ export class CodeBlockEditingController {
     this.options.changed(id);
   }
   /**
-   * 사전(단어·용어) 버전이 바뀌면 미등록 이름으로 보류된 블록만 최신 사전으로 다시 검증한다.
-   * 로컬 텍스트는 건드리지 않으며, 여전히 미등록이면 같은 보류 상태로 돌아온다.
+   * 사전(단어·용어) 버전이 바뀌면 이름 때문에 보류된 블록(미등록 이름, 등록 용어 연결)만 최신 사전으로 다시 검증한다.
+   * 등록·삭제에 따라 보류 사유(안내 문구)가 바뀔 수 있으므로 두 사유를 함께 다시 계산한다.
+   * 로컬 텍스트는 건드리지 않으며, 여전히 이름 때문에 보류되면 같은 보류 상태로 돌아온다.
    * @returns 없음
    */
   revalidateUnknownTerms(): void {
     for (const [id, block] of this.blocks) {
-      if (!block.failure?.reasons.includes(UNKNOWN_TERM_REASON)) continue;
+      const reasons = block.failure?.reasons;
+      if (!reasons?.includes(UNKNOWN_TERM_REASON) && !reasons?.includes(TERM_LINK_REASON)) continue;
       if (block.state.dirtySince === undefined || block.state.inFlightVersion !== undefined)
         continue;
       block.base = { ...block.base, dictionaryFingerprint: this.options.fingerprint() };

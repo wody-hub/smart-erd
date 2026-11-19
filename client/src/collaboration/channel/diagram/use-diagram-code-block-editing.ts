@@ -13,7 +13,7 @@ import { useDiagramRejectedCommandToast } from './use-diagram-command-feedback';
 import { useDiagramErdCodeBlockActions } from './use-diagram-erd-code-block-actions';
 import type { useDiagramCodeProjection } from './use-diagram-code-projection';
 import type { ProjectionDictionaryVersion } from '@/collaboration/plugins/erd/erd-code-projection-port';
-import { bindBlockIds, unknownTermDiagnostics } from '@/lib/code-block-commit';
+import { bindBlockIds, termLinkDiagnostics, unknownTermDiagnostics } from '@/lib/code-block-commit';
 import { CodeBlockEditingController, type EditingBlock } from '@/lib/diagram-code-block-editing';
 import { diffProjection, type DslProjection, type TableBlock } from '@/lib/dsl-block-projection';
 import {
@@ -241,9 +241,15 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       const range = collections.get(block.base.tableId)?.getRange(0);
       if (!range) return [];
       const reason = block.failure.reasons[0];
-      const unknown = unknownTermDiagnostics(block.failure);
-      if (unknown.length)
-        return unknown.map((diagnostic) => {
+      // 이름 보류(미등록·등록 용어 연결)는 이름 위치마다 이름이 든 마커를 둔다.
+      const nameHold = termLinkDiagnostics(block.failure).length
+        ? { diagnostics: termLinkDiagnostics(block.failure), messageKey: 'termLink' as const }
+        : {
+            diagnostics: unknownTermDiagnostics(block.failure),
+            messageKey: 'unknownTerm' as const,
+          };
+      if (nameHold.diagnostics.length)
+        return nameHold.diagnostics.map((diagnostic) => {
           const line = Math.min(model.getLineCount(), range.startLineNumber + diagnostic.line - 1);
           return {
             startLineNumber: line,
@@ -254,7 +260,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
               model.getLineMaxColumn(line),
             ),
             severity: monaco.MarkerSeverity.Error,
-            message: latest.current.t('erd.unifiedEditing.unknownTerm', {
+            message: latest.current.t(`erd.unifiedEditing.${nameHold.messageKey}`, {
               name: diagnostic.messageArgs?.name ?? '',
             }),
           };

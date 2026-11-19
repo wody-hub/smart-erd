@@ -5,7 +5,6 @@ import { pathToFileURL } from 'node:url';
 import { generateTableBlock, type ProjectionSnapshot } from '../../src/lib/dsl-block-projection.js';
 import { computeBlockCommit } from '../../src/lib/code-block-commit.js';
 import type { CodeBlockCommit } from '../../src/lib/code-block-commit-contract.js';
-import { registeredNameDictionary } from '../helpers/registered-dictionary.js';
 
 type SeedBuilder = (count: number, seed?: number) => Pick<ProjectionSnapshot, 'nodes' | 'edges'>;
 /** 실제 성능 시드 생성기를 서버 없이 불러온다. */
@@ -77,10 +76,11 @@ test('100 seeds × 100 Unicode field edits on S200: parse → commit → indepen
       const result = computeBlockCommit({
         base,
         edited,
-        // 새로 바꾸는 이름은 단어·용어에 등록된 이름이어야 커밋된다.
-        currentSnapshot: { ...snapshot, dictionary: registeredNameDictionary([name]) },
+        currentSnapshot: snapshot,
         dictionaryFingerprint: 'empty',
         commitId: `${seed}-${step}`,
+        // 이름 등록 정책(미등록·용어 연결 보류)은 별도 테스트가 검증한다. 여기서는 패치 계산을 본다.
+        enforceRegisteredNames: false,
       });
       assert.ok('kind' in result, `seed=${seed}, step=${step}: ${JSON.stringify(result)}`);
       if (!('kind' in result)) return;

@@ -48,6 +48,13 @@ export type BlockEditKind = 'field' | 'block-paste' | 'duplicate' | 'replace-lin
 export const UNKNOWN_TERM_REASON = 'unknown-term';
 /** 파서가 미등록 논리명에 부여하는 진단 키. */
 const UNKNOWN_TERM_DIAGNOSTIC_KEY = 'erd.dsl.error.unknownTerm';
+/**
+ * 이름 변경이 등록된 용어로 연결될 때 커밋을 보류하는 거절 사유.
+ * 연결 정보(termId/domainId)와 물리명·타입을 한 묶음으로 저장하는 계약이 생기기 전까지의 임시 조치다.
+ */
+export const TERM_LINK_REASON = 'term-link-unsupported';
+/** 연결될 이름에 부여하는 진단 키. `failure()`가 만드는 `erd.codeBlock.{reason}` 규약을 따른다. */
+const TERM_LINK_DIAGNOSTIC_KEY = `erd.codeBlock.${TERM_LINK_REASON}`;
 
 const tableFields: CodeBlockTableField[] = ['label', 'logicalTableName'];
 const columnFields: CodeBlockColumnField[] = ['name', 'logicalName', 'type', 'pk', 'nullable'];
@@ -88,17 +95,30 @@ function registrationDictionary(
     wordMatchIndex: buildWordMatchIndex(snapshot.dictionary.words ?? []),
   };
 }
+/** 이번 편집이 바꾼 이름의 보류 사유별 진단. */
+interface ChangedNameHolds {
+  /** 단어 조합 또는 용어가 등록되지 않은 이름. */
+  unknown: DslError[];
+  /** 모든 단어와 용어가 등록돼 있어 연결 대상이 되는 이름. 이번 조각은 연결을 쓰지 않는다. */
+  linked: DslError[];
+}
+/** 진단 위치를 비교용 키로 만든다. */
+function diagnosticPosition(diagnostic: DslError): string {
+  return `${diagnostic.line}:${diagnostic.startColumn}`;
+}
 /**
- * 이번 편집이 바꾼 이름(패치 대상)에 한해 미등록 진단을 모은다.
- * 편집 전부터 있던 미등록 이름(레거시 데이터)은 패치가 없으므로 근거가 되지 않는다.
+ * 이번 편집이 바꾼 이름(패치 대상)에 한해 미등록 이름과 등록 용어로 연결될 이름을 가른다.
+ * 편집 전부터 있던 이름(레거시 데이터)은 패치가 없으므로 어느 쪽의 근거도 되지 않는다.
+ * 등록 여부는 레거시 DSL 경로와 같은 기준(단어 전부 등록 + 용어 정확 일치)이며, 파서가 미등록 이름에만
+ * 진단을 내는 점을 이용해 빈 사전 파싱의 이름 위치에서 미등록 진단을 뺀 나머지를 연결 대상으로 본다.
  */
-function unknownChangedNames(
+function changedNameHolds(
   edited: string,
   dictionary: DslDictionary,
   syntax: NonNullable<DslBlockParseResult['syntax']>,
   columnIds: string[],
   patches: CodeBlockFieldPatch[],
-): DslError[] {
+): ChangedNameHolds {
   const tableChanged = patches.some(
     (patch) =>
       patch.target === 'table' && (patch.field === 'label' || patch.field === 'logicalTableName'),
@@ -110,15 +130,29 @@ function unknownChangedNames(
         : [],
     ),
   );
-  if (!tableChanged && !changedColumnIds.size) return [];
-  const strict = parseDslBlock(edited, dictionary, { unknownTermSeverity: 'warning' });
-  return strict.diagnostics
-    .filter((diagnostic) => diagnostic.messageKey === UNKNOWN_TERM_DIAGNOSTIC_KEY)
-    .filter((diagnostic) => {
-      const index = syntax.columns.findIndex((column) => column.line === diagnostic.line);
-      return index < 0 ? tableChanged : changedColumnIds.has(columnIds[index]);
-    })
-    .map((diagnostic) => ({ ...diagnostic, severity: 'error' as const }));
+  if (!tableChanged && !changedColumnIds.size) return { unknown: [], linked: [] };
+  const changedNameDiagnostics = (names: DslBlockParseResult) =>
+    names.diagnostics
+      .filter((diagnostic) => diagnostic.messageKey === UNKNOWN_TERM_DIAGNOSTIC_KEY)
+      .filter((diagnostic) => {
+        const index = syntax.columns.findIndex((column) => column.line === diagnostic.line);
+        return index < 0 ? tableChanged : changedColumnIds.has(columnIds[index]);
+      });
+  const unknown = changedNameDiagnostics(
+    parseDslBlock(edited, dictionary, { unknownTermSeverity: 'warning' }),
+  );
+  const unknownPositions = new Set(unknown.map(diagnosticPosition));
+  const linked = changedNameDiagnostics(
+    parseDslBlock(edited, emptyDictionary(), { unknownTermSeverity: 'warning' }),
+  ).filter((diagnostic) => !unknownPositions.has(diagnosticPosition(diagnostic)));
+  return {
+    unknown: unknown.map((diagnostic) => ({ ...diagnostic, severity: 'error' as const })),
+    linked: linked.map((diagnostic) => ({
+      ...diagnostic,
+      messageKey: TERM_LINK_DIAGNOSTIC_KEY,
+      severity: 'error' as const,
+    })),
+  };
 }
 /** sidecar만 주어진 경우 이름·컬럼 순서 기준 텍스트를 복원한다. */
 function asBlock(base: TableBlock | BlockMetadata): BlockCommitBase {
@@ -260,6 +294,20 @@ export function unknownTermDiagnostics(
     : [];
 }
 
+/**
+ * 등록 용어 연결 보류의 마커·안내에 쓸 오류 진단을 고른다.
+ * @param failure 커밋 거절 결과
+ * @returns 보류 사유가 용어 연결이면 연결될 이름의 진단, 아니면 빈 배열
+ */
+export function termLinkDiagnostics(failure: Pick<BlockCommitFailure, 'reasons' | 'diagnostics'>) {
+  return failure.reasons.includes(TERM_LINK_REASON)
+    ? failure.diagnostics.filter(
+        (diagnostic) =>
+          diagnostic.messageKey === TERM_LINK_DIAGNOSTIC_KEY && diagnostic.severity === 'error',
+      )
+    : [];
+}
+
 /** 패치 주소를 구분 문자와 무관한 안정 키로 만든다. */
 function fieldKey(target: 'table' | 'column', id: string, field: string): string {
   return JSON.stringify([target, id, field]);
@@ -313,8 +361,8 @@ export interface ComputeBlockCommitInput {
   dictionary?: DslDictionary;
   editKind?: BlockEditKind;
   /**
-   * 이번 편집이 바꾼 이름이 단어사전(모든 토큰)과 용어에 등록돼 있는지 확인한다. 기본값은 true.
-   * 원격 재기준화처럼 커밋하지 않는 계산은 false로 끈다.
+   * 이번 편집이 바꾼 이름이 미등록이거나 등록된 용어로 연결될 경우(단어 전부 등록 + 용어 정확 일치)
+   * 커밋하지 않고 보류한다. 기본값은 true. 원격 재기준화처럼 커밋하지 않는 계산은 false로 끈다.
    */
   enforceRegisteredNames?: boolean;
 }
@@ -469,20 +517,28 @@ export function computeBlockCommit(
       if (patch.baseValue !== patch.nextValue) patches.push(patch);
     }
   }
-  // 파싱은 경고로 유지해 블록 범위·ID 결합을 보존하고, 새로 바꾼 이름의 미등록 여부는 커밋 단계에서 보류한다.
+  // 파싱은 경고로 유지해 블록 범위·ID 결합을 보존하고, 새로 바꾼 이름의 등록 여부는 커밋 단계에서 가른다.
+  // 우선순위: dictionary-linked(위 루프) > term-link-unsupported > unknown-term > 정상 커밋.
   if (input.enforceRegisteredNames !== false) {
-    const unknown = unknownChangedNames(
+    const holds = changedNameHolds(
       edited,
       registrationDictionary(currentSnapshot, input.dictionary),
       syntax,
       base.metadata.columnIds,
       patches,
     );
-    if (unknown.length)
+    // 등록 용어로 연결될 이름은 termId/domainId·물리명·타입을 함께 써야 하므로 이번 조각에서는 쓰지 않는다.
+    if (holds.linked.length)
+      return {
+        status: 'unsupported',
+        reasons: [TERM_LINK_REASON],
+        diagnostics: [...parsed.diagnostics, ...holds.linked],
+      };
+    if (holds.unknown.length)
       return {
         status: 'invalid',
         reasons: [UNKNOWN_TERM_REASON],
-        diagnostics: [...parsed.diagnostics, ...unknown],
+        diagnostics: [...parsed.diagnostics, ...holds.unknown],
       };
   }
   const conflicts: BlockFieldConflict[] = [];

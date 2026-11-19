@@ -14,7 +14,8 @@ import { useErdDictionary } from '@/components/erd/ErdDictionaryContext';
 import Spinner from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { useDarkMode } from '@/hooks/useDarkMode';
-import { unknownTermDiagnostics } from '@/lib/code-block-commit';
+import { termLinkDiagnostics, unknownTermDiagnostics } from '@/lib/code-block-commit';
+import type { BlockCommitFailure } from '@/lib/code-block-commit';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
 
 /** 내부 플래그의 편집 전용 패널 입력. */
@@ -27,6 +28,32 @@ interface DslEditableProjectionPanelProps {
   ready: boolean;
   /** dispatch 직전에도 검사할 준비 함수. */
   isReady: () => boolean;
+}
+
+/** 이름 때문에 보류된 블록의 안내 종류와 보류 대상 이름. */
+interface NameHold {
+  /** 안내 문구 종류(i18n 키 접미사). */
+  kind: 'unknownTerm' | 'termLink';
+  /** 안내에 표시할 이름 목록(중복 제거). */
+  names: string;
+}
+
+/**
+ * 커밋 거절이 이름 때문의 보류(미등록 이름·등록 용어 연결)인지 가려 안내 정보를 만든다.
+ * @param failure 블록의 커밋 거절 결과
+ * @returns 이름 보류면 안내 종류와 이름, 아니면 undefined
+ */
+function nameHoldOf(failure: BlockCommitFailure | undefined): NameHold | undefined {
+  if (!failure) return undefined;
+  const linked = termLinkDiagnostics(failure);
+  const diagnostics = linked.length ? linked : unknownTermDiagnostics(failure);
+  if (!diagnostics.length) return undefined;
+  return {
+    kind: linked.length ? 'termLink' : 'unknownTerm',
+    names: [...new Set(diagnostics.map((diagnostic) => diagnostic.messageArgs?.name ?? ''))].join(
+      ', ',
+    ),
+  };
 }
 
 /**
@@ -137,108 +164,106 @@ export default function DslEditableProjectionPanel({
         </div>
       )}
       <div className="max-h-40 shrink-0 overflow-y-auto" aria-live="polite">
-        {changedBlocks.map((block) => (
-          <div
-            key={block.base.tableId}
-            data-testid="dsl-block-status"
-            data-table-id={block.base.tableId}
-            data-state={block.state.status}
-            className="border-b px-4 py-2 text-xs text-muted-foreground"
-          >
-            <div className="flex flex-wrap items-center gap-2" role="status">
-              <span>
-                {block.base.metadata.tableLogicalName || block.base.metadata.tablePhysicalName}
-              </span>
-              <span>
-                {t(
-                  block.failure && unknownTermDiagnostics(block.failure).length > 0
-                    ? 'erd.unifiedEditing.unknownTermStatus'
-                    : `erd.unifiedEditing.${block.state.status}`,
-                )}
-              </span>
-              {block.remotePending && <span>{t('erd.unifiedEditing.remotePending')}</span>}
-            </div>
-            {block.state.blockedReason === 'entity-removed' && (
-              <p role="note">{t('erd.unifiedEditing.entityRemoved')}</p>
-            )}
-            {block.failure &&
-              unknownTermDiagnostics(block.failure).length > 0 &&
-              block.state.status !== 'CONFLICT' && (
-                // 단어 등록 인라인 액션(P2)은 이 안내 옆에 둔다. 진입점은 useDslEditorCompletion의 기존 단어 등록 흐름.
-                <p role="note" data-testid="dsl-block-unknown-term">
-                  {t('erd.unifiedEditing.unknownTermHold', {
-                    names: [
-                      ...new Set(
-                        unknownTermDiagnostics(block.failure).map(
-                          (diagnostic) => diagnostic.messageArgs?.name ?? '',
-                        ),
-                      ),
-                    ].join(', '),
-                  })}
-                </p>
-              )}
-            {block.failure &&
-              unknownTermDiagnostics(block.failure).length === 0 &&
-              block.state.status !== 'CONFLICT' &&
-              block.state.blockedReason !== 'entity-removed' && (
-                <p role="note">
+        {changedBlocks.map((block) => {
+          const hold = nameHoldOf(block.failure);
+          return (
+            <div
+              key={block.base.tableId}
+              data-testid="dsl-block-status"
+              data-table-id={block.base.tableId}
+              data-state={block.state.status}
+              className="border-b px-4 py-2 text-xs text-muted-foreground"
+            >
+              <div className="flex flex-wrap items-center gap-2" role="status">
+                <span>
+                  {block.base.metadata.tableLogicalName || block.base.metadata.tablePhysicalName}
+                </span>
+                <span>
                   {t(
-                    block.failure.reasons.includes('not-ready')
-                      ? 'erd.unifiedEditing.notReady'
-                      : block.failure.reasons.includes('dictionary-linked')
-                        ? 'erd.unifiedEditing.dictionaryLinked'
-                        : block.failure.reasons.includes('dictionary-changed')
-                          ? 'erd.unifiedEditing.dictionaryChanged'
-                          : block.failure.status === 'invalid'
-                            ? 'erd.unifiedEditing.invalid'
-                            : 'erd.unifiedEditing.unsupported',
+                    hold
+                      ? `erd.unifiedEditing.${hold.kind}Status`
+                      : `erd.unifiedEditing.${block.state.status}`,
                   )}
+                </span>
+                {block.remotePending && <span>{t('erd.unifiedEditing.remotePending')}</span>}
+              </div>
+              {block.state.blockedReason === 'entity-removed' && (
+                <p role="note">{t('erd.unifiedEditing.entityRemoved')}</p>
+              )}
+              {hold && block.state.status !== 'CONFLICT' && (
+                // 단어 등록 인라인 액션(P2)은 이 안내 옆에 둔다. 진입점은 useDslEditorCompletion의 기존 단어 등록 흐름.
+                <p
+                  role="note"
+                  data-testid={
+                    hold.kind === 'termLink' ? 'dsl-block-term-link' : 'dsl-block-unknown-term'
+                  }
+                >
+                  {t(`erd.unifiedEditing.${hold.kind}Hold`, { names: hold.names })}
                 </p>
               )}
-            {block.state.status === 'CONFLICT' && (
-              <div
-                role="group"
-                aria-label={t('erd.unifiedEditing.conflictTitle')}
-                data-testid="dsl-block-conflict"
-                className="mt-2 flex flex-col gap-2 text-foreground"
-              >
-                <span>{t('erd.unifiedEditing.conflictTitle')}</span>
-                <ul className="list-inside list-disc">
-                  {block.conflicts.map((conflict, index) => (
-                    <li key={`${conflict.field}-${index}`}>
-                      {t(`erd.unifiedEditing.fields.${conflict.field}`)}:{' '}
-                      {String(conflict.localValue ?? '')} / {String(conflict.currentValue ?? '')}
-                    </li>
-                  ))}
-                </ul>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!ready}
-                    aria-label={t('erd.unifiedEditing.applyMineFor', {
-                      table: block.base.metadata.tablePhysicalName,
-                    })}
-                    onClick={() => editing.resolve(block.base.tableId, 'mine')}
-                  >
-                    {t('erd.unifiedEditing.applyMine')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!ready}
-                    aria-label={t('erd.unifiedEditing.keepRemoteFor', {
-                      table: block.base.metadata.tablePhysicalName,
-                    })}
-                    onClick={() => editing.resolve(block.base.tableId, 'remote')}
-                  >
-                    {t('erd.unifiedEditing.keepRemote')}
-                  </Button>
+              {block.failure &&
+                !hold &&
+                block.state.status !== 'CONFLICT' &&
+                block.state.blockedReason !== 'entity-removed' && (
+                  <p role="note">
+                    {t(
+                      block.failure.reasons.includes('not-ready')
+                        ? 'erd.unifiedEditing.notReady'
+                        : block.failure.reasons.includes('dictionary-linked')
+                          ? 'erd.unifiedEditing.dictionaryLinked'
+                          : block.failure.reasons.includes('dictionary-changed')
+                            ? 'erd.unifiedEditing.dictionaryChanged'
+                            : block.failure.status === 'invalid'
+                              ? 'erd.unifiedEditing.invalid'
+                              : 'erd.unifiedEditing.unsupported',
+                    )}
+                  </p>
+                )}
+              {block.state.status === 'CONFLICT' && (
+                <div
+                  role="group"
+                  aria-label={t('erd.unifiedEditing.conflictTitle')}
+                  data-testid="dsl-block-conflict"
+                  className="mt-2 flex flex-col gap-2 text-foreground"
+                >
+                  <span>{t('erd.unifiedEditing.conflictTitle')}</span>
+                  <ul className="list-inside list-disc">
+                    {block.conflicts.map((conflict, index) => (
+                      <li key={`${conflict.field}-${index}`}>
+                        {t(`erd.unifiedEditing.fields.${conflict.field}`)}:{' '}
+                        {String(conflict.localValue ?? '')} / {String(conflict.currentValue ?? '')}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!ready}
+                      aria-label={t('erd.unifiedEditing.applyMineFor', {
+                        table: block.base.metadata.tablePhysicalName,
+                      })}
+                      onClick={() => editing.resolve(block.base.tableId, 'mine')}
+                    >
+                      {t('erd.unifiedEditing.applyMine')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!ready}
+                      aria-label={t('erd.unifiedEditing.keepRemoteFor', {
+                        table: block.base.metadata.tablePhysicalName,
+                      })}
+                      onClick={() => editing.resolve(block.base.tableId, 'remote')}
+                    >
+                      {t('erd.unifiedEditing.keepRemote')}
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        ))}
+              )}
+            </div>
+          );
+        })}
       </div>
       <div className="min-h-0 flex-1">
         <Editor

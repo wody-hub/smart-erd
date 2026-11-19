@@ -118,12 +118,17 @@ test('missing dictionary words fail closed for changed names', () => {
   assert.deepEqual(result.reasons, ['unknown-term']);
 });
 
-test('a registered new name is not held by the unknown-term policy', () => {
-  const result = run(registered(), (text) => text.replace('첫째 ::INT', '신규 코드 ::INT'));
-  assert.ok('kind' in result);
-  const commit = result as CodeBlockCommit;
-  assert.ok(commit.patches.every((patch) => patch.target === 'column' && patch.columnId === 'a'));
-  assert.ok(commit.patches.some((patch) => patch.field === 'logicalName'));
+test('a registered new name is not an unknown-term hold (it is held as a term link instead)', () => {
+  const result = rejected(
+    run(registered(), (text) => text.replace('첫째 ::INT', '신규 코드 ::INT')),
+  );
+  assert.deepEqual(result.reasons, ['term-link-unsupported']);
+  assert.equal(
+    result.diagnostics.some(
+      (d) => d.messageKey === 'erd.dsl.error.unknownTerm' && d.severity === 'error',
+    ),
+    false,
+  );
 });
 
 test('pre-existing unregistered names do not block edits to other fields', () => {
@@ -159,7 +164,7 @@ test('term-linked items keep the existing dictionary-linked rejection ahead of t
   assert.deepEqual(table.reasons, ['dictionary-linked']);
 });
 
-test('the hold lifts automatically once the word and term are registered (re-validation)', () => {
+test('registering the word and term moves the hold to a term-link hold on re-validation (never a commit)', () => {
   const snapshot = registered();
   const edit = (text: string) => text.replace('첫째 ::INT', '추가 항목 ::INT');
   assert.deepEqual(rejected(run(snapshot, edit)).reasons, ['unknown-term']);
@@ -172,7 +177,7 @@ test('the hold lifts automatically once the word and term are registered (re-val
       word(4, '항목', 'item'),
     ],
   };
-  assert.ok('kind' in run(snapshot, edit));
+  assert.deepEqual(rejected(run(snapshot, edit)).reasons, ['term-link-unsupported']);
 });
 
 test('remote rebasing is not blocked by unregistered local names (policy applies at commit time)', () => {

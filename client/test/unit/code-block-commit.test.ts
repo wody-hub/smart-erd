@@ -10,7 +10,6 @@ import {
   ownCommitEchoPatchIndexes,
 } from '../../src/lib/code-block-commit.js';
 import type { CodeBlockCommit } from '../../src/lib/code-block-commit-contract.js';
-import { registeredNameDictionary } from '../helpers/registered-dictionary.js';
 
 /** 안정 ID·관계 속성을 가진 스냅샷을 만든다. */
 export function fixture(): ProjectionSnapshot {
@@ -66,7 +65,6 @@ for (const [base, local, current, expected] of [
 test('rename binds stable IDs and emits zero structural/edge operations', () => {
   const snapshot = fixture(),
     block = generateTableBlock('t', snapshot);
-  snapshot.dictionary = registeredNameDictionary(['새이름😀']);
   const text = block.text.replace('첫째 ::INT', '새이름😀 ::BIGINT');
   const bound = bindBlockIds(block, text);
   assert.equal(bound.status, 'bound');
@@ -81,6 +79,8 @@ test('rename binds stable IDs and emits zero structural/edge operations', () => 
     currentSnapshot: snapshot,
     dictionaryFingerprint: 'd',
     commitId: 'id',
+    // 이름 등록 정책(미등록·용어 연결 보류)은 별도 테스트가 검증한다. 여기서는 패치 계산만 본다.
+    enforceRegisteredNames: false,
   });
   assert.ok('kind' in commit);
   if (!('kind' in commit)) return;
@@ -164,7 +164,6 @@ test('remote-only fields update base without rewriting text or emitting stale va
     block = generateTableBlock('t', snapshot),
     text = block.text.replace('첫째 ::INT', '로컬😀 ::INT');
   const remote = structuredClone(snapshot);
-  remote.dictionary = registeredNameDictionary(['로컬😀']);
   remote.nodes[0].data.columns[0].type = 'BIGINT';
   const merged = mergeRemoteIntoLocalEdit({
     base: block,
@@ -181,6 +180,8 @@ test('remote-only fields update base without rewriting text or emitting stale va
     currentSnapshot: remote,
     dictionaryFingerprint: 'd',
     commitId: 'id',
+    // 이름 등록 정책(미등록·용어 연결 보류)은 별도 테스트가 검증한다. 여기서는 패치 계산만 본다.
+    enforceRegisteredNames: false,
   });
   assert.ok('kind' in commit);
   if ('kind' in commit)
@@ -428,7 +429,6 @@ for (const label of ['occupied', '기존논리명'])
       id: 'other',
       data: { label: 'occupied', logicalTableName: '기존논리명', columns: [] },
     });
-    snapshot.dictionary = registeredNameDictionary([label]);
     const base = generateTableBlock('t', snapshot);
     const result = computeBlockCommit({
       base,
@@ -436,6 +436,8 @@ for (const label of ['occupied', '기존논리명'])
       currentSnapshot: snapshot,
       dictionaryFingerprint: 'd',
       commitId: 'rename',
+      // 이름 등록 정책은 별도 테스트가 검증한다. 여기서는 표시명 충돌 검사만 본다.
+      enforceRegisteredNames: false,
     });
     assert.ok(!('kind' in result));
     if (!('kind' in result)) assert.deepEqual(result.reasons, ['duplicate-name']);

@@ -450,7 +450,7 @@ test('duplicate recovery still reports a same-field conflict against current aut
   h.controller.dispose();
 });
 
-test('unregistered new name is held with zero writes and local text; registration re-validates automatically', () => {
+test('unregistered new name is held with zero writes and local text; registration switches it to the term-link hold', () => {
   const h = harness();
   const edited = h.block.text.replace('value ::INT', '신규 코드 ::INT');
   h.edit(edited);
@@ -466,9 +466,33 @@ test('unregistered new name is held with zero writes and local text; registratio
   assert.equal(h.commits.length, 0, 'still held without a dictionary change');
   h.snapshot.dictionary = registeredNameDictionary(['신규 코드']);
   h.controller.revalidateUnknownTerms();
-  h.tick(1000);
-  assert.equal(h.commits.length, 1);
-  assert.equal(h.controller.get('t')?.state.status, 'CLEAN');
+  h.tick(6000);
+  // 등록된 용어로 연결되는 이름 변경은 연결을 쓸 수 없어 계속 보류한다(쓰기 0, 원문 보존).
+  assert.equal(h.commits.length, 0);
+  assert.equal(h.controller.get('t')?.state.status, 'UNSUPPORTED');
+  assert.deepEqual(h.controller.get('t')?.failure?.reasons, ['term-link-unsupported']);
+  assert.equal(h.visible(), edited);
+  assert.equal(h.snapshot.nodes[0].data.columns[0].name, 'value');
+  // 등록이 사라지면 다시 미등록 보류로 돌아온다.
+  h.snapshot.dictionary = registeredNameDictionary([]);
+  h.controller.revalidateUnknownTerms();
+  h.tick(6000);
+  assert.equal(h.commits.length, 0);
+  assert.deepEqual(h.controller.get('t')?.failure?.reasons, ['unknown-term']);
+  h.controller.dispose();
+});
+test('a registered-term rename is held, and editing the name back lifts the hold without any write', () => {
+  const h = harness();
+  h.snapshot.dictionary = registeredNameDictionary(['신규 코드']);
+  h.edit(h.block.text.replace('value ::INT', '신규 코드 ::INT'));
+  h.tick(6000);
+  assert.equal(h.commits.length, 0);
+  assert.equal(h.controller.get('t')?.state.status, 'UNSUPPORTED');
+  assert.deepEqual(h.controller.get('t')?.failure?.reasons, ['term-link-unsupported']);
+  assert.equal(h.snapshot.nodes[0].data.columns[0].name, 'value');
+  h.edit(h.block.text);
+  h.tick(6000);
+  assert.equal(h.commits.length, 0, 'reverting to the original text writes nothing');
   assert.equal(h.controller.get('t')?.failure, undefined);
   h.controller.dispose();
 });
