@@ -102,6 +102,7 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
   }[] = [];
   const registeredTerms: string[] = [];
   const registeredDomains: string[] = [];
+  const lensDetails: DictionaryLensIssue[] = [];
   const commitCodeBlock = (commit: CodeBlockCommit) => {
     commits.push(commit);
     for (const patch of commit.patches) {
@@ -233,6 +234,9 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
     onRegisterDomain: (name: string) => {
       registeredDomains.push(name);
     },
+    onShowLensDetail: (issue: DictionaryLensIssue) => {
+      lensDetails.push(issue);
+    },
   };
   let result = h.render(() => hook(input));
   h.runEffects();
@@ -350,12 +354,14 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
     navigations,
     registeredTerms,
     registeredDomains,
+    lensDetails,
     quickFixes: (markers: editor.IMarkerData[]) =>
       codeActionProviders.flatMap(
         (provider) => provider.provideCodeActions(model, {}, { markers }).actions,
       ),
     commandCount: () => commandHandlers.size,
-    runCommand: (id: string, ...args: string[]) => commandHandlers.get(id)?.({}, ...args),
+    runCommand: (id: string, ...args: unknown[]) =>
+      commandHandlers.get(id)?.({}, ...(args as string[])),
     hintTexts: () =>
       model
         .getAllDecorations()
@@ -598,6 +604,8 @@ test('hook: dictionary lens markers appear on clean blocks, hide while editing, 
         columnIndex: 0,
         columnId: 'b-col',
         status: 'name-mismatch',
+        cause: 'document' as const,
+        sameNameColumns: 1,
         logicalName: '값',
         name: 'value_b',
         expectedName: 'val_b',
@@ -607,6 +615,8 @@ test('hook: dictionary lens markers appear on clean blocks, hide while editing, 
         columnIndex: 0,
         columnId: 'a-col',
         status: 'unregistered',
+        cause: 'document' as const,
+        sameNameColumns: 1,
         logicalName: '값',
         name: 'value_a',
       },
@@ -647,6 +657,8 @@ test('hook: lens issues whose column no longer matches the block are skipped (no
         columnIndex: 0,
         columnId: 'removed-column',
         status: 'name-mismatch',
+        cause: 'document' as const,
+        sameNameColumns: 1,
         logicalName: '값',
         name: 'value_a',
         expectedName: 'val_a',
@@ -667,6 +679,8 @@ test('hook: lens markers are capped and warnings win over info hints', async () 
         columnIndex: 0,
         columnId: 'a-col',
         status: 'unregistered' as const,
+        cause: 'document' as const,
+        sameNameColumns: 1,
         logicalName: '값',
         name: 'value_a',
       }),
@@ -676,6 +690,8 @@ test('hook: lens markers are capped and warnings win over info hints', async () 
       columnIndex: 0,
       columnId: 'b-col',
       status: 'name-mismatch',
+      cause: 'document' as const,
+      sameNameColumns: 1,
       logicalName: '값',
       name: 'value_b',
       expectedName: 'val_b',
@@ -745,17 +761,63 @@ test('hook: Quick Fix offers to register an unregistered name as a term and open
 });
 test('hook: Quick Fix commands are disposable and do not accumulate across mounts', async () => {
   const first = await mounted();
-  assert.equal(first.commandCount(), 2, 'one term and one domain command per mount');
+  assert.equal(first.commandCount(), 3, 'term, domain and detail commands per mount');
   first.close();
   assert.equal(first.commandCount(), 0, 'unmount disposes the registered commands');
   const second = await mounted();
   try {
-    assert.equal(second.commandCount(), 2);
+    assert.equal(second.commandCount(), 3);
   } finally {
     second.close();
   }
 });
-test('hook: Quick Fix is also offered on dictionary-lens "unregistered" hints', async () => {
+test('hook: lens mismatch markers underline only the logical name and always offer an explanation (never "No quick fixes")', async () => {
+  const h = await mounted(2, undefined, { logical: true });
+  try {
+    const issue = {
+      tableId: 'a',
+      columnIndex: 0,
+      columnId: 'a-col',
+      status: 'name-mismatch' as const,
+      logicalName: '값 a',
+      name: 'value_a',
+      expectedName: 'val_a',
+      cause: 'dictionary' as const,
+      termPhysicalName: 'value_a',
+      sameNameColumns: 3,
+    };
+    h.setLens([issue]);
+    const [marker] = h.lensMarkers();
+    assert.ok(marker.message.includes('erd.dictionaryLens.dictionaryInconsistent'));
+    assert.ok(marker.message.includes('"count":"3"'), 'impact count is shown');
+    const line = h.model.getLineContent(marker.startLineNumber);
+    const token = findColumnNameToken(line)!;
+    assert.equal(marker.startColumn, token.startColumn);
+    assert.equal(marker.endColumn, token.endColumn, 'underline stops at the name token');
+    const actions = h.quickFixes(h.lensMarkers());
+    assert.equal(actions.length, 1);
+    assert.match(actions[0].title, /erd\.quickFix\.showDictionaryDetail/);
+    h.runCommand(actions[0].command.id, actions[0].command.arguments[0] as never);
+    assert.equal(h.lensDetails.length, 1);
+    assert.equal(h.lensDetails[0].logicalName, '값 a');
+    assert.equal(h.commits.length, 0, 'the explanation never writes');
+  } finally {
+    h.close();
+  }
+});
+test('hook: physical-name hints carry no hover text (the name is already visible)', async () => {
+  const h = await mounted(2, undefined, { logical: true });
+  try {
+    const hoverTexts = h.model
+      .getAllDecorations()
+      .map((decoration) => (decoration.options as { hoverMessage?: unknown }).hoverMessage)
+      .filter(Boolean);
+    assert.equal(hoverTexts.length, 0);
+  } finally {
+    h.close();
+  }
+});
+test('hook: Quick Fix on dictionary-lens markers: register for unregistered names, explanation for mismatches', async () => {
   const h = await mounted(2, undefined, { logical: true });
   try {
     h.setLens([
@@ -764,6 +826,8 @@ test('hook: Quick Fix is also offered on dictionary-lens "unregistered" hints', 
         columnIndex: 0,
         columnId: 'a-col',
         status: 'unregistered',
+        cause: 'document' as const,
+        sameNameColumns: 1,
         logicalName: '값 a',
         name: 'value_a',
       },
@@ -772,14 +836,22 @@ test('hook: Quick Fix is also offered on dictionary-lens "unregistered" hints', 
         columnIndex: 0,
         columnId: 'b-col',
         status: 'name-mismatch',
+        cause: 'document' as const,
+        sameNameColumns: 1,
         logicalName: '값 b',
         name: 'value_b',
         expectedName: 'val_b',
       },
     ]);
     const actions = h.quickFixes(h.lensMarkers());
-    assert.equal(actions.length, 1, 'only the unregistered name can be registered');
-    assert.deepEqual(Array.from(actions[0].command.arguments), ['값 a']);
+    assert.equal(actions.length, 2, 'every lens marker has an action');
+    const register = actions.find((action) => action.title.includes('registerTerm'));
+    assert.ok(register, 'the unregistered name can be registered');
+    assert.deepEqual(Array.from(register.command.arguments), ['값 a']);
+    assert.ok(
+      actions.some((action) => action.title.includes('showDictionaryDetail')),
+      'the mismatch explains itself instead of "No quick fixes"',
+    );
   } finally {
     h.close();
   }

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import {
   buildDictionaryLens,
+  summarizeDictionaryLens,
   dictionaryLensMessage,
   dictionaryLensSeverity,
   type DictionaryLensDeps,
@@ -243,4 +244,68 @@ test('마커 명세: 미등록 이름은 용어, 미등록 도메인은 도메�
     ],
   });
   assert.equal(link[0]?.quickFix, undefined, '이미 등록된 용어 연결 보류는 등록 대상이 아니다');
+});
+
+/** 용어 '상태'(status)는 단어 조합(state)과 다르고, 컬럼은 용어를 따른다. */
+function inconsistentResolver(query: string): LogicalNameResolution {
+  const composed: Record<string, string> = { 상태: 'state', '등록 일시': 'create_datetime' };
+  const termPhysical: Record<string, string> = { 상태: 'status', '등록 일시': 'create_datetime' };
+  const physicalName = composed[query];
+  return {
+    input: query,
+    query,
+    isRegisteredTerm: !!physicalName,
+    isWordCompleteMatch: !!physicalName,
+    physicalName: physicalName ?? '',
+    domainId: null,
+    term: termPhysical[query] ? { physicalName: termPhysical[query] } : undefined,
+  } as unknown as LogicalNameResolution;
+}
+
+test('원인 분류: 컬럼이 용어를 따르는데 단어 조합과 다르면 사전 문제, 컬럼이 용어와 다르면 문서 문제', () => {
+  const issues = buildDictionaryLens(
+    [
+      block('t1', [
+        { id: 'a', logicalName: '상태', name: 'status', type: 'VARCHAR(10)' },
+        { id: 'b', logicalName: '등록 일시', name: 'reg_dt', type: 'TIMESTAMP' },
+      ]),
+      block('t2', [{ id: 'c', logicalName: '상태', name: 'status', type: 'VARCHAR(10)' }]),
+    ],
+    { ...deps, resolveLogicalName: inconsistentResolver },
+  );
+  const byCol = new Map(issues.map((i) => [i.columnId, i]));
+  assert.equal(byCol.get('a')?.cause, 'dictionary');
+  assert.equal(byCol.get('a')?.termPhysicalName, 'status');
+  assert.equal(byCol.get('a')?.expectedName, 'state');
+  assert.equal(byCol.get('a')?.sameNameColumns, 2, '같은 용어를 쓰는 컬럼 수(영향 범위)');
+  assert.equal(
+    byCol.get('b')?.cause,
+    'document',
+    '컬럼이 용어(create_datetime)와 달라 문서에서 고칠 일',
+  );
+  assert.equal(
+    dictionaryLensMessage(byCol.get('a')!).key,
+    'erd.dictionaryLens.dictionaryInconsistent',
+  );
+  assert.deepEqual(dictionaryLensMessage(byCol.get('a')!).args, {
+    logical: '상태',
+    term: 'status',
+    composed: 'state',
+    count: '2',
+  });
+  assert.equal(dictionaryLensMessage(byCol.get('b')!).key, 'erd.dictionaryLens.nameMismatch');
+  assert.equal(dictionaryLensSeverity('name-mismatch'), 'warning', '사전 문제도 경고로 표시한다');
+});
+
+test('건수 요약: 컬럼 수와 별도로 서로 다른 용어 수를 센다', () => {
+  const issues = buildDictionaryLens(
+    [
+      block('t1', [{ id: 'a', logicalName: '상태', name: 'status', type: 'X' }]),
+      block('t2', [{ id: 'c', logicalName: '상태', name: 'status', type: 'X' }]),
+      block('t3', [{ id: 'd', logicalName: '등록 일시', name: 'reg_dt', type: 'X' }]),
+    ],
+    { ...deps, resolveLogicalName: inconsistentResolver },
+  );
+  assert.deepEqual(summarizeDictionaryLens(issues), { terms: 2, columns: 3 });
+  assert.deepEqual(summarizeDictionaryLens([]), { terms: 0, columns: 0 });
 });

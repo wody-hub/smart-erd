@@ -2394,15 +2394,22 @@
       "nameMismatch": "Physical name differs from the dictionary: {{logical}} → dictionary {{expected}} (current {{name}})",
       "typeMismatch": "Type differs from the dictionary: {{logical}} → dictionary {{expected}} (current {{actual}})",
       "unregistered": "Logical name is not registered in the dictionary: {{logical}}",
-      "summary": "{{count}} dictionary checks",
-      "summaryHint": "Columns whose saved ERD data differs from the dictionary. Marked on the matching code lines."
-    },
-    "physicalHint": {
-      "hover": "Physical name: {{name}}"
+      "summary": "{{terms}} dictionary terms · {{count}} columns to check",
+      "summaryHint": "Columns whose saved ERD data differs from the dictionary. Marked on the matching code lines.",
+      "dictionaryInconsistent": "Dictionary cleanup needed: term ‘{{logical}}’ has physical name {{term}} but its word composition is {{composed}}. The column follows the term, so this document is fine. ({{count}} columns in this document)",
+      "detail": {
+        "title": "Dictionary check: ‘{{logical}}’",
+        "dictionary": "Term ‘{{logical}}’ has physical name {{term}}, but the word-composition rule (word physical names joined with _) gives {{composed}}. The columns in this document follow the term, so the document is fine; the dictionary (term or word) needs cleanup. Columns using this term in this document: {{count}}.",
+        "name": "The physical name of column ‘{{logical}}’ differs from the dictionary. Current {{name}}, dictionary {{expected}}.",
+        "type": "The type of column ‘{{logical}}’ differs from the dictionary. Current {{actual}}, dictionary {{expectedType}}.",
+        "stepFix": "Clean up the physical name in Dictionary > Terms (or Words), one term at a time while checking the impact.",
+        "stepImpact": "Changing a term's physical name can rename the columns that use it, i.e. DB column names. Verify against the real DB before changing."
+      }
     },
     "quickFix": {
       "registerTerm": "Register term ‘{{name}}’…",
-      "registerDomain": "Register domain ‘{{name}}’…"
+      "registerDomain": "Register domain ‘{{name}}’…",
+      "showDictionaryDetail": "Explain this dictionary check…"
     }
   },
   "dictionary": {

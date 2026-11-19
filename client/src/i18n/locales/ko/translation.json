@@ -2392,15 +2392,22 @@
       "nameMismatch": "사전 기준과 물리명이 다릅니다: {{logical}} → 사전 {{expected}} (현재 {{name}})",
       "typeMismatch": "사전 기준과 타입이 다릅니다: {{logical}} → 사전 {{expected}} (현재 {{actual}})",
       "unregistered": "사전에 등록되지 않은 논리명입니다: {{logical}}",
-      "summary": "사전 점검 {{count}}건",
-      "summaryHint": "저장된 ERD와 사전이 다른 컬럼입니다. 코드의 해당 줄에 표시됩니다."
-    },
-    "physicalHint": {
-      "hover": "물리명: {{name}}"
+      "summary": "사전 점검 {{terms}}개 용어 · 컬럼 {{count}}",
+      "summaryHint": "저장된 ERD와 사전이 다른 컬럼입니다. 코드의 해당 줄에 표시됩니다.",
+      "dictionaryInconsistent": "사전 정리 필요: 용어 ‘{{logical}}’의 물리명 {{term}}이(가) 단어 조합 {{composed}}와(과) 다릅니다. 컬럼은 용어를 그대로 따르고 있어 문서는 정상입니다. (이 문서의 컬럼 {{count}}개)",
+      "detail": {
+        "title": "사전 점검: ‘{{logical}}’",
+        "dictionary": "용어 ‘{{logical}}’의 물리명은 {{term}}이지만, 단어 조합 규칙(단어 물리명을 _ 로 연결)으로는 {{composed}}입니다. 이 문서의 컬럼은 용어를 그대로 따르고 있어 문서에는 문제가 없고, 사전(용어 또는 단어)을 정리해야 해소됩니다. 이 용어를 쓰는 컬럼: 이 문서에서 {{count}}개.",
+        "name": "컬럼 ‘{{logical}}’의 물리명이 사전과 다릅니다. 현재 {{name}}, 사전 기준 {{expected}}.",
+        "type": "컬럼 ‘{{logical}}’의 타입이 사전과 다릅니다. 현재 {{actual}}, 사전 기준 {{expectedType}}.",
+        "stepFix": "사전 > 용어(또는 단어)에서 물리명을 정리하세요. 한 번에 모두 고치지 말고 용어 단위로 영향을 확인하며 정리합니다.",
+        "stepImpact": "용어 물리명을 바꾸면 이 용어를 쓰는 컬럼의 이름, 곧 DB 컬럼명이 바뀔 수 있습니다. 실제 DB와 맞는지 확인한 뒤 변경하세요."
+      }
     },
     "quickFix": {
       "registerTerm": "‘{{name}}’ 용어 등록…",
-      "registerDomain": "‘{{name}}’ 도메인 등록…"
+      "registerDomain": "‘{{name}}’ 도메인 등록…",
+      "showDictionaryDetail": "사전 점검 설명 보기…"
     }
   },
   "dictionary": {

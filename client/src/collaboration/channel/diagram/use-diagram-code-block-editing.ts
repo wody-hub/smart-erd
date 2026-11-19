@@ -61,7 +61,9 @@ import useCanvasStore from '@/stores/erd/useCanvasStore';
 let commandSequence = 0;
 
 /** Quick Fix로 새로 등록할 수 있는 사전 항목. */
-type QuickFix = { kind: 'term' | 'domain'; name: string };
+type QuickFix =
+  | { kind: 'term' | 'domain'; name: string }
+  | { kind: 'detail'; issue: DictionaryLensIssue };
 
 /** 편집 전용 패널의 Monaco·문서 연결 입력. */
 interface CodeBlockEditingInput {
@@ -87,6 +89,8 @@ interface CodeBlockEditingInput {
   onRegisterTerm?: (logicalName: string) => void;
   /** Quick Fix에서 미등록 도메인을 등록할 때 호출한다. */
   onRegisterDomain?: (name: string) => void;
+  /** 사전 점검 경고의 원인·영향 설명을 열 때 호출한다. */
+  onShowLensDetail?: (issue: DictionaryLensIssue) => void;
 }
 /**
  * 최신 상태를 유지하는 편집 모델·컨트롤러 연결.
@@ -512,22 +516,30 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         if (!range) continue;
         const line = range.startLineNumber;
         const content = model.getLineContent(line);
-        const startColumn = content.length - content.trimStart().length + 1;
+        // 밑줄은 줄 전체가 아니라 논리명 토큰에만 긋는다(없으면 줄 전체).
+        const token = findColumnNameToken(content);
+        const startColumn = token?.startColumn ?? content.length - content.trimStart().length + 1;
+        const endColumn = token?.endColumn ?? model.getLineMaxColumn(line);
         const message = dictionaryLensMessage(issue);
         const marker: editor.IMarkerData = {
           startLineNumber: line,
           endLineNumber: line,
           startColumn,
-          endColumn: Math.max(startColumn + 1, model.getLineMaxColumn(line)),
+          endColumn: Math.max(startColumn + 1, endColumn),
           severity:
             dictionaryLensSeverity(issue.status) === 'warning'
               ? monaco.MarkerSeverity.Warning
               : monaco.MarkerSeverity.Info,
           message: translate(message.key, message.args),
         };
-        // 사전에 없는 논리명은 그 자리에서 용어로 등록할 수 있다.
-        if (issue.status === 'unregistered')
-          lensQuickFixes.set(markerKey(marker), { kind: 'term', name: issue.logicalName });
+        // 사전에 없는 이름은 그 자리에서 용어로 등록할 수 있다. 그 밖의 불일치는 원인·영향 설명을 연다
+        // ("No quick fixes available"로 끝나지 않게 한다).
+        lensQuickFixes.set(
+          markerKey(marker),
+          issue.status === 'unregistered'
+            ? { kind: 'term', name: issue.logicalName }
+            : { kind: 'detail', issue },
+        );
         markers.push(marker);
       }
       monaco.editor.setModelMarkers(model, CODE_BLOCK_LENS_MARKER_OWNER, markers);
@@ -539,10 +551,6 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       const collection = collections.get(id);
       const head = collection?.getRange(0);
       if (!block || !collection || !head) return [];
-      const translate = latest.current.t as unknown as (
-        key: string,
-        args?: Record<string, string>,
-      ) => string;
       const decorations: editor.IModelDeltaDecoration[] = [];
       const add = (line: number, column: number, physicalName: string) => {
         if (line < 1 || line > model.getLineCount()) return;
@@ -555,7 +563,6 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
           },
           options: {
             showIfCollapsed: true,
-            hoverMessage: { value: translate('erd.physicalHint.hover', { name: physicalName }) },
             after: {
               content: ` (${physicalName})`,
               inlineClassName: 'dsl-physical-name-hint',
@@ -630,12 +637,18 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       const commandSuffix = ++commandSequence;
       const termCommand = `erd-unified-editing.registerTerm.${commandSuffix}`;
       const domainCommand = `erd-unified-editing.registerDomain.${commandSuffix}`;
+      const detailCommand = `erd-unified-editing.lensDetail.${commandSuffix}`;
       disposables.push(
         monaco.editor.registerCommand(termCommand, (_accessor: unknown, name: string) =>
           latest.current.onRegisterTerm?.(name),
         ),
         monaco.editor.registerCommand(domainCommand, (_accessor: unknown, name: string) =>
           latest.current.onRegisterDomain?.(name),
+        ),
+        monaco.editor.registerCommand(
+          detailCommand,
+          (_accessor: unknown, issue: DictionaryLensIssue) =>
+            latest.current.onShowLensDetail?.(issue),
         ),
       );
       disposables.push(
@@ -654,26 +667,38 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
               for (const marker of context.markers) {
                 const fix =
                   blockQuickFixes.get(markerKey(marker)) ?? lensQuickFixes.get(markerKey(marker));
-                const handler =
-                  fix?.kind === 'term'
-                    ? latest.current.onRegisterTerm
-                    : fix?.kind === 'domain'
-                      ? latest.current.onRegisterDomain
-                      : undefined;
-                if (!fix || !handler) continue;
-                const title = translate(
-                  fix.kind === 'term' ? 'erd.quickFix.registerTerm' : 'erd.quickFix.registerDomain',
-                  { name: fix.name },
-                );
+                if (!fix) continue;
+                const enabled =
+                  fix.kind === 'term'
+                    ? !!latest.current.onRegisterTerm
+                    : fix.kind === 'domain'
+                      ? !!latest.current.onRegisterDomain
+                      : !!latest.current.onShowLensDetail;
+                if (!enabled) continue;
+                const title =
+                  fix.kind === 'detail'
+                    ? translate('erd.quickFix.showDictionaryDetail')
+                    : translate(
+                        fix.kind === 'term'
+                          ? 'erd.quickFix.registerTerm'
+                          : 'erd.quickFix.registerDomain',
+                        { name: fix.name },
+                      );
+                const commandId =
+                  fix.kind === 'term'
+                    ? termCommand
+                    : fix.kind === 'domain'
+                      ? domainCommand
+                      : detailCommand;
                 actions.push({
                   title,
                   kind: 'quickfix',
                   diagnostics: [marker],
                   isPreferred: true,
                   command: {
-                    id: fix.kind === 'term' ? termCommand : domainCommand,
+                    id: commandId,
                     title,
-                    arguments: [fix.name],
+                    arguments: [fix.kind === 'detail' ? fix.issue : fix.name],
                   },
                 });
               }

@@ -54,7 +54,10 @@ for (const locale of ['ko', 'en'])
         useDiagramCodeBlockEditing: () => ({ blocks: [], onMount() {} }),
       },
       'use-diagram-unapplied-shared-draft': { useDiagramUnappliedSharedDraft: () => false },
-      'dictionary-lens': { buildDictionaryLens: () => [] },
+      'dictionary-lens': {
+        buildDictionaryLens: () => [],
+        summarizeDictionaryLens: () => ({ terms: 0, columns: 0 }),
+      },
       ErdDictionaryContext: {
         useErdDictionary: () => ({ terms: [], domains: [], dictionaryRevision: 0 }),
       },

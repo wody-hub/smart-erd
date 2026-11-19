@@ -17,7 +17,18 @@ import { useDarkMode } from '@/hooks/useDarkMode';
 import { termLinkDiagnostics, unknownTermDiagnostics } from '@/lib/code-block-commit';
 import type { BlockCommitFailure } from '@/lib/code-block-commit';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
-import { buildDictionaryLens } from '@/lib/dictionary-lens';
+import {
+  buildDictionaryLens,
+  summarizeDictionaryLens,
+  type DictionaryLensIssue,
+} from '@/lib/dictionary-lens';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import QuickTermDialog from '@/components/erd/QuickTermDialog';
 import QuickDomainDialog from '@/components/erd/QuickDomainDialog';
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
@@ -108,6 +119,8 @@ export default function DslEditableProjectionPanel({
   const [quickTerm, setQuickTerm] = useState<string | null>(null);
   /** Quick Fix로 새로 등록하려는 도메인 논리명(null이면 닫힘). */
   const [quickDomain, setQuickDomain] = useState<string | null>(null);
+  /** 사전 점검 경고의 원인·영향 설명을 보여 줄 항목(null이면 닫힘). */
+  const [lensDetail, setLensDetail] = useState<DictionaryLensIssue | null>(null);
   const editing = useDiagramCodeBlockEditing({
     accountId,
     diagramId,
@@ -120,7 +133,9 @@ export default function DslEditableProjectionPanel({
     onNavigateToTable,
     onRegisterTerm: setQuickTerm,
     onRegisterDomain: setQuickDomain,
+    onShowLensDetail: setLensDetail,
   });
+  const lensSummary = useMemo(() => summarizeDictionaryLens(lens), [lens]);
   const duplicates = useMemo(
     () =>
       projection.blocks.flatMap((block) =>
@@ -152,13 +167,16 @@ export default function DslEditableProjectionPanel({
           {t(ready ? 'erd.unifiedEditing.editable' : 'erd.unifiedEditing.BLOCKED')}
         </span>
         {!changedBlocks.length && <span>{t('erd.unifiedEditing.CLEAN')}</span>}
-        {lens.length > 0 && (
+        {lensSummary.columns > 0 && (
           <span
             className="text-muted-foreground"
             data-testid="dsl-dictionary-lens-count"
             title={t('erd.dictionaryLens.summaryHint')}
           >
-            {t('erd.dictionaryLens.summary', { count: lens.length })}
+            {t('erd.dictionaryLens.summary', {
+              terms: lensSummary.terms,
+              count: lensSummary.columns,
+            })}
           </span>
         )}
       </div>
@@ -324,6 +342,44 @@ export default function DslEditableProjectionPanel({
           }}
         />
       </div>
+      <Dialog open={lensDetail !== null} onOpenChange={(open) => !open && setLensDetail(null)}>
+        <DialogContent data-testid="dsl-dictionary-lens-detail">
+          <DialogHeader>
+            <DialogTitle>
+              {t('erd.dictionaryLens.detail.title', { logical: lensDetail?.logicalName ?? '' })}
+            </DialogTitle>
+            <DialogDescription>
+              {lensDetail?.cause === 'dictionary'
+                ? t('erd.dictionaryLens.detail.dictionary', {
+                    logical: lensDetail.logicalName,
+                    term: lensDetail.termPhysicalName ?? '',
+                    composed: lensDetail.expectedName ?? '',
+                    count: lensDetail.sameNameColumns,
+                  })
+                : lensDetail
+                  ? t(
+                      lensDetail.status === 'type-mismatch'
+                        ? 'erd.dictionaryLens.detail.type'
+                        : 'erd.dictionaryLens.detail.name',
+                      {
+                        logical: lensDetail.logicalName,
+                        name: lensDetail.name,
+                        expected: lensDetail.expectedName ?? '',
+                        actual: lensDetail.actualType ?? '',
+                        expectedType: lensDetail.expectedType ?? '',
+                      },
+                    )
+                  : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {lensDetail?.cause === 'dictionary' && (
+            <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+              <li>{t('erd.dictionaryLens.detail.stepFix')}</li>
+              <li>{t('erd.dictionaryLens.detail.stepImpact')}</li>
+            </ul>
+          )}
+        </DialogContent>
+      </Dialog>
       <QuickTermDialog
         open={quickTerm !== null}
         onOpenChange={(open) => {

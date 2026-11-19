@@ -36,6 +36,15 @@ export interface DictionaryLensIssue {
   expectedType?: string;
   /** 현재 타입(type-mismatch) */
   actualType?: string;
+  /**
+   * 누가 고쳐야 하는지. `dictionary`는 컬럼이 용어를 그대로 따르는데 용어의 물리명이 단어 조합과 다른 경우로,
+   * 문서가 아니라 사전을 정리해야 한다. `document`는 컬럼이 사전과 달라 문서에서 고칠 일이 있는 경우다.
+   */
+  cause: 'dictionary' | 'document';
+  /** 용어에 등록된 물리명(cause가 dictionary일 때) */
+  termPhysicalName?: string;
+  /** 같은 논리명을 쓰는 이 문서의 컬럼 수 */
+  sameNameColumns: number;
 }
 
 /** 한 번에 표시하는 마커 상한. 사전이 비었거나 레거시가 많은 문서에서 마커가 수천 개로 불어나는 것을 막는다. */
@@ -64,6 +73,16 @@ export function dictionaryLensMessage(issue: DictionaryLensIssue): {
   key: string;
   args: Record<string, string>;
 } {
+  if (issue.status === 'name-mismatch' && issue.cause === 'dictionary')
+    return {
+      key: 'erd.dictionaryLens.dictionaryInconsistent',
+      args: {
+        logical: issue.logicalName,
+        term: issue.termPhysicalName ?? issue.name,
+        composed: issue.expectedName ?? '',
+        count: String(issue.sameNameColumns),
+      },
+    };
   if (issue.status === 'name-mismatch')
     return {
       key: 'erd.dictionaryLens.nameMismatch',
@@ -83,6 +102,26 @@ export function dictionaryLensMessage(issue: DictionaryLensIssue): {
       },
     };
   return { key: 'erd.dictionaryLens.unregistered', args: { logical: issue.logicalName } };
+}
+
+/** 점검 결과의 건수 요약. 같은 논리명(용어)은 한 건으로 센다. */
+export interface DictionaryLensSummary {
+  /** 서로 다른 논리명(용어) 수 */
+  terms: number;
+  /** 컬럼 수 */
+  columns: number;
+}
+
+/**
+ * 컬럼 단위 불일치를 원인 단위(논리명)로 묶어 센다.
+ *
+ * @param issues 불일치 목록
+ * @returns 용어 수와 컬럼 수
+ */
+export function summarizeDictionaryLens(
+  issues: readonly DictionaryLensIssue[],
+): DictionaryLensSummary {
+  return { terms: new Set(issues.map((issue) => issue.logicalName)).size, columns: issues.length };
 }
 
 /**
@@ -115,18 +154,35 @@ export function buildDictionaryLens(
         warning.status !== 'unregistered'
       )
         return;
+      const logicalName = column.logicalName.trim();
+      // 컬럼이 연결된(또는 이름이 일치하는) 용어의 물리명. 컬럼이 용어를 따르는데 단어 조합과만 다르면 사전 문제다.
+      const termPhysicalName =
+        (column.termId != null ? deps.findTermById(column.termId)?.physicalName : undefined) ??
+        deps.resolveLogicalName(logicalName).term?.physicalName;
+      const dictionaryCause =
+        warning.status === 'name-mismatch' &&
+        termPhysicalName !== undefined &&
+        column.name === termPhysicalName &&
+        warning.expectedName !== termPhysicalName;
       issues.push({
         tableId: block.tableId,
         columnIndex,
         columnId: column.id,
         status: warning.status,
-        logicalName: column.logicalName.trim(),
+        logicalName,
         name: column.name,
         expectedName: warning.expectedName,
         expectedType: warning.expectedType,
         actualType: warning.actualType,
+        cause: dictionaryCause ? 'dictionary' : 'document',
+        termPhysicalName: dictionaryCause ? termPhysicalName : undefined,
+        sameNameColumns: 1,
       });
     });
   }
+  // 같은 논리명을 쓰는 컬럼 수(영향 범위)를 채운다.
+  const usage = new Map<string, number>();
+  for (const issue of issues) usage.set(issue.logicalName, (usage.get(issue.logicalName) ?? 0) + 1);
+  for (const issue of issues) issue.sameNameColumns = usage.get(issue.logicalName) ?? 1;
   return issues;
 }
