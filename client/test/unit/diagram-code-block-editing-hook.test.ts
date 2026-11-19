@@ -444,6 +444,29 @@ test('hook: unregistered new name is held with a named marker; registering it sw
     h.close();
   }
 });
+test('hook: a parser error blocks the commit and the marker uses the specific parser message, not the generic hint', async () => {
+  const h = await mounted();
+  try {
+    h.edit('value_b ::INT', 'value_b ::VARCHAR(');
+    h.tick(6000);
+    assert.equal(h.commits.length, 0, 'invalid text never reaches the document');
+    assert.equal(
+      h.state().blocks.find((block) => block.base.tableId === 'b')?.state.status,
+      'INVALID',
+    );
+    assert.ok(h.markers().length > 0);
+    assert.ok(
+      h.markers().every((marker) => marker.message.includes('erd.dsl.error.')),
+      `specific parser keys expected: ${JSON.stringify(h.markers().map((m) => m.message))}`,
+    );
+    assert.ok(
+      h.markers().every((marker) => !marker.message.includes('erd.unifiedEditing.invalid')),
+    );
+    assert.match(h.model.getValue(), /value_b ::VARCHAR\(/, 'local text is preserved');
+  } finally {
+    h.close();
+  }
+});
 test('hook: multiline structural replacement keeps text and sets inline diagnostics', async () => {
   const h = await mounted();
   try {
