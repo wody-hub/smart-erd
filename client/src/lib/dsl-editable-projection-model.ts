@@ -3,6 +3,8 @@ import type { DslProjection, TableBlock } from './dsl-block-projection.js';
 
 /** 모델·배치·마커에서 공유하는 소유자 이름. */
 export const CODE_BLOCK_MARKER_OWNER = 'erd-unified-block-edit';
+/** 저장된 ERD와 사전의 불일치를 표시하는 마커 소유자. 편집 진단과 분리해 서로 지우지 않는다. */
+export const CODE_BLOCK_LENS_MARKER_OWNER = 'erd-unified-dictionary-lens';
 
 /**
  * dirty 블록의 텍스트와 상대 ID 범위를 유지하며 전체 표시 좌표를 다시 계산한다.

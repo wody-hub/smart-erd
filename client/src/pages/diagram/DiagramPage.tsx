@@ -673,6 +673,7 @@ export default function DiagramPage() {
                       canEdit={canEdit}
                       editReady={documentMutationSession?.ready ?? false}
                       isEditReady={() => canEdit && (documentMutationSession?.ready ?? false)}
+                      onNavigateToTable={handleNavigateToTableFromEditor}
                     />
                     {validationOpen && <ValidationPanel onClose={() => setValidationOpen(false)} />}
                   </div>

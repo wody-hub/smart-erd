@@ -162,6 +162,7 @@ test('panel empty batches never read or restore selection/viewport or update dec
   const editor = new Proxy(
     {
       getModel: () => model,
+      onMouseDown: () => ({ dispose() {} }),
       createDecorationsCollection: () => ({
         set: () => {
           decorationUpdates++;

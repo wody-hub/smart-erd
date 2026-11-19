@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef } from 'react';
 import Spinner from '@/components/ui/spinner';
 import type { DiagramCodeProjectionRuntime } from '@/collaboration/channel/diagram/use-diagram-code-projection';
+import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
 
 /** 내부 플래그에서만 투영 패널 코드와 훅을 로드한다. */
 const DslLiveProjectionPanel = lazy(() => import('@/components/erd/DslLiveProjectionPanel'));
@@ -24,6 +25,8 @@ interface DiagramLiveProjectionSlotProps {
   diagramId: string;
   /** 기존 읽기 런타임. */
   runtime: DiagramCodeProjectionRuntime;
+  /** 코드의 테이블 이름을 더블클릭하면 ERD 캔버스를 그 테이블로 이동시킨다. */
+  onNavigateToTable?: (request: CodeEditorTableFocusRequest) => void;
 }
 
 /**
@@ -38,6 +41,7 @@ export default function DiagramLiveProjectionSlot({
   canEdit = false,
   editReady = false,
   isEditReady = () => false,
+  onNavigateToTable,
 }: DiagramLiveProjectionSlotProps) {
   const activated = useRef({ diagramId, editing: false });
   if (activated.current.diagramId !== diagramId) activated.current = { diagramId, editing: false };
@@ -53,9 +57,15 @@ export default function DiagramLiveProjectionSlot({
             runtime={runtime}
             ready={canEdit && editReady}
             isReady={isEditReady}
+            onNavigateToTable={onNavigateToTable}
           />
         ) : (
-          <DslLiveProjectionPanel key={diagramId} diagramId={diagramId} runtime={runtime} />
+          <DslLiveProjectionPanel
+            key={diagramId}
+            diagramId={diagramId}
+            runtime={runtime}
+            onNavigateToTable={onNavigateToTable}
+          />
         )}
       </Suspense>
     </div>

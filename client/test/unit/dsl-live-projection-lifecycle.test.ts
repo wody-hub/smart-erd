@@ -107,6 +107,7 @@ test('panel remount and repeated Monaco onMount release patch subscribers and de
     const model = await createProjectionMonacoModel();
     const editor = {
       getModel: () => model,
+      onMouseDown: () => ({ dispose() {} }),
       createDecorationsCollection: (items: Parameters<typeof model.deltaDecorations>[1]) => {
         let ids = model.deltaDecorations([], items);
         return {

@@ -16,6 +16,14 @@ import type { ProjectionDictionaryVersion } from '@/collaboration/plugins/erd/er
 import { bindBlockIds } from '@/lib/code-block-commit';
 import { buildBlockMarkerSpecs } from '@/lib/code-block-diagnostic-markers';
 import {
+  dictionaryLensMessage,
+  dictionaryLensSeverity,
+  type DictionaryLensIssue,
+} from '@/lib/dictionary-lens';
+import { buildTableFocusRequest } from '@/lib/dsl-table-focus-request';
+import { findTableNameToken, isColumnInsideToken } from '@/lib/dsl-table-name-token';
+import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
+import {
   CodeBlockEditingController,
   currentBlockWarnings,
   type EditingBlock,
@@ -27,6 +35,7 @@ import {
   initializeLiveProjectionModel,
 } from '@/lib/dsl-live-projection-model';
 import {
+  CODE_BLOCK_LENS_MARKER_OWNER,
   CODE_BLOCK_MARKER_OWNER,
   layoutEditableProjection,
   replaceEditableBlock,
@@ -56,6 +65,10 @@ interface CodeBlockEditingInput {
   isReady: () => boolean;
   /** 진단·상태 번역기. */
   t: TFunction;
+  /** 저장된 ERD와 사전의 불일치. 코드 줄 마커로 표시한다(편집 중인 블록은 제외). */
+  lens?: readonly DictionaryLensIssue[];
+  /** 테이블 이름을 더블클릭하면 해당 테이블로 ERD를 이동시킨다. */
+  onNavigateToTable?: (request: CodeEditorTableFocusRequest) => void;
 }
 /**
  * 최신 상태를 유지하는 편집 모델·컨트롤러 연결.
@@ -76,13 +89,19 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
   const blocks = useRef<EditingBlock[]>([]);
   const [, refreshBlocks] = useState(0);
   const refreshRef = useRef<(() => void) | null>(null);
+  const lensRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     controllerRef.current?.setReady(input.ready && pageActive.current);
     recoveryRef.current?.restore();
   }, [input.ready]);
   useEffect(() => {
     refreshRef.current?.();
+    lensRef.current?.();
   }, [input.t]);
+  /** 사전 불일치 목록이 바뀌면(문서·사전 변경) 마커를 다시 만든다. */
+  useEffect(() => {
+    lensRef.current?.();
+  }, [input.lens]);
   /** 단어·용어가 등록되면 미등록 이름으로 보류된 블록을 최신 사전으로 자동 재검증한다. */
   useEffect(() => {
     controllerRef.current?.revalidateUnknownTerms();
@@ -235,6 +254,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
      */
     const blockIndexes = new Map<string, number>();
     const failedIds = new Set<string>();
+    const lensClean = new Map<string, boolean>();
     /** 진단이 있는 블록만 현재 decoration으로 마커를 만든다. */
     const blockMarkers = (block: EditingBlock): editor.IMarkerData[] => {
       if (
@@ -274,6 +294,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         blockIndexes.clear();
         failedIds.clear();
       }
+      let lensStale = false;
       for (const block of items) {
         const id = block.base.tableId;
         const index = blockIndexes.get(id) ?? blocks.current.length;
@@ -281,6 +302,12 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         blocks.current[index] = { ...block, state: { ...block.state } };
         if (block.failure || currentBlockWarnings(block).length) failedIds.add(id);
         else failedIds.delete(id);
+        // 사전 불일치 마커는 블록이 편집 중↔저장됨으로 바뀔 때만 다시 만든다(입력마다 전체를 재계산하지 않는다).
+        const clean = block.state.status === 'CLEAN';
+        if (lensClean.get(id) !== clean) {
+          lensClean.set(id, clean);
+          lensStale = true;
+        }
       }
       refreshBlocks((version) => version + 1);
       monaco.editor.setModelMarkers(model, CODE_BLOCK_MARKER_OWNER, [
@@ -311,6 +338,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
           return block ? blockMarkers(block) : [];
         }),
       ]);
+      if (lensStale) lensRef.current?.();
     };
     const parseStarts = new Map<string, number>();
     const controller = new CodeBlockEditingController({
@@ -418,6 +446,77 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
     });
     controllerRef.current = controller;
     refreshRef.current = refresh;
+    /** 편집 중이 아닌 블록의 컬럼 줄에 사전 불일치 마커를 만든다. */
+    const applyLens = () => {
+      const translate = latest.current.t as unknown as (
+        key: string,
+        args?: Record<string, string>,
+      ) => string;
+      const markers = (latest.current.lens ?? []).flatMap((issue) => {
+        const block = controller.get(issue.tableId);
+        // 편집 중·충돌·차단 블록은 줄 좌표와 내용이 저장본과 다를 수 있어 건너뛴다.
+        if (!block || block.state.status !== 'CLEAN') return [];
+        const range = collections.get(issue.tableId)?.getRange(issue.columnIndex + 1);
+        if (!range) return [];
+        const line = range.startLineNumber;
+        const content = model.getLineContent(line);
+        const startColumn = content.length - content.trimStart().length + 1;
+        const message = dictionaryLensMessage(issue);
+        return [
+          {
+            startLineNumber: line,
+            endLineNumber: line,
+            startColumn,
+            endColumn: Math.max(startColumn + 1, model.getLineMaxColumn(line)),
+            severity:
+              dictionaryLensSeverity(issue.status) === 'warning'
+                ? monaco.MarkerSeverity.Warning
+                : monaco.MarkerSeverity.Info,
+            message: translate(message.key, message.args),
+          },
+        ];
+      });
+      monaco.editor.setModelMarkers(model, CODE_BLOCK_LENS_MARKER_OWNER, markers);
+    };
+    lensRef.current = applyLens;
+    applyLens();
+    // 줄이 늘거나 줄면 마커 좌표가 어긋나므로 줄 수가 바뀐 편집만 잠시 뒤 다시 만든다.
+    let lensTimer: ReturnType<typeof setTimeout> | undefined;
+    disposables.push(
+      model.onDidChangeContent((event) => {
+        if (
+          !event.changes.some(
+            (change) =>
+              change.text.includes('\n') ||
+              change.range.startLineNumber !== change.range.endLineNumber,
+          )
+        )
+          return;
+        clearTimeout(lensTimer);
+        lensTimer = setTimeout(applyLens, 250);
+      }),
+      { dispose: () => clearTimeout(lensTimer) },
+    );
+    // 테이블 이름 더블클릭 → ERD에서 해당 테이블로 이동(코드는 그대로 둔다).
+    disposables.push(
+      codeEditor.onMouseDown((event) => {
+        const position = event.target.position;
+        if (event.event.detail !== 2 || !position) return;
+        const token = findTableNameToken(model.getLineContent(position.lineNumber));
+        if (!token || !isColumnInsideToken(token, position.column)) return;
+        for (const [id, collection] of collections) {
+          const range = collection.getRange(0);
+          if (!range || range.startLineNumber !== position.lineNumber) continue;
+          const block = controller.get(id);
+          const metadata = (block?.authoritative ?? block?.base)?.metadata;
+          if (!metadata) return;
+          latest.current.onNavigateToTable?.(
+            buildTableFocusRequest(metadata, range.startLineNumber, range.endLineNumber),
+          );
+          return;
+        }
+      }),
+    );
     for (const block of current.blocks) controller.add(block);
     decorate(current.blocks);
     previous = visible();
@@ -872,8 +971,10 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       disposables.forEach((item) => item.dispose());
       collections.forEach((collection) => collection.clear());
       monaco.editor.setModelMarkers(model, CODE_BLOCK_MARKER_OWNER, []);
+      monaco.editor.setModelMarkers(model, CODE_BLOCK_LENS_MARKER_OWNER, []);
       controllerRef.current = null;
       refreshRef.current = null;
+      lensRef.current = null;
     };
   };
   return {

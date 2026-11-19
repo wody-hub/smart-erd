@@ -17,6 +17,9 @@ import {
   initializeLiveProjectionModel,
 } from '@/lib/dsl-live-projection-model';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
+import { buildTableFocusRequest } from '@/lib/dsl-table-focus-request';
+import { findTableNameToken, isColumnInsideToken } from '@/lib/dsl-table-name-token';
+import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
 import {
   probeExposeProjectionEditor,
   probeProjectionPatchApplied,
@@ -28,6 +31,8 @@ interface DslLiveProjectionPanelProps {
   diagramId: string;
   /** 편집 권한과 독립적인 authoritative 읽기 런타임. */
   runtime: DiagramCodeProjectionRuntime;
+  /** 코드의 테이블 이름을 더블클릭하면 호출한다. ERD 캔버스가 해당 테이블로 이동한다. */
+  onNavigateToTable?: (request: CodeEditorTableFocusRequest) => void;
 }
 
 /**
@@ -38,6 +43,7 @@ interface DslLiveProjectionPanelProps {
 export default function DslLiveProjectionPanel({
   diagramId,
   runtime,
+  onNavigateToTable,
 }: DslLiveProjectionPanelProps) {
   const { t } = useTranslation();
   const { terms, domains, dictionaryRevision } = useErdDictionary();
@@ -55,6 +61,9 @@ export default function DslLiveProjectionPanel({
   const instanceId = useId();
   const uri = `erd-live-projection://${encodeURIComponent(diagramId)}/${encodeURIComponent(instanceId)}.dsl`;
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const mouseDownRef = useRef<{ dispose: () => void } | null>(null);
+  const onNavigateToTableRef = useRef(onNavigateToTable);
+  onNavigateToTableRef.current = onNavigateToTable;
   const decorationsRef = useRef<ReturnType<typeof createLiveProjectionDecorationUpdater> | null>(
     null,
   );
@@ -64,6 +73,7 @@ export default function DslLiveProjectionPanel({
   useEffect(
     () => () => {
       unsubscribeRef.current?.();
+      mouseDownRef.current?.dispose();
       decorationsRef.current?.clear();
     },
     [],
@@ -86,6 +96,25 @@ export default function DslLiveProjectionPanel({
       codeEditor.createDecorationsCollection(items),
     );
     decorationsRef.current.update(current.blocks);
+    // 테이블 이름 더블클릭 → ERD에서 해당 테이블로 이동. 읽기 전용 모델이라 줄 번호는 투영 블록과 같다.
+    mouseDownRef.current?.dispose();
+    mouseDownRef.current = codeEditor.onMouseDown((event) => {
+      const position = event.target.position;
+      if (event.event.detail !== 2 || !position) return;
+      const token = findTableNameToken(model.getLineContent(position.lineNumber));
+      if (!token || !isColumnInsideToken(token, position.column)) return;
+      const block = current.blocks.find(
+        (item) => item.tableRange.startLine === position.lineNumber,
+      );
+      if (!block) return;
+      onNavigateToTableRef.current?.(
+        buildTableFocusRequest(
+          block.metadata,
+          block.tableRange.startLine,
+          block.tableRange.endLine,
+        ),
+      );
+    });
     unsubscribeRef.current?.();
     unsubscribeRef.current = projection.subscribePatches(({ batch, snapshot, receivedAt }) => {
       if (!batch.patches.length && !liveProjectionRangesChanged(current.blocks, snapshot.blocks)) {

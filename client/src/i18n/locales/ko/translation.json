@@ -2387,6 +2387,13 @@
         "nullable": "NULL 허용"
       },
       "notReady": "연결과 편집 권한을 확인하는 동안 로컬 텍스트를 보관합니다."
+    },
+    "dictionaryLens": {
+      "nameMismatch": "사전 기준과 물리명이 다릅니다: {{logical}} → 사전 {{expected}} (현재 {{name}})",
+      "typeMismatch": "사전 기준과 타입이 다릅니다: {{logical}} → 사전 {{expected}} (현재 {{actual}})",
+      "unregistered": "사전에 등록되지 않은 논리명입니다: {{logical}}",
+      "summary": "사전 점검 {{count}}건",
+      "summaryHint": "저장된 ERD와 사전이 다른 컬럼입니다. 코드의 해당 줄에 표시됩니다."
     }
   },
   "dictionary": {

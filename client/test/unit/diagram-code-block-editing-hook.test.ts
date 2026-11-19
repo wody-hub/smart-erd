@@ -14,6 +14,14 @@ import type { DiagramCodeProjectionPatch } from '../../src/collaboration/channel
 import { bindBlockIds } from '../../src/lib/code-block-commit.js';
 import { buildBlockMarkerSpecs } from '../../src/lib/code-block-diagnostic-markers.js';
 import {
+  dictionaryLensMessage,
+  dictionaryLensSeverity,
+  type DictionaryLensIssue,
+} from '../../src/lib/dictionary-lens.js';
+import { buildTableFocusRequest } from '../../src/lib/dsl-table-focus-request.js';
+import { findTableNameToken, isColumnInsideToken } from '../../src/lib/dsl-table-name-token.js';
+import type { CodeEditorTableFocusRequest } from '../../src/lib/code-editor-table-navigation.js';
+import {
   CodeBlockEditingController,
   currentBlockWarnings,
 } from '../../src/lib/diagram-code-block-editing.js';
@@ -72,7 +80,9 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
   const commands = new Map<string, editor.IActionDescriptor>();
   const commits: CodeBlockCommit[] = [];
   const editingControllers: CodeBlockEditingController[] = [];
-  let markers: editor.IMarkerData[] = [];
+  const markersByOwner = new Map<string, editor.IMarkerData[]>();
+  let mouseDown: ((event: unknown) => void) | undefined;
+  const navigations: CodeEditorTableFocusRequest[] = [];
   const commitCodeBlock = (commit: CodeBlockCommit) => {
     commits.push(commit);
     for (const patch of commit.patches) {
@@ -104,6 +114,9 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
       'use-diagram-command-feedback': { useDiagramRejectedCommandToast: () => () => {} },
       'code-block-commit': { bindBlockIds },
       'code-block-diagnostic-markers': { buildBlockMarkerSpecs },
+      'dictionary-lens': { dictionaryLensMessage, dictionaryLensSeverity },
+      'dsl-table-focus-request': { buildTableFocusRequest },
+      'dsl-table-name-token': { findTableNameToken, isColumnInsideToken },
       'code-block-recovery-session': {
         ...recoverySession,
         browserRecoveryJournal: () => journal,
@@ -182,7 +195,12 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
     dictionary: { version: 1, fingerprint: 'd', dictionary: doc.dictionary },
     ready,
     isReady: () => ready,
-    t: ((key: string) => key) as TFunction,
+    t: ((key: string, args?: Record<string, string>) =>
+      args ? `${key} ${JSON.stringify(args)}` : key) as TFunction,
+    lens: [] as readonly DictionaryLensIssue[],
+    onNavigateToTable: (request: CodeEditorTableFocusRequest) => {
+      navigations.push(request);
+    },
   };
   let result = h.render(() => hook(input));
   h.runEffects();
@@ -229,6 +247,14 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
         },
       };
     },
+    onMouseDown: (fn: (event: unknown) => void) => {
+      mouseDown = fn;
+      return {
+        dispose: () => {
+          mouseDown = undefined;
+        },
+      };
+    },
     onDidChangeCursorPosition: (fn: () => void) => on('cursor', fn),
     onDidBlurEditorText: (fn: () => void) => on('blur', fn),
     onDidCompositionStart: (fn: () => void) => on('start', fn),
@@ -247,13 +273,13 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
     editor: {
       TrackedRangeStickiness: { AlwaysGrowsWhenTypingAtEdges: 0 },
       ScrollType: { Immediate: 1 },
-      setModelMarkers: (_model: unknown, _owner: unknown, items: editor.IMarkerData[]) => {
-        markers = items;
+      setModelMarkers: (_model: unknown, owner: string, items: editor.IMarkerData[]) => {
+        markersByOwner.set(owner, items);
       },
     },
     KeyMod: { CtrlCmd: 2048, Shift: 1024 },
     KeyCode: { KeyZ: 56, KeyY: 55 },
-    MarkerSeverity: { Error: 8 },
+    MarkerSeverity: { Error: 8, Warning: 4, Info: 2 },
   } as unknown as Parameters<OnMount>[1];
   result.onMount(codeEditor, monaco);
   return {
@@ -269,7 +295,18 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
     commits,
     listeners,
     commands,
-    markers: () => markers,
+    markers: () => markersByOwner.get('erd-unified-block-edit') ?? [],
+    lensMarkers: () => markersByOwner.get('erd-unified-dictionary-lens') ?? [],
+    navigations,
+    setLens: (lens: readonly DictionaryLensIssue[]) => {
+      input.lens = lens;
+      result = h.render(() => hook(input));
+      h.runEffects();
+    },
+    doubleClick: (lineNumber: number, column: number) =>
+      mouseDown?.({ event: { detail: 2 }, target: { position: { lineNumber, column } } }),
+    singleClick: (lineNumber: number, column: number) =>
+      mouseDown?.({ event: { detail: 1 }, target: { position: { lineNumber, column } } }),
     selection: () => selection,
     undoCount: () => documentUndo,
     redoCount: () => documentRedo,
@@ -463,6 +500,75 @@ test('hook: a parser error blocks the commit and the marker uses the specific pa
       h.markers().every((marker) => !marker.message.includes('erd.unifiedEditing.invalid')),
     );
     assert.match(h.model.getValue(), /value_b ::VARCHAR\(/, 'local text is preserved');
+  } finally {
+    h.close();
+  }
+});
+test('hook: double-clicking a table name asks the canvas to focus that table; other clicks do not', async () => {
+  const h = await mounted();
+  try {
+    const header = h.model.getLineContent(1);
+    const token = findTableNameToken(header)!;
+    h.singleClick(1, token.startColumn + 1);
+    h.doubleClick(2, 3);
+    h.doubleClick(1, token.endColumn + 4);
+    assert.equal(h.navigations.length, 0, 'single click, column line and braces never navigate');
+    h.doubleClick(1, token.startColumn + 1);
+    assert.equal(h.navigations.length, 1);
+    assert.equal(h.navigations[0].physicalName, 'a');
+    assert.equal(h.navigations[0].startLine, 1);
+    h.doubleClick(1, token.startColumn + 1);
+    assert.ok(h.navigations[1].requestId > h.navigations[0].requestId);
+    assert.equal(h.commits.length, 0, 'navigation never writes to the document');
+  } finally {
+    h.close();
+  }
+});
+test('hook: dictionary lens markers appear on clean blocks, hide while editing, and return after saving', async () => {
+  const h = await mounted();
+  try {
+    h.setLens([
+      {
+        tableId: 'b',
+        columnIndex: 0,
+        columnId: 'b-col',
+        status: 'name-mismatch',
+        logicalName: '값',
+        name: 'value_b',
+        expectedName: 'val_b',
+      },
+      {
+        tableId: 'a',
+        columnIndex: 0,
+        columnId: 'a-col',
+        status: 'unregistered',
+        logicalName: '값',
+        name: 'value_a',
+      },
+    ]);
+    const lens = h.lensMarkers();
+    assert.equal(lens.length, 2);
+    assert.deepEqual(
+      lens.map((marker) => marker.severity).sort(),
+      [2, 4],
+      'name mismatch is a warning, unregistered is an info hint',
+    );
+    assert.ok(lens.some((marker) => marker.message.includes('erd.dictionaryLens.nameMismatch')));
+    assert.ok(lens.every((marker) => marker.startLineNumber === marker.endLineNumber));
+    const bLine =
+      h.model
+        .getValue()
+        .split('\n')
+        .findIndex((line) => line.includes('value_b')) + 1;
+    assert.ok(lens.some((marker) => marker.startLineNumber === bLine));
+    // 편집 중인 블록의 마커는 줄·내용이 저장본과 달라질 수 있어 숨긴다.
+    h.edit('value_b ::INT', 'value_b ::TEXT');
+    assert.equal(h.lensMarkers().length, 1, 'only the clean block keeps its marker');
+    h.tick(6000);
+    assert.equal(h.commits.length, 1);
+    assert.equal(h.lensMarkers().length, 2, 'markers return once the block is saved');
+    h.setLens([]);
+    assert.equal(h.lensMarkers().length, 0);
   } finally {
     h.close();
   }

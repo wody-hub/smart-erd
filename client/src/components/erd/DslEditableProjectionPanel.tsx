@@ -17,6 +17,8 @@ import { useDarkMode } from '@/hooks/useDarkMode';
 import { termLinkDiagnostics, unknownTermDiagnostics } from '@/lib/code-block-commit';
 import type { BlockCommitFailure } from '@/lib/code-block-commit';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
+import { buildDictionaryLens } from '@/lib/dictionary-lens';
+import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
 
 /** 내부 플래그의 편집 전용 패널 입력. */
 interface DslEditableProjectionPanelProps {
@@ -28,6 +30,8 @@ interface DslEditableProjectionPanelProps {
   ready: boolean;
   /** dispatch 직전에도 검사할 준비 함수. */
   isReady: () => boolean;
+  /** 테이블 이름을 더블클릭하면 호출한다. ERD 캔버스가 해당 테이블로 이동한다. */
+  onNavigateToTable?: (request: CodeEditorTableFocusRequest) => void;
 }
 
 /** 이름 때문에 보류된 블록의 안내 종류와 보류 대상 이름. */
@@ -66,10 +70,19 @@ export default function DslEditableProjectionPanel({
   runtime,
   ready: commandReady,
   isReady,
+  onNavigateToTable,
 }: DslEditableProjectionPanelProps) {
   const { t } = useTranslation();
   const accountId = useAuthStore((state) => state.loginId);
-  const { terms, domains, words, dictionaryRevision } = useErdDictionary();
+  const {
+    terms,
+    domains,
+    words,
+    dictionaryRevision,
+    findTermById,
+    findDomainById,
+    resolveLogicalName,
+  } = useErdDictionary();
   // 지문은 투영 텍스트에 영향을 주는 용어·도메인만 담는다. 단어는 미등록 이름 판정용이라
   // 등록되어도 편집 중 블록이 사전 변경으로 거절되지 않고, 버전 변경으로만 재검증된다.
   const dictionary = useMemo(
@@ -83,6 +96,12 @@ export default function DslEditableProjectionPanel({
   const projection = useDiagramCodeProjection(true, runtime, dictionary);
   const hasUnappliedSharedDraft = useDiagramUnappliedSharedDraft(runtime);
   const ready = commandReady && runtime.ready && projection.status === 'ready';
+  // 저장된 ERD 컬럼과 사전(용어·도메인·단어)의 불일치. 문서나 사전이 바뀔 때만 다시 계산한다.
+  const lens = useMemo(
+    () =>
+      buildDictionaryLens(projection.blocks, { findTermById, findDomainById, resolveLogicalName }),
+    [projection.blocks, findTermById, findDomainById, resolveLogicalName],
+  );
   const editing = useDiagramCodeBlockEditing({
     accountId,
     diagramId,
@@ -91,6 +110,8 @@ export default function DslEditableProjectionPanel({
     ready,
     isReady: () => ready && isReady() && (runtime.source?.isReady() ?? false),
     t,
+    lens,
+    onNavigateToTable,
   });
   const duplicates = useMemo(
     () =>
@@ -123,6 +144,15 @@ export default function DslEditableProjectionPanel({
           {t(ready ? 'erd.unifiedEditing.editable' : 'erd.unifiedEditing.BLOCKED')}
         </span>
         {!changedBlocks.length && <span>{t('erd.unifiedEditing.CLEAN')}</span>}
+        {lens.length > 0 && (
+          <span
+            className="text-muted-foreground"
+            data-testid="dsl-dictionary-lens-count"
+            title={t('erd.dictionaryLens.summaryHint')}
+          >
+            {t('erd.dictionaryLens.summary', { count: lens.length })}
+          </span>
+        )}
       </div>
       {editing.recoveredCount > 0 && (
         <div

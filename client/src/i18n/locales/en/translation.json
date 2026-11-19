@@ -2389,6 +2389,13 @@
         "nullable": "Nullable"
       },
       "notReady": "Local text is preserved while connection and edit permission are checked."
+    },
+    "dictionaryLens": {
+      "nameMismatch": "Physical name differs from the dictionary: {{logical}} → dictionary {{expected}} (current {{name}})",
+      "typeMismatch": "Type differs from the dictionary: {{logical}} → dictionary {{expected}} (current {{actual}})",
+      "unregistered": "Logical name is not registered in the dictionary: {{logical}}",
+      "summary": "{{count}} dictionary checks",
+      "summaryHint": "Columns whose saved ERD data differs from the dictionary. Marked on the matching code lines."
     }
   },
   "dictionary": {
