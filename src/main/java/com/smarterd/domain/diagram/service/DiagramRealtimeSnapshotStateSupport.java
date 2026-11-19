@@ -4,8 +4,6 @@ import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * persisted snapshot 변경 이후 realtime room/cache 상태 정렬을 담당한다.
@@ -40,7 +38,7 @@ final class DiagramRealtimeSnapshotStateSupport {
      */
     void reconcileAfterCommit(Long diagramId, byte[] fullStateUpdate) {
         final var snapshotCopy = fullStateUpdate == null ? null : fullStateUpdate.clone();
-        runAfterCommit(() -> reconcile(diagramId, snapshotCopy, true));
+        DiagramAfterCommit.run(() -> reconcile(diagramId, snapshotCopy, true));
     }
 
     /**
@@ -49,7 +47,7 @@ final class DiagramRealtimeSnapshotStateSupport {
      * @param diagramId 다이어그램 ID
      */
     void discardAfterCommit(Long diagramId) {
-        runAfterCommit(() -> reconcile(diagramId, null, false));
+        DiagramAfterCommit.run(() -> reconcile(diagramId, null, false));
     }
 
     /**
@@ -87,31 +85,5 @@ final class DiagramRealtimeSnapshotStateSupport {
 
         cacheSupport.cacheSnapshot(diagramId, YjsUpdateFormat.encode(List.of(fullStateUpdate)));
         roomManager.replaceUpdates(diagramId, fullStateUpdate);
-    }
-
-    /**
-     * 현재 트랜잭션이 있으면 after-commit으로, 없으면 즉시 실행한다.
-     *
-     * @param task 실행할 작업
-     */
-    private void runAfterCommit(Runnable task) {
-        if (
-            TransactionSynchronizationManager.isSynchronizationActive() &&
-            TransactionSynchronizationManager.isActualTransactionActive()
-        ) {
-            TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    /**
-                     * 트랜잭션 커밋 후 등록된 작업을 실행한다.
-                     */
-                    @Override
-                    public void afterCommit() {
-                        task.run();
-                    }
-                }
-            );
-            return;
-        }
-        task.run();
     }
 }

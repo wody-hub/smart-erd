@@ -155,10 +155,19 @@ class DiagramSnapshotStaleEmptyCacheTest {
     void replaceBoundary_afterEmptyLoad_cacheIsRefreshed() {
         // given
         final var fullState = new byte[] { 4, 5, 6 };
-        when(diagramRepository.findYdocSnapshotById(DIAGRAM_ID)).thenReturn(Optional.empty());
+        when(roomManager.getFlushLock(DIAGRAM_ID)).thenReturn(new Object());
+        // 클라이언트 교체는 캐시를 덮어쓰지 않고 비운다(flush와의 경합으로 캐시가 DB보다 과거로 가지 않도록).
+        // 따라서 DB 목이 쓰기를 반영해야 다음 조회가 새 snapshot을 본다.
+        final var dbSnapshot = new java.util.concurrent.atomic.AtomicReference<byte[]>(new byte[0]);
+        when(diagramRepository.findYdocSnapshotById(DIAGRAM_ID)).thenAnswer((invocation) ->
+            dbSnapshot.get().length == 0 ? Optional.empty() : Optional.of(dbSnapshot.get())
+        );
         when(diagramRepository.findContentRevisionForUpdate(DIAGRAM_ID)).thenReturn(5L);
-        when(diagramRepository.updateYdocSnapshotAndRevisionById(eq(DIAGRAM_ID), any(byte[].class), eq(5L))).thenReturn(
-            1L
+        when(diagramRepository.updateYdocSnapshotAndRevisionById(eq(DIAGRAM_ID), any(byte[].class), eq(5L))).thenAnswer(
+            (invocation) -> {
+                dbSnapshot.set(invocation.getArgument(1));
+                return 1L;
+            }
         );
         assertThat(snapshotService.loadSnapshot(DIAGRAM_ID)).isEmpty();
 
@@ -193,20 +202,25 @@ class DiagramSnapshotStaleEmptyCacheTest {
         // given - 순서를 latch로 고정한다: ① 로더가 빈 DB를 읽는 중 정지 → ② 교체 경로가 DB UPDATE 완료 → ③ 로더 해제
         final var fullState = new byte[] { 4, 5, 6 };
         final var expected = YjsUpdateFormat.encode(List.of(fullState));
+        when(roomManager.getFlushLock(DIAGRAM_ID)).thenReturn(new Object());
         final var loaderInsideRead = new CountDownLatch(1);
         final var replacerUpdatedDb = new CountDownLatch(1);
         final var releaseLoader = new CountDownLatch(1);
         final var reads = new AtomicInteger();
+        final var dbSnapshot = new java.util.concurrent.atomic.AtomicReference<byte[]>(new byte[0]);
         when(diagramRepository.findYdocSnapshotById(DIAGRAM_ID)).thenAnswer((invocation) -> {
+            // 첫 읽기(로더)는 교체 이전의 빈 DB를 관측한 채로 정지한다.
+            final var observed = dbSnapshot.get();
             if (reads.getAndIncrement() == 0) {
                 loaderInsideRead.countDown();
                 releaseLoader.await(60, TimeUnit.SECONDS);
             }
-            return Optional.empty();
+            return observed.length == 0 ? Optional.empty() : Optional.of(observed);
         });
         when(diagramRepository.findContentRevisionForUpdate(DIAGRAM_ID)).thenReturn(5L);
         when(diagramRepository.updateYdocSnapshotAndRevisionById(eq(DIAGRAM_ID), any(byte[].class), eq(5L))).thenAnswer(
             (invocation) -> {
+                dbSnapshot.set(invocation.getArgument(1));
                 replacerUpdatedDb.countDown();
                 return 1L;
             }
@@ -226,8 +240,8 @@ class DiagramSnapshotStaleEmptyCacheTest {
             executor.shutdownNow();
         }
 
-        // then - 어떤 순서로 끝나도 캐시에는 빈 값이 남지 않고 교체된 snapshot이 보인다
-        assertThat(snapshotService.getCachedSnapshot(DIAGRAM_ID)).contains(expected);
+        // then - 어떤 순서로 끝나도 캐시에는 빈 값이 남지 않고(비어 있거나 새 값), 조회하면 교체된 snapshot이 보인다
+        assertThat(snapshotService.getCachedSnapshot(DIAGRAM_ID).orElse(expected)).isEqualTo(expected);
         assertThat(snapshotService.loadSnapshot(DIAGRAM_ID)).isEqualTo(expected);
     }
 }

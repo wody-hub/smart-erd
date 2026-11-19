@@ -101,8 +101,17 @@ final class DiagramSnapshotPersistenceSupport {
             return false;
         }
 
-        cacheSupport.cacheSnapshot(diagramId, snapshot);
-        roomManager.replaceUpdates(diagramId, fullStateUpdate);
+        // DB 행 락을 쥔 채 room flush 락을 잡으면 flush 경로(flush 락 → DB 행 락)와 교착한다.
+        // 메모리 상태(캐시·room 버퍼) 반영은 커밋 이후(DB 락 해제 후)로 미룬다.
+        // 캐시는 덮어쓰지 않고 비운다. 커밋과 이 콜백 사이에 flush가 (클라이언트 상태 + 기존 버퍼 update)를
+        // DB·캐시에 기록했다면, 클라이언트 상태만으로 캐시를 덮어쓰면 캐시가 DB보다 과거로 돌아간다.
+        // 비우면 다음 조회가 커밋된 DB를 읽는다. 비우기와 버퍼 교체는 flush와 같은 락 아래에서 한 번에 수행한다.
+        DiagramAfterCommit.run(() -> {
+            synchronized (roomManager.getFlushLock(diagramId)) {
+                cacheSupport.removeSnapshot(diagramId);
+                roomManager.replaceUpdates(diagramId, fullStateUpdate);
+            }
+        });
         log.info(
             "클라이언트 Y.Doc 스냅샷 저장 완료: diagramId={}, size={}bytes, snapshotRevision={}",
             diagramId,
