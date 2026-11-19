@@ -50,6 +50,8 @@ export interface EditingBlock {
   failure?: BlockCommitConflictFailure;
   /** 마지막 계산에서 얻은 파서 경고(도메인 미연결 등). 반영을 막지 않는 안내다. */
   warnings?: DslError[];
+  /** warnings를 계산한 텍스트. 현재 텍스트와 다르면 좌표가 맞지 않으므로 표시하지 않는다. */
+  warningsText?: string;
   /** 구조 변경의 출처를 보존한다. */
   kind: BlockEditKind;
   /** 블록별 사용자 undo 이력. */
@@ -569,6 +571,7 @@ export class CodeBlockEditingController {
   private compute(block: EditingBlock, text: string, commitId: string) {
     // 파싱 전에 실패하면(사전 변경·중복 이름 등) 이전 경고가 남지 않도록 먼저 비운다.
     block.warnings = [];
+    block.warningsText = text;
     return computeBlockCommit({
       base: block.base,
       edited: text,
@@ -740,4 +743,20 @@ export class CodeBlockEditingController {
       );
     else finish(result);
   }
+}
+
+/**
+ * 현재 텍스트에 맞는 경고만 돌려준다.
+ *
+ * 되돌리기·원격 재기준화·커밋 정산으로 텍스트가 바뀌면 이전 계산의 줄·컬럼 좌표는 더 이상 맞지 않는다.
+ *
+ * @param block 편집 블록
+ * @returns 현재 텍스트 기준의 파서 경고
+ */
+export function currentBlockWarnings(
+  block: Pick<EditingBlock, 'warnings' | 'warningsText'> & {
+    state: Pick<EditingBlock['state'], 'text'>;
+  },
+): DslError[] {
+  return block.warningsText === block.state.text ? (block.warnings ?? []) : [];
 }

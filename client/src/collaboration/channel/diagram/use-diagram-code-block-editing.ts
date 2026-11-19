@@ -15,7 +15,11 @@ import type { useDiagramCodeProjection } from './use-diagram-code-projection';
 import type { ProjectionDictionaryVersion } from '@/collaboration/plugins/erd/erd-code-projection-port';
 import { bindBlockIds } from '@/lib/code-block-commit';
 import { buildBlockMarkerSpecs } from '@/lib/code-block-diagnostic-markers';
-import { CodeBlockEditingController, type EditingBlock } from '@/lib/diagram-code-block-editing';
+import {
+  CodeBlockEditingController,
+  currentBlockWarnings,
+  type EditingBlock,
+} from '@/lib/diagram-code-block-editing';
 import { diffProjection, type DslProjection, type TableBlock } from '@/lib/dsl-block-projection';
 import {
   applyLiveProjectionBatch,
@@ -246,7 +250,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         args?: Record<string, string>,
       ) => string;
       // 오류는 파서의 구체 메시지로, 경고는 반영을 막지 않는 안내로 같은 위치에 표시한다.
-      return buildBlockMarkerSpecs(block.failure, block.warnings).map((spec) => {
+      return buildBlockMarkerSpecs(block.failure, currentBlockWarnings(block)).map((spec) => {
         const line = Math.min(model.getLineCount(), range.startLineNumber + spec.line - 1);
         const maxColumn = model.getLineMaxColumn(line);
         return {
@@ -275,7 +279,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         const index = blockIndexes.get(id) ?? blocks.current.length;
         blockIndexes.set(id, index);
         blocks.current[index] = { ...block, state: { ...block.state } };
-        if (block.failure || block.warnings?.length) failedIds.add(id);
+        if (block.failure || currentBlockWarnings(block).length) failedIds.add(id);
         else failedIds.delete(id);
       }
       refreshBlocks((version) => version + 1);

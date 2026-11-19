@@ -13,7 +13,10 @@ import type { useDiagramCodeBlockEditing } from '../../src/collaboration/channel
 import type { DiagramCodeProjectionPatch } from '../../src/collaboration/channel/diagram/diagram-code-projection-state.js';
 import { bindBlockIds } from '../../src/lib/code-block-commit.js';
 import { buildBlockMarkerSpecs } from '../../src/lib/code-block-diagnostic-markers.js';
-import { CodeBlockEditingController } from '../../src/lib/diagram-code-block-editing.js';
+import {
+  CodeBlockEditingController,
+  currentBlockWarnings,
+} from '../../src/lib/diagram-code-block-editing.js';
 import * as projectionModel from '../../src/lib/dsl-live-projection-model.js';
 import * as editingModel from '../../src/lib/dsl-editable-projection-model.js';
 import {
@@ -109,6 +112,7 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
       'code-block-recovery-journal': { RECOVERY_LIMITS: { heartbeatMs: 5000 } },
       'code-block-names': blockNames,
       'diagram-code-block-editing': {
+        currentBlockWarnings,
         CodeBlockEditingController: class extends CodeBlockEditingController {
           /** 입력 경로가 전체 상태를 순회하는지 관측할 컨트롤러를 보관한다. */
           constructor(options: ConstructorParameters<typeof CodeBlockEditingController>[0]) {

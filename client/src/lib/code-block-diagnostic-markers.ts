@@ -69,8 +69,13 @@ export function buildBlockMarkerSpecs(
   failure: BlockCommitFailure | undefined,
   warnings: readonly DslError[] = [],
 ): BlockMarkerSpec[] {
+  // 사전에 없는 논리명(unknownTerm)은 경고에서 제외한다. 이름을 바꾼 경우는 오류로 보류되고,
+  // 바꾸지 않은 레거시 컬럼은 사용자가 취할 조치가 없는 데다 편집한 블록에만 나타나 일관되지 않는다.
+  // 문서 전체에 일관되게 보이는 사전 불일치 표시는 별도 검사(전체 블록 대상)로 다룬다.
   const warningSpecs = (list: readonly DslError[]) =>
-    list.filter((d) => d.severity === 'warning').map((d) => toSpec(d, 'warning'));
+    list
+      .filter((d) => d.severity === 'warning' && !d.messageKey.endsWith('.unknownTerm'))
+      .map((d) => toSpec(d, 'warning'));
   if (!failure) return warningSpecs(warnings);
 
   const linked = termLinkDiagnostics(failure);
@@ -78,11 +83,14 @@ export function buildBlockMarkerSpecs(
     ? { diagnostics: linked, key: 'erd.unifiedEditing.termLink' }
     : { diagnostics: unknownTermDiagnostics(failure), key: 'erd.unifiedEditing.unknownTerm' };
   if (hold.diagnostics.length)
-    return hold.diagnostics.map((d) => ({
-      ...toSpec(d, 'error'),
-      messageKey: hold.key,
-      messageArgs: { name: d.messageArgs?.name ?? '' },
-    }));
+    return [
+      ...hold.diagnostics.map((d) => ({
+        ...toSpec(d, 'error'),
+        messageKey: hold.key,
+        messageArgs: { name: d.messageArgs?.name ?? '' },
+      })),
+      ...warningSpecs(failure.diagnostics),
+    ];
 
   const specific =
     failure.status === 'invalid' && failure.blocking?.length
