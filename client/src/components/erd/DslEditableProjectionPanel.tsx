@@ -1,7 +1,7 @@
 import useAuthStore from '@/stores/useAuthStore';
 import { duplicateColumnNames } from '@/lib/code-block-names';
 import '@/lib/monaco-setup';
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -18,6 +18,8 @@ import { termLinkDiagnostics, unknownTermDiagnostics } from '@/lib/code-block-co
 import type { BlockCommitFailure } from '@/lib/code-block-commit';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
 import { buildDictionaryLens } from '@/lib/dictionary-lens';
+import QuickTermDialog from '@/components/erd/QuickTermDialog';
+import QuickDomainDialog from '@/components/erd/QuickDomainDialog';
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
 
 /** 내부 플래그의 편집 전용 패널 입력. */
@@ -102,6 +104,10 @@ export default function DslEditableProjectionPanel({
       buildDictionaryLens(projection.blocks, { findTermById, findDomainById, resolveLogicalName }),
     [projection.blocks, findTermById, findDomainById, resolveLogicalName],
   );
+  /** Quick Fix로 새로 등록하려는 용어 논리명(null이면 닫힘). 등록하면 사전이 바뀌어 보류가 자동 재검증된다. */
+  const [quickTerm, setQuickTerm] = useState<string | null>(null);
+  /** Quick Fix로 새로 등록하려는 도메인 논리명(null이면 닫힘). */
+  const [quickDomain, setQuickDomain] = useState<string | null>(null);
   const editing = useDiagramCodeBlockEditing({
     accountId,
     diagramId,
@@ -112,6 +118,8 @@ export default function DslEditableProjectionPanel({
     t,
     lens,
     onNavigateToTable,
+    onRegisterTerm: setQuickTerm,
+    onRegisterDomain: setQuickDomain,
   });
   const duplicates = useMemo(
     () =>
@@ -316,6 +324,22 @@ export default function DslEditableProjectionPanel({
           }}
         />
       </div>
+      <QuickTermDialog
+        open={quickTerm !== null}
+        onOpenChange={(open) => {
+          if (!open) setQuickTerm(null);
+        }}
+        initialLogicalName={quickTerm ?? ''}
+        onApply={() => setQuickTerm(null)}
+      />
+      <QuickDomainDialog
+        open={quickDomain !== null}
+        onOpenChange={(open) => {
+          if (!open) setQuickDomain(null);
+        }}
+        onCreated={() => setQuickDomain(null)}
+        initialLogicalName={quickDomain ?? ''}
+      />
     </section>
   );
 }

@@ -2396,6 +2396,13 @@
       "unregistered": "Logical name is not registered in the dictionary: {{logical}}",
       "summary": "{{count}} dictionary checks",
       "summaryHint": "Columns whose saved ERD data differs from the dictionary. Marked on the matching code lines."
+    },
+    "physicalHint": {
+      "hover": "Physical name: {{name}}"
+    },
+    "quickFix": {
+      "registerTerm": "Register term ‘{{name}}’…",
+      "registerDomain": "Register domain ‘{{name}}’…"
     }
   },
   "dictionary": {

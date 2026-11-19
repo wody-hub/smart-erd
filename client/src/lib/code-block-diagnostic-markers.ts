@@ -19,6 +19,8 @@ export interface BlockMarkerSpec {
   messageKey: string;
   /** i18n 보간 값 */
   messageArgs?: Record<string, string>;
+  /** 이 오류에서 바로 새로 등록할 수 있는 사전 항목(Quick Fix 팝업의 근거). */
+  quickFix?: { kind: 'term' | 'domain'; name: string };
 }
 
 /**
@@ -29,7 +31,8 @@ export interface BlockMarkerSpec {
  * @returns 마커 명세
  */
 function toSpec(diagnostic: DslError, severity: BlockMarkerSpec['severity']): BlockMarkerSpec {
-  return {
+  const name = diagnostic.messageArgs?.name;
+  const spec: BlockMarkerSpec = {
     line: diagnostic.line,
     startColumn: diagnostic.startColumn,
     endColumn: diagnostic.endColumn,
@@ -37,6 +40,11 @@ function toSpec(diagnostic: DslError, severity: BlockMarkerSpec['severity']): Bl
     messageKey: diagnostic.messageKey,
     messageArgs: diagnostic.messageArgs,
   };
+  if (severity === 'error' && name && diagnostic.messageKey === 'erd.dsl.error.unknownDomain')
+    spec.quickFix = { kind: 'domain', name };
+  else if (severity === 'error' && name && diagnostic.messageKey === 'erd.dsl.error.unknownTerm')
+    spec.quickFix = { kind: 'term', name };
+  return spec;
 }
 
 /**
@@ -88,6 +96,11 @@ export function buildBlockMarkerSpecs(
         ...toSpec(d, 'error'),
         messageKey: hold.key,
         messageArgs: { name: d.messageArgs?.name ?? '' },
+        // 미등록 이름은 그 자리에서 용어로 등록할 수 있다. 등록된 용어로의 연결 보류는 등록 대상이 아니다.
+        quickFix:
+          hold.key === 'erd.unifiedEditing.unknownTerm' && d.messageArgs?.name
+            ? { kind: 'term' as const, name: d.messageArgs.name }
+            : undefined,
       })),
       ...warningSpecs(failure.diagnostics),
     ];

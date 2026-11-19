@@ -18,7 +18,7 @@ import {
   type BlockCommitTimer,
 } from './code-block-commit-state.js';
 import type { CodeBlockCommit, CodeBlockCommitResult } from './code-block-commit-contract.js';
-import type { DslError } from './dsl-parser.js';
+import type { DslError, DslPhysicalNameHint } from './dsl-parser.js';
 import {
   generateTableBlock,
   type ProjectionSnapshot,
@@ -52,6 +52,10 @@ export interface EditingBlock {
   warnings?: DslError[];
   /** warnings를 계산한 텍스트. 현재 텍스트와 다르면 좌표가 맞지 않으므로 표시하지 않는다. */
   warningsText?: string;
+  /** 마지막 계산에서 사전으로 해석한 물리명 힌트(편집 중인 줄에 `(물리명)`을 보여 준다). */
+  hints?: DslPhysicalNameHint[];
+  /** hints를 계산한 텍스트. */
+  hintsText?: string;
   /** 구조 변경의 출처를 보존한다. */
   kind: BlockEditKind;
   /** 블록별 사용자 undo 이력. */
@@ -572,6 +576,8 @@ export class CodeBlockEditingController {
     // 파싱 전에 실패하면(사전 변경·중복 이름 등) 이전 경고가 남지 않도록 먼저 비운다.
     block.warnings = [];
     block.warningsText = text;
+    block.hints = [];
+    block.hintsText = text;
     return computeBlockCommit({
       base: block.base,
       edited: text,
@@ -579,8 +585,9 @@ export class CodeBlockEditingController {
       dictionaryFingerprint: this.options.fingerprint(),
       commitId,
       editKind: block.kind,
-      onParsed: (diagnostics) => {
+      onParsed: (diagnostics, physicalNameHints) => {
         block.warnings = diagnostics.filter((d) => d.severity === 'warning');
+        block.hints = [...physicalNameHints];
       },
     });
   }
@@ -759,4 +766,16 @@ export function currentBlockWarnings(
   },
 ): DslError[] {
   return block.warningsText === block.state.text ? (block.warnings ?? []) : [];
+}
+
+/**
+ * 현재 텍스트에 맞는 물리명 힌트만 돌려준다(오래된 좌표 방지).
+ *
+ * @param block 편집 블록
+ * @returns 현재 텍스트 기준의 힌트
+ */
+export function currentBlockHints(
+  block: Pick<EditingBlock, 'hints' | 'hintsText'> & { state: Pick<EditingBlock['state'], 'text'> },
+): DslPhysicalNameHint[] {
+  return block.hintsText === block.state.text ? (block.hints ?? []) : [];
 }

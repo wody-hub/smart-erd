@@ -8,7 +8,13 @@ import {
 } from '../../src/lib/dictionary-lens.js';
 import type { TableBlock } from '../../src/lib/dsl-block-contracts.js';
 import type { LogicalNameResolution } from '../../src/lib/logical-name-resolution.js';
-import { findTableNameToken, isColumnInsideToken } from '../../src/lib/dsl-table-name-token.js';
+import {
+  findColumnNameToken,
+  findTableNameToken,
+  isColumnInsideToken,
+} from '../../src/lib/dsl-table-name-token.js';
+import { blockPhysicalNameHintTargets } from '../../src/lib/block-physical-name-hints.js';
+import { buildBlockMarkerSpecs } from '../../src/lib/code-block-diagnostic-markers.js';
 import {
   buildTableFocusRequest,
   nextTableFocusRequestId,
@@ -147,4 +153,94 @@ test('포커스 요청은 만료 시각이 지나면 버려지고, 만료 시각
   assert.equal(isTableFocusRequestExpired(request, request.expiresAt! + 1), true);
   assert.ok(request.expiresAt! - Date.now() <= TABLE_FOCUS_REQUEST_TTL_MS);
   assert.equal(isTableFocusRequestExpired({}, Date.now() + 1e12), false, '코드 모드 요청은 그대로');
+});
+
+test('컬럼 이름 토큰: 따옴표·베어 이름 뒤의 도메인·타입·옵션은 이름이 아니다', () => {
+  assert.deepEqual(findColumnNameToken("  '작업 종류' ::VARCHAR(50) [PK]"), {
+    name: '작업 종류',
+    startColumn: 3,
+    endColumn: 10,
+  });
+  assert.deepEqual(findColumnNameToken('  설명 :내용_V500'), {
+    name: '설명',
+    startColumn: 3,
+    endColumn: 5,
+  });
+  assert.equal(findColumnNameToken('}'), null);
+  assert.equal(findColumnNameToken(''), null);
+});
+
+test('물리명 힌트 대상: 논리명과 물리명이 모두 있는 테이블·컬럼만, 테이블이 먼저', () => {
+  const targets = blockPhysicalNameHintTargets({
+    tableLogicalName: '공종',
+    tablePhysicalName: 'construction',
+    columns: [
+      { id: 'a', logicalName: '이름', name: 'name', type: 'INT' },
+      { id: 'b', name: 'only_physical', type: 'INT' },
+      { id: 'c', logicalName: ' ', name: 'blank_logical', type: 'INT' },
+      { id: 'd', logicalName: '코드', name: 'code', type: 'INT' },
+    ],
+  } as never);
+  assert.deepEqual(
+    targets.map((t) => [t.index, t.physicalName]),
+    [
+      [0, 'construction'],
+      [1, 'name'],
+      [4, 'code'],
+    ],
+  );
+  assert.deepEqual(
+    blockPhysicalNameHintTargets({ tablePhysicalName: 'x', columns: [] } as never),
+    [],
+    '논리명이 없는 테이블에는 힌트가 없다',
+  );
+});
+
+test('마커 명세: 미등록 이름은 용어, 미등록 도메인은 도메인 등록 Quick Fix를 가진다', () => {
+  const term = buildBlockMarkerSpecs({
+    status: 'invalid',
+    reasons: ['unknown-term'],
+    diagnostics: [
+      {
+        messageKey: 'erd.dsl.error.unknownTerm',
+        messageArgs: { name: '없는단어' },
+        severity: 'error',
+        line: 2,
+        startColumn: 3,
+        endColumn: 8,
+      },
+    ],
+  });
+  assert.deepEqual(term[0].quickFix, { kind: 'term', name: '없는단어' });
+  const domain = buildBlockMarkerSpecs({
+    status: 'invalid',
+    reasons: ['syntax'],
+    blocking: [
+      {
+        messageKey: 'erd.dsl.error.unknownDomain',
+        messageArgs: { name: '없는도메인' },
+        severity: 'error',
+        line: 2,
+        startColumn: 10,
+        endColumn: 16,
+      },
+    ],
+    diagnostics: [],
+  });
+  assert.deepEqual(domain[0].quickFix, { kind: 'domain', name: '없는도메인' });
+  const link = buildBlockMarkerSpecs({
+    status: 'unsupported',
+    reasons: ['term-link-unsupported'],
+    diagnostics: [
+      {
+        messageKey: 'erd.dsl.error.unknownTerm',
+        messageArgs: { name: '등록됨' },
+        severity: 'error',
+        line: 2,
+        startColumn: 3,
+        endColumn: 6,
+      },
+    ],
+  });
+  assert.equal(link[0]?.quickFix, undefined, '이미 등록된 용어 연결 보류는 등록 대상이 아니다');
 });

@@ -7,7 +7,7 @@ import { RECOVERY_LIMITS } from '@/lib/code-block-recovery-journal';
 import { duplicateColumnNames } from '@/lib/code-block-names';
 import { useEffect, useRef, useState } from 'react';
 import type { OnMount } from '@monaco-editor/react';
-import type { editor, IDisposable, IRange } from 'monaco-editor';
+import type { editor, IDisposable, IRange, languages } from 'monaco-editor';
 import type { TFunction } from 'i18next';
 import { useDiagramRejectedCommandToast } from './use-diagram-command-feedback';
 import { useDiagramErdCodeBlockActions } from './use-diagram-erd-code-block-actions';
@@ -22,13 +22,20 @@ import {
 } from '@/lib/dictionary-lens';
 import { DICTIONARY_LENS_MARKER_LIMIT } from '@/lib/dictionary-lens';
 import { buildTableFocusRequest } from '@/lib/dsl-table-focus-request';
-import { findTableNameToken, isColumnInsideToken } from '@/lib/dsl-table-name-token';
+import {
+  findColumnNameToken,
+  findTableNameToken,
+  isColumnInsideToken,
+} from '@/lib/dsl-table-name-token';
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
 import {
   CodeBlockEditingController,
+  currentBlockHints,
   currentBlockWarnings,
   type EditingBlock,
 } from '@/lib/diagram-code-block-editing';
+import { blockPhysicalNameHintTargets } from '@/lib/block-physical-name-hints';
+import { DSL_LANGUAGE_ID } from '@/lib/monaco-dsl-language';
 import { diffProjection, type DslProjection, type TableBlock } from '@/lib/dsl-block-projection';
 import {
   applyLiveProjectionBatch,
@@ -50,6 +57,9 @@ import {
 } from '@/lib/erd-performance-probe';
 import useCanvasStore from '@/stores/erd/useCanvasStore';
 
+/** Quick Fix로 새로 등록할 수 있는 사전 항목. */
+type QuickFix = { kind: 'term' | 'domain'; name: string };
+
 /** 편집 전용 패널의 Monaco·문서 연결 입력. */
 interface CodeBlockEditingInput {
   /** 인증된 계정의 안정 로그인 ID. 익명은 복구하지 않는다. */
@@ -70,6 +80,10 @@ interface CodeBlockEditingInput {
   lens?: readonly DictionaryLensIssue[];
   /** 테이블 이름을 더블클릭하면 해당 테이블로 ERD를 이동시킨다. */
   onNavigateToTable?: (request: CodeEditorTableFocusRequest) => void;
+  /** Quick Fix에서 미등록 이름을 용어로 등록할 때 호출한다(등록 팝업은 호출자가 연다). */
+  onRegisterTerm?: (logicalName: string) => void;
+  /** Quick Fix에서 미등록 도메인을 등록할 때 호출한다. */
+  onRegisterDomain?: (name: string) => void;
 }
 /**
  * 최신 상태를 유지하는 편집 모델·컨트롤러 연결.
@@ -91,6 +105,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
   const [, refreshBlocks] = useState(0);
   const refreshRef = useRef<(() => void) | null>(null);
   const lensRef = useRef<(() => void) | null>(null);
+  const hintsRef = useRef<((id: string) => void) | null>(null);
   useEffect(() => {
     controllerRef.current?.setReady(input.ready && pageActive.current);
     recoveryRef.current?.restore();
@@ -256,6 +271,16 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
     const blockIndexes = new Map<string, number>();
     const failedIds = new Set<string>();
     const lensClean = new Map<string, boolean>();
+    /** 마커 위치 → 그 자리에서 새로 등록할 수 있는 사전 항목(Quick Fix 근거). 마커를 다시 만들 때 함께 갱신한다. */
+    const blockQuickFixes = new Map<string, QuickFix>();
+    const lensQuickFixes = new Map<string, QuickFix>();
+    const markerKey = (
+      marker: Pick<
+        editor.IMarkerData,
+        'startLineNumber' | 'startColumn' | 'endLineNumber' | 'endColumn'
+      >,
+    ) =>
+      `${marker.startLineNumber}:${marker.startColumn}:${marker.endLineNumber}:${marker.endColumn}`;
     /** 진단이 있는 블록만 현재 decoration으로 마커를 만든다. */
     const blockMarkers = (block: EditingBlock): editor.IMarkerData[] => {
       if (
@@ -274,7 +299,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       return buildBlockMarkerSpecs(block.failure, currentBlockWarnings(block)).map((spec) => {
         const line = Math.min(model.getLineCount(), range.startLineNumber + spec.line - 1);
         const maxColumn = model.getLineMaxColumn(line);
-        return {
+        const marker: editor.IMarkerData = {
           startLineNumber: line,
           endLineNumber: line,
           startColumn: Math.min(spec.startColumn, maxColumn),
@@ -283,6 +308,8 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
             spec.severity === 'error' ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
           message: translate(spec.messageKey, spec.messageArgs),
         };
+        if (spec.quickFix) blockQuickFixes.set(markerKey(marker), spec.quickFix);
+        return marker;
       });
     };
     /** 로컬 입력에서는 변경 ID의 상태만 교체하고 전체 투영 시에만 목록을 재구성한다. */
@@ -311,6 +338,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         }
       }
       refreshBlocks((version) => version + 1);
+      blockQuickFixes.clear();
       monaco.editor.setModelMarkers(model, CODE_BLOCK_MARKER_OWNER, [
         ...duplicates.flatMap((issue) =>
           issue.columnIds.flatMap((id) => {
@@ -340,6 +368,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         }),
       ]);
       if (lensStale) lensRef.current?.();
+      else if (id) hintsRef.current?.(id);
     };
     const parseStarts = new Map<string, number>();
     const controller = new CodeBlockEditingController({
@@ -460,6 +489,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
           Number(dictionaryLensSeverity(b.status) !== 'warning'),
       );
       const markers: editor.IMarkerData[] = [];
+      lensQuickFixes.clear();
       for (const issue of ordered) {
         if (markers.length >= DICTIONARY_LENS_MARKER_LIMIT) break;
         const block = controller.get(issue.tableId);
@@ -473,7 +503,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         const content = model.getLineContent(line);
         const startColumn = content.length - content.trimStart().length + 1;
         const message = dictionaryLensMessage(issue);
-        markers.push({
+        const marker: editor.IMarkerData = {
           startLineNumber: line,
           endLineNumber: line,
           startColumn,
@@ -483,12 +513,149 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
               ? monaco.MarkerSeverity.Warning
               : monaco.MarkerSeverity.Info,
           message: translate(message.key, message.args),
-        });
+        };
+        // 사전에 없는 논리명은 그 자리에서 용어로 등록할 수 있다.
+        if (issue.status === 'unregistered')
+          lensQuickFixes.set(markerKey(marker), { kind: 'term', name: issue.logicalName });
+        markers.push(marker);
       }
       monaco.editor.setModelMarkers(model, CODE_BLOCK_LENS_MARKER_OWNER, markers);
     };
-    lensRef.current = applyLens;
+    /** 블록 하나의 물리명 힌트(`(물리명)`)를 만든다. 입력 텍스트는 바꾸지 않는 삽입 텍스트다. */
+    const hintCollections = new Map<string, editor.IEditorDecorationsCollection>();
+    const blockHintDecorations = (id: string): editor.IModelDeltaDecoration[] => {
+      const block = controller.get(id);
+      const collection = collections.get(id);
+      const head = collection?.getRange(0);
+      if (!block || !collection || !head) return [];
+      const translate = latest.current.t as unknown as (
+        key: string,
+        args?: Record<string, string>,
+      ) => string;
+      const decorations: editor.IModelDeltaDecoration[] = [];
+      const add = (line: number, column: number, physicalName: string) => {
+        if (line < 1 || line > model.getLineCount()) return;
+        decorations.push({
+          range: {
+            startLineNumber: line,
+            startColumn: column,
+            endLineNumber: line,
+            endColumn: column,
+          },
+          options: {
+            showIfCollapsed: true,
+            hoverMessage: { value: translate('erd.physicalHint.hover', { name: physicalName }) },
+            after: {
+              content: ` (${physicalName})`,
+              inlineClassName: 'dsl-physical-name-hint',
+              cursorStops: monaco.editor.InjectedTextCursorStops.None,
+            },
+          },
+        });
+      };
+      if (block.state.status === 'CLEAN') {
+        // 저장된 블록은 저장 데이터의 논리명·물리명을 그대로 보여 준다.
+        for (const target of blockPhysicalNameHintTargets(block.base.metadata)) {
+          const range = collection.getRange(target.index);
+          if (!range) continue;
+          const content = model.getLineContent(range.startLineNumber);
+          const token =
+            target.index === 0 ? findTableNameToken(content) : findColumnNameToken(content);
+          if (token) add(range.startLineNumber, token.endColumn, target.physicalName);
+        }
+      } else if (block.state.status !== 'CONFLICT' && block.state.status !== 'BLOCKED') {
+        // 편집 중인 블록은 마지막 파싱에서 사전으로 해석한 물리명을 보여 준다.
+        for (const hint of currentBlockHints(block))
+          add(head.startLineNumber + hint.line - 1, hint.column, hint.physicalName);
+      }
+      return decorations;
+    };
+    const applyBlockHints = (id: string) => {
+      const decorations = blockHintDecorations(id);
+      const existing = hintCollections.get(id);
+      if (existing) existing.set(decorations);
+      else if (decorations.length)
+        hintCollections.set(id, codeEditor.createDecorationsCollection(decorations));
+    };
+    const applyAllHints = () => {
+      for (const [id, collection] of hintCollections)
+        if (!collections.has(id)) {
+          collection.clear();
+          hintCollections.delete(id);
+        }
+      for (const id of collections.keys()) applyBlockHints(id);
+    };
+    hintsRef.current = applyBlockHints;
+    lensRef.current = () => {
+      applyLens();
+      applyAllHints();
+    };
     applyLens();
+    applyAllHints();
+    disposables.push({
+      dispose: () => {
+        hintCollections.forEach((collection) => collection.clear());
+        hintCollections.clear();
+      },
+    });
+    // 오류·미등록 이름 밑줄에서 Quick Fix 팝업으로 바로 새 용어·도메인을 등록한다.
+    if (
+      typeof monaco.languages?.registerCodeActionProvider === 'function' &&
+      typeof codeEditor.addCommand === 'function'
+    ) {
+      const termCommand = codeEditor.addCommand(0, (_accessor, name: string) =>
+        latest.current.onRegisterTerm?.(name),
+      );
+      const domainCommand = codeEditor.addCommand(0, (_accessor, name: string) =>
+        latest.current.onRegisterDomain?.(name),
+      );
+      if (termCommand && domainCommand)
+        disposables.push(
+          monaco.languages.registerCodeActionProvider(DSL_LANGUAGE_ID, {
+            provideCodeActions: (
+              target: editor.ITextModel,
+              _range: IRange,
+              context: languages.CodeActionContext,
+            ) => {
+              const actions: languages.CodeAction[] = [];
+              const translate = latest.current.t as unknown as (
+                key: string,
+                args?: Record<string, string>,
+              ) => string;
+              if (target === model && latest.current.ready)
+                for (const marker of context.markers) {
+                  const fix =
+                    blockQuickFixes.get(markerKey(marker)) ?? lensQuickFixes.get(markerKey(marker));
+                  const handler =
+                    fix?.kind === 'term'
+                      ? latest.current.onRegisterTerm
+                      : fix?.kind === 'domain'
+                        ? latest.current.onRegisterDomain
+                        : undefined;
+                  if (!fix || !handler) continue;
+                  const title = translate(
+                    fix.kind === 'term'
+                      ? 'erd.quickFix.registerTerm'
+                      : 'erd.quickFix.registerDomain',
+                    { name: fix.name },
+                  );
+                  actions.push({
+                    title,
+                    kind: 'quickfix',
+                    diagnostics: [marker],
+                    isPreferred: true,
+                    command: {
+                      id: fix.kind === 'term' ? termCommand : domainCommand,
+                      title,
+                      arguments: [fix.name],
+                    },
+                  });
+                }
+              return { actions, dispose: () => {} };
+            },
+          }),
+        );
+    }
     // 줄이 늘거나 줄면 마커 좌표가 어긋나므로 줄 수가 바뀐 편집만 잠시 뒤 다시 만든다.
     let lensTimer: ReturnType<typeof setTimeout> | undefined;
     disposables.push(
@@ -984,6 +1151,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       controllerRef.current = null;
       refreshRef.current = null;
       lensRef.current = null;
+      hintsRef.current = null;
     };
   };
   return {

@@ -37,3 +37,23 @@ export function findTableNameToken(lineContent: string): TableNameToken | null {
 export function isColumnInsideToken(token: TableNameToken, column: number): boolean {
   return column >= token.startColumn && column <= token.endColumn;
 }
+
+/**
+ * 컬럼 줄 맨 앞의 이름 토큰을 찾는다. 따옴표(')로 감싼 이름은 따옴표까지 토큰에 포함한다.
+ * 도메인(`:`)·타입(`::`)·옵션(`[`)·관계(`>`)는 이름이 아니다.
+ *
+ * @param lineContent 한 줄의 텍스트
+ * @returns 이름 토큰 또는 이름이 없는 줄이면 null
+ */
+export function findColumnNameToken(lineContent: string): TableNameToken | null {
+  const match = /^(\s*)('(?:[^'\\]|\\.)*'|[^\s:[>{}]+)/.exec(lineContent);
+  if (!match) return null;
+  const raw = match[2];
+  const quoted = raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2;
+  const startColumn = match[1].length + 1;
+  return {
+    name: quoted ? raw.slice(1, -1) : raw,
+    startColumn,
+    endColumn: startColumn + raw.length,
+  };
+}

@@ -16,6 +16,7 @@ import {
   type DslBlockParseResult,
   type DslDictionary,
   type DslError,
+  type DslPhysicalNameHint,
 } from './dsl-parser.js';
 import { buildWordMatchIndex } from './word-composition.js';
 import type { Domain, Term } from '../types/dictionary.js';
@@ -371,7 +372,10 @@ export interface ComputeBlockCommitInput {
    * 파싱이 끝나면 파서 진단 전체(오류·경고)를 알려 준다. 커밋 계약은 바꾸지 않고,
    * 반영에 성공한 블록의 경고(도메인 미연결 등)를 표시하기 위한 보조 출력이다.
    */
-  onParsed?: (diagnostics: readonly DslError[]) => void;
+  onParsed?: (
+    diagnostics: readonly DslError[],
+    physicalNameHints: readonly DslPhysicalNameHint[],
+  ) => void;
 }
 /** 현재 문서의 관측 충돌. 적용 전 UI 선택이 필요하며 커밋은 반환하지 않는다. */
 export interface BlockFieldConflict {
@@ -411,7 +415,7 @@ export function computeBlockCommit(
   );
   if (bound.status !== 'bound') return bound;
   const { parsed, original } = bound;
-  input.onParsed?.(parsed.diagnostics);
+  input.onParsed?.(parsed.diagnostics, parsed.physicalNameHints);
   const oldSyntax = original.syntax!,
     syntax = parsed.syntax!;
   for (let i = 0; i < syntax.columns.length; i++) {

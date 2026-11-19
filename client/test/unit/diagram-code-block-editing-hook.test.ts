@@ -20,10 +20,16 @@ import {
   type DictionaryLensIssue,
 } from '../../src/lib/dictionary-lens.js';
 import { buildTableFocusRequest } from '../../src/lib/dsl-table-focus-request.js';
-import { findTableNameToken, isColumnInsideToken } from '../../src/lib/dsl-table-name-token.js';
+import {
+  findColumnNameToken,
+  findTableNameToken,
+  isColumnInsideToken,
+} from '../../src/lib/dsl-table-name-token.js';
+import { blockPhysicalNameHintTargets } from '../../src/lib/block-physical-name-hints.js';
 import type { CodeEditorTableFocusRequest } from '../../src/lib/code-editor-table-navigation.js';
 import {
   CodeBlockEditingController,
+  currentBlockHints,
   currentBlockWarnings,
 } from '../../src/lib/diagram-code-block-editing.js';
 import * as projectionModel from '../../src/lib/dsl-live-projection-model.js';
@@ -41,7 +47,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 /** 실제 TextModel 위에 에디터 UI 포트와 가상 타이머를 연결한다. */
-async function mounted(size = 2, storage?: RecoveryStorage) {
+async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?: boolean } = {}) {
   const { Selection } = await import(
     pathToFileURL(resolve('node_modules/monaco-editor/esm/vs/editor/common/core/selection.js')).href
   );
@@ -55,9 +61,11 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
       id,
       data: {
         label: id,
+        ...(options.logical ? { logicalTableName: `표 ${id}` } : {}),
         columns: Array.from({ length: size > 2 ? 20 : 1 }, (_, j) => ({
           id: j === 0 ? `${id}-col` : `${id}-col-${j}`,
           name: j === 0 ? `value_${id}` : `value_${id}_${j}`,
+          ...(options.logical ? { logicalName: `값 ${id}` } : {}),
           type: 'INT',
           nullable: true,
         })),
@@ -84,6 +92,16 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
   const markersByOwner = new Map<string, editor.IMarkerData[]>();
   let mouseDown: ((event: unknown) => void) | undefined;
   const navigations: CodeEditorTableFocusRequest[] = [];
+  const commandHandlers = new Map<string, (accessor: unknown, ...args: string[]) => void>();
+  const codeActionProviders: {
+    provideCodeActions: (
+      model: unknown,
+      range: unknown,
+      context: { markers: editor.IMarkerData[] },
+    ) => { actions: { title: string; command: { id: string; arguments: string[] } }[] };
+  }[] = [];
+  const registeredTerms: string[] = [];
+  const registeredDomains: string[] = [];
   const commitCodeBlock = (commit: CodeBlockCommit) => {
     commits.push(commit);
     for (const patch of commit.patches) {
@@ -121,7 +139,9 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
         DICTIONARY_LENS_MARKER_LIMIT,
       },
       'dsl-table-focus-request': { buildTableFocusRequest },
-      'dsl-table-name-token': { findTableNameToken, isColumnInsideToken },
+      'dsl-table-name-token': { findTableNameToken, findColumnNameToken, isColumnInsideToken },
+      'block-physical-name-hints': { blockPhysicalNameHintTargets },
+      'monaco-dsl-language': { DSL_LANGUAGE_ID: 'smart-erd-dsl' },
       'code-block-recovery-session': {
         ...recoverySession,
         browserRecoveryJournal: () => journal,
@@ -131,6 +151,7 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
       'code-block-names': blockNames,
       'diagram-code-block-editing': {
         currentBlockWarnings,
+        currentBlockHints,
         CodeBlockEditingController: class extends CodeBlockEditingController {
           /** 입력 경로가 전체 상태를 순회하는지 관측할 컨트롤러를 보관한다. */
           constructor(options: ConstructorParameters<typeof CodeBlockEditingController>[0]) {
@@ -206,6 +227,12 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
     onNavigateToTable: (request: CodeEditorTableFocusRequest) => {
       navigations.push(request);
     },
+    onRegisterTerm: (name: string) => {
+      registeredTerms.push(name);
+    },
+    onRegisterDomain: (name: string) => {
+      registeredDomains.push(name);
+    },
   };
   let result = h.render(() => hook(input));
   h.runEffects();
@@ -252,6 +279,11 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
         },
       };
     },
+    addCommand: (_keybinding: number, handler: (accessor: unknown, ...args: string[]) => void) => {
+      const id = `command-${commandHandlers.size + 1}`;
+      commandHandlers.set(id, handler);
+      return id;
+    },
     onMouseDown: (fn: (event: unknown) => void) => {
       mouseDown = fn;
       return {
@@ -277,6 +309,7 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
     Selection,
     editor: {
       TrackedRangeStickiness: { AlwaysGrowsWhenTypingAtEdges: 0 },
+      InjectedTextCursorStops: { None: 3 },
       ScrollType: { Immediate: 1 },
       setModelMarkers: (_model: unknown, owner: string, items: editor.IMarkerData[]) => {
         markersByOwner.set(owner, items);
@@ -285,6 +318,15 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
     KeyMod: { CtrlCmd: 2048, Shift: 1024 },
     KeyCode: { KeyZ: 56, KeyY: 55 },
     MarkerSeverity: { Error: 8, Warning: 4, Info: 2 },
+    languages: {
+      registerCodeActionProvider: (
+        _language: string,
+        provider: (typeof codeActionProviders)[number],
+      ) => {
+        codeActionProviders.push(provider);
+        return { dispose() {} };
+      },
+    },
   } as unknown as Parameters<OnMount>[1];
   result.onMount(codeEditor, monaco);
   return {
@@ -303,6 +345,20 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
     markers: () => markersByOwner.get('erd-unified-block-edit') ?? [],
     lensMarkers: () => markersByOwner.get('erd-unified-dictionary-lens') ?? [],
     navigations,
+    registeredTerms,
+    registeredDomains,
+    quickFixes: (markers: editor.IMarkerData[]) =>
+      codeActionProviders.flatMap(
+        (provider) => provider.provideCodeActions(model, {}, { markers }).actions,
+      ),
+    runCommand: (id: string, ...args: string[]) => commandHandlers.get(id)?.({}, ...args),
+    hintTexts: () =>
+      model
+        .getAllDecorations()
+        .map(
+          (decoration) => (decoration.options as { after?: { content?: string } }).after?.content,
+        )
+        .filter((content): content is string => !!content),
     setLens: (lens: readonly DictionaryLensIssue[]) => {
       input.lens = lens;
       result = h.render(() => hook(input));
@@ -627,6 +683,87 @@ test('hook: lens markers are capped and warnings win over info hints', async () 
       markers.some((marker) => marker.severity === 4),
       'the warning survives the cap',
     );
+  } finally {
+    h.close();
+  }
+});
+test('hook: saved blocks show the physical name after each logical name without touching the text', async () => {
+  const h = await mounted(2, undefined, { logical: true });
+  try {
+    const before = h.model.getValue();
+    const hints = h.hintTexts();
+    assert.ok(hints.includes(' (a)'), `table hint expected: ${JSON.stringify(hints)}`);
+    assert.ok(hints.includes(' (b)'));
+    assert.ok(hints.includes(' (value_a)'));
+    assert.ok(hints.includes(' (value_b)'));
+    assert.equal(h.model.getValue(), before, 'hints are view-only injected text');
+    assert.equal(h.commits.length, 0);
+  } finally {
+    h.close();
+  }
+});
+test('hook: a block being edited drops its stale saved hint and gets it back once saved', async () => {
+  const h = await mounted(2, undefined, { logical: true });
+  try {
+    assert.ok(h.hintTexts().includes(' (value_b)'));
+    h.edit("'값 b' ::INT", "'값 b' ::TEXT");
+    assert.ok(
+      !h.hintTexts().includes(' (value_b)'),
+      'saved hint is hidden while the block is dirty',
+    );
+    assert.ok(h.hintTexts().includes(' (value_a)'), 'other blocks keep theirs');
+    h.tick(6000);
+    assert.equal(h.commits.length, 1);
+    assert.ok(h.hintTexts().includes(' (value_b)'), 'hint returns after the commit settles');
+  } finally {
+    h.close();
+  }
+});
+test('hook: Quick Fix offers to register an unregistered name as a term and opens the register flow', async () => {
+  const h = await mounted();
+  try {
+    h.edit('value_b ::INT', '없는단어 ::INT');
+    h.tick(6000);
+    assert.equal(h.commits.length, 0);
+    const actions = h.quickFixes(h.markers());
+    assert.equal(actions.length, 1, `one fix per marker: ${JSON.stringify(actions)}`);
+    assert.match(actions[0].title, /erd\.quickFix\.registerTerm/);
+    assert.deepEqual(Array.from(actions[0].command.arguments), ['없는단어']);
+    h.runCommand(actions[0].command.id, ...actions[0].command.arguments);
+    assert.deepEqual(Array.from(h.registeredTerms), ['없는단어']);
+    assert.equal(h.commits.length, 0, 'registering never writes the document');
+    // 권한·세션이 준비되지 않으면 등록 제안도 하지 않는다.
+    h.ready(false);
+    assert.equal(h.quickFixes(h.markers()).length, 0);
+  } finally {
+    h.close();
+  }
+});
+test('hook: Quick Fix is also offered on dictionary-lens "unregistered" hints', async () => {
+  const h = await mounted(2, undefined, { logical: true });
+  try {
+    h.setLens([
+      {
+        tableId: 'a',
+        columnIndex: 0,
+        columnId: 'a-col',
+        status: 'unregistered',
+        logicalName: '값 a',
+        name: 'value_a',
+      },
+      {
+        tableId: 'b',
+        columnIndex: 0,
+        columnId: 'b-col',
+        status: 'name-mismatch',
+        logicalName: '값 b',
+        name: 'value_b',
+        expectedName: 'val_b',
+      },
+    ]);
+    const actions = h.quickFixes(h.lensMarkers());
+    assert.equal(actions.length, 1, 'only the unregistered name can be registered');
+    assert.deepEqual(Array.from(actions[0].command.arguments), ['값 a']);
   } finally {
     h.close();
   }

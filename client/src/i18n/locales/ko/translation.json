@@ -2394,6 +2394,13 @@
       "unregistered": "사전에 등록되지 않은 논리명입니다: {{logical}}",
       "summary": "사전 점검 {{count}}건",
       "summaryHint": "저장된 ERD와 사전이 다른 컬럼입니다. 코드의 해당 줄에 표시됩니다."
+    },
+    "physicalHint": {
+      "hover": "물리명: {{name}}"
+    },
+    "quickFix": {
+      "registerTerm": "‘{{name}}’ 용어 등록…",
+      "registerDomain": "‘{{name}}’ 도메인 등록…"
     }
   },
   "dictionary": {
