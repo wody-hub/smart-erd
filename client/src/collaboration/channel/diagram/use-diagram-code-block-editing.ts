@@ -57,6 +57,9 @@ import {
 } from '@/lib/erd-performance-probe';
 import useCanvasStore from '@/stores/erd/useCanvasStore';
 
+/** 마운트마다 달라지는 Quick Fix 명령 id의 접미사. */
+let commandSequence = 0;
+
 /** Quick Fix로 새로 등록할 수 있는 사전 항목. */
 type QuickFix = { kind: 'term' | 'domain'; name: string };
 
@@ -105,7 +108,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
   const [, refreshBlocks] = useState(0);
   const refreshRef = useRef<(() => void) | null>(null);
   const lensRef = useRef<(() => void) | null>(null);
-  const hintsRef = useRef<((id: string) => void) | null>(null);
+  const hintsRef = useRef<((id?: string) => void) | null>(null);
   useEffect(() => {
     controllerRef.current?.setReady(input.ready && pageActive.current);
     recoveryRef.current?.restore();
@@ -271,6 +274,8 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
     const blockIndexes = new Map<string, number>();
     const failedIds = new Set<string>();
     const lensClean = new Map<string, boolean>();
+    /** 블록별로 마지막에 반영한 파싱 힌트(참조). 파싱이 새로 끝났을 때만 힌트를 다시 만든다. */
+    const lastHints = new Map<string, unknown>();
     /** 마커 위치 → 그 자리에서 새로 등록할 수 있는 사전 항목(Quick Fix 근거). 마커를 다시 만들 때 함께 갱신한다. */
     const blockQuickFixes = new Map<string, QuickFix>();
     const lensQuickFixes = new Map<string, QuickFix>();
@@ -323,6 +328,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         failedIds.clear();
       }
       let lensStale = false;
+      let hintsChanged = false;
       for (const block of items) {
         const id = block.base.tableId;
         const index = blockIndexes.get(id) ?? blocks.current.length;
@@ -335,6 +341,10 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         if (lensClean.get(id) !== clean) {
           lensClean.set(id, clean);
           lensStale = true;
+        }
+        if (lastHints.get(id) !== block.hints) {
+          lastHints.set(id, block.hints);
+          hintsChanged = true;
         }
       }
       refreshBlocks((version) => version + 1);
@@ -367,8 +377,9 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
           return block ? blockMarkers(block) : [];
         }),
       ]);
+      // 전체 갱신(원격 패치·구조 undo/redo·복구 표시)에서는 줄 구성이 바뀌므로 모든 블록의 힌트를 다시 맞춘다.
       if (lensStale) lensRef.current?.();
-      else if (id) hintsRef.current?.(id);
+      else if (!id || hintsChanged) hintsRef.current?.(id);
     };
     const parseStarts = new Map<string, number>();
     const controller = new CodeBlockEditingController({
@@ -570,8 +581,19 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       }
       return decorations;
     };
+    /** 블록별 마지막 힌트 시그니처. 같으면 decoration을 교체하지 않는다. */
+    const hintSignatures = new Map<string, string>();
     const applyBlockHints = (id: string) => {
       const decorations = blockHintDecorations(id);
+      const signature = JSON.stringify(
+        decorations.map((item) => [
+          item.range.startLineNumber,
+          item.range.startColumn,
+          (item.options as { after?: { content?: string } }).after?.content,
+        ]),
+      );
+      if (hintSignatures.get(id) === signature) return;
+      hintSignatures.set(id, signature);
       const existing = hintCollections.get(id);
       if (existing) existing.set(decorations);
       else if (decorations.length)
@@ -582,10 +604,11 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         if (!collections.has(id)) {
           collection.clear();
           hintCollections.delete(id);
+          hintSignatures.delete(id);
         }
       for (const id of collections.keys()) applyBlockHints(id);
     };
-    hintsRef.current = applyBlockHints;
+    hintsRef.current = (id) => (id ? applyBlockHints(id) : applyAllHints());
     lensRef.current = () => {
       applyLens();
       applyAllHints();
@@ -601,60 +624,63 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
     // 오류·미등록 이름 밑줄에서 Quick Fix 팝업으로 바로 새 용어·도메인을 등록한다.
     if (
       typeof monaco.languages?.registerCodeActionProvider === 'function' &&
-      typeof codeEditor.addCommand === 'function'
+      typeof monaco.editor.registerCommand === 'function'
     ) {
-      const termCommand = codeEditor.addCommand(0, (_accessor, name: string) =>
-        latest.current.onRegisterTerm?.(name),
+      // addCommand는 해제할 수 없어 마운트마다 전역에 쌓인다. 해제 가능한 registerCommand를 마운트별 id로 등록한다.
+      const commandSuffix = ++commandSequence;
+      const termCommand = `erd-unified-editing.registerTerm.${commandSuffix}`;
+      const domainCommand = `erd-unified-editing.registerDomain.${commandSuffix}`;
+      disposables.push(
+        monaco.editor.registerCommand(termCommand, (_accessor: unknown, name: string) =>
+          latest.current.onRegisterTerm?.(name),
+        ),
+        monaco.editor.registerCommand(domainCommand, (_accessor: unknown, name: string) =>
+          latest.current.onRegisterDomain?.(name),
+        ),
       );
-      const domainCommand = codeEditor.addCommand(0, (_accessor, name: string) =>
-        latest.current.onRegisterDomain?.(name),
-      );
-      if (termCommand && domainCommand)
-        disposables.push(
-          monaco.languages.registerCodeActionProvider(DSL_LANGUAGE_ID, {
-            provideCodeActions: (
-              target: editor.ITextModel,
-              _range: IRange,
-              context: languages.CodeActionContext,
-            ) => {
-              const actions: languages.CodeAction[] = [];
-              const translate = latest.current.t as unknown as (
-                key: string,
-                args?: Record<string, string>,
-              ) => string;
-              if (target === model && latest.current.ready)
-                for (const marker of context.markers) {
-                  const fix =
-                    blockQuickFixes.get(markerKey(marker)) ?? lensQuickFixes.get(markerKey(marker));
-                  const handler =
-                    fix?.kind === 'term'
-                      ? latest.current.onRegisterTerm
-                      : fix?.kind === 'domain'
-                        ? latest.current.onRegisterDomain
-                        : undefined;
-                  if (!fix || !handler) continue;
-                  const title = translate(
-                    fix.kind === 'term'
-                      ? 'erd.quickFix.registerTerm'
-                      : 'erd.quickFix.registerDomain',
-                    { name: fix.name },
-                  );
-                  actions.push({
+      disposables.push(
+        monaco.languages.registerCodeActionProvider(DSL_LANGUAGE_ID, {
+          provideCodeActions: (
+            target: editor.ITextModel,
+            _range: IRange,
+            context: languages.CodeActionContext,
+          ) => {
+            const actions: languages.CodeAction[] = [];
+            const translate = latest.current.t as unknown as (
+              key: string,
+              args?: Record<string, string>,
+            ) => string;
+            if (target === model && latest.current.ready)
+              for (const marker of context.markers) {
+                const fix =
+                  blockQuickFixes.get(markerKey(marker)) ?? lensQuickFixes.get(markerKey(marker));
+                const handler =
+                  fix?.kind === 'term'
+                    ? latest.current.onRegisterTerm
+                    : fix?.kind === 'domain'
+                      ? latest.current.onRegisterDomain
+                      : undefined;
+                if (!fix || !handler) continue;
+                const title = translate(
+                  fix.kind === 'term' ? 'erd.quickFix.registerTerm' : 'erd.quickFix.registerDomain',
+                  { name: fix.name },
+                );
+                actions.push({
+                  title,
+                  kind: 'quickfix',
+                  diagnostics: [marker],
+                  isPreferred: true,
+                  command: {
+                    id: fix.kind === 'term' ? termCommand : domainCommand,
                     title,
-                    kind: 'quickfix',
-                    diagnostics: [marker],
-                    isPreferred: true,
-                    command: {
-                      id: fix.kind === 'term' ? termCommand : domainCommand,
-                      title,
-                      arguments: [fix.name],
-                    },
-                  });
-                }
-              return { actions, dispose: () => {} };
-            },
-          }),
-        );
+                    arguments: [fix.name],
+                  },
+                });
+              }
+            return { actions, dispose: () => {} };
+          },
+        }),
+      );
     }
     // 줄이 늘거나 줄면 마커 좌표가 어긋나므로 줄 수가 바뀐 편집만 잠시 뒤 다시 만든다.
     let lensTimer: ReturnType<typeof setTimeout> | undefined;

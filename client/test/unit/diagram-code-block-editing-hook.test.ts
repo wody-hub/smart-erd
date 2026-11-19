@@ -279,11 +279,6 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
         },
       };
     },
-    addCommand: (_keybinding: number, handler: (accessor: unknown, ...args: string[]) => void) => {
-      const id = `command-${commandHandlers.size + 1}`;
-      commandHandlers.set(id, handler);
-      return id;
-    },
     onMouseDown: (fn: (event: unknown) => void) => {
       mouseDown = fn;
       return {
@@ -310,6 +305,14 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
     editor: {
       TrackedRangeStickiness: { AlwaysGrowsWhenTypingAtEdges: 0 },
       InjectedTextCursorStops: { None: 3 },
+      registerCommand: (id: string, handler: (accessor: unknown, ...args: string[]) => void) => {
+        commandHandlers.set(id, handler);
+        return {
+          dispose() {
+            commandHandlers.delete(id);
+          },
+        };
+      },
       ScrollType: { Immediate: 1 },
       setModelMarkers: (_model: unknown, owner: string, items: editor.IMarkerData[]) => {
         markersByOwner.set(owner, items);
@@ -351,6 +354,7 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
       codeActionProviders.flatMap(
         (provider) => provider.provideCodeActions(model, {}, { markers }).actions,
       ),
+    commandCount: () => commandHandlers.size,
     runCommand: (id: string, ...args: string[]) => commandHandlers.get(id)?.({}, ...args),
     hintTexts: () =>
       model
@@ -737,6 +741,18 @@ test('hook: Quick Fix offers to register an unregistered name as a term and open
     assert.equal(h.quickFixes(h.markers()).length, 0);
   } finally {
     h.close();
+  }
+});
+test('hook: Quick Fix commands are disposable and do not accumulate across mounts', async () => {
+  const first = await mounted();
+  assert.equal(first.commandCount(), 2, 'one term and one domain command per mount');
+  first.close();
+  assert.equal(first.commandCount(), 0, 'unmount disposes the registered commands');
+  const second = await mounted();
+  try {
+    assert.equal(second.commandCount(), 2);
+  } finally {
+    second.close();
   }
 });
 test('hook: Quick Fix is also offered on dictionary-lens "unregistered" hints', async () => {
