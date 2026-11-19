@@ -16,6 +16,7 @@ import { buildBlockMarkerSpecs } from '../../src/lib/code-block-diagnostic-marke
 import {
   dictionaryLensMessage,
   dictionaryLensSeverity,
+  DICTIONARY_LENS_MARKER_LIMIT,
   type DictionaryLensIssue,
 } from '../../src/lib/dictionary-lens.js';
 import { buildTableFocusRequest } from '../../src/lib/dsl-table-focus-request.js';
@@ -114,7 +115,11 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
       'use-diagram-command-feedback': { useDiagramRejectedCommandToast: () => () => {} },
       'code-block-commit': { bindBlockIds },
       'code-block-diagnostic-markers': { buildBlockMarkerSpecs },
-      'dictionary-lens': { dictionaryLensMessage, dictionaryLensSeverity },
+      'dictionary-lens': {
+        dictionaryLensMessage,
+        dictionaryLensSeverity,
+        DICTIONARY_LENS_MARKER_LIMIT,
+      },
       'dsl-table-focus-request': { buildTableFocusRequest },
       'dsl-table-name-token': { findTableNameToken, isColumnInsideToken },
       'code-block-recovery-session': {
@@ -549,7 +554,7 @@ test('hook: dictionary lens markers appear on clean blocks, hide while editing, 
     const lens = h.lensMarkers();
     assert.equal(lens.length, 2);
     assert.deepEqual(
-      lens.map((marker) => marker.severity).sort(),
+      Array.from(lens, (marker) => marker.severity).sort(),
       [2, 4],
       'name mismatch is a warning, unregistered is an info hint',
     );
@@ -569,6 +574,59 @@ test('hook: dictionary lens markers appear on clean blocks, hide while editing, 
     assert.equal(h.lensMarkers().length, 2, 'markers return once the block is saved');
     h.setLens([]);
     assert.equal(h.lensMarkers().length, 0);
+  } finally {
+    h.close();
+  }
+});
+test('hook: lens issues whose column no longer matches the block are skipped (no shifted markers)', async () => {
+  const h = await mounted();
+  try {
+    h.setLens([
+      {
+        tableId: 'a',
+        columnIndex: 0,
+        columnId: 'removed-column',
+        status: 'name-mismatch',
+        logicalName: '값',
+        name: 'value_a',
+        expectedName: 'val_a',
+      },
+    ]);
+    assert.equal(h.lensMarkers().length, 0, 'a stale column id never lands on another line');
+  } finally {
+    h.close();
+  }
+});
+test('hook: lens markers are capped and warnings win over info hints', async () => {
+  const h = await mounted();
+  try {
+    const info: DictionaryLensIssue[] = Array.from(
+      { length: DICTIONARY_LENS_MARKER_LIMIT + 50 },
+      () => ({
+        tableId: 'a',
+        columnIndex: 0,
+        columnId: 'a-col',
+        status: 'unregistered' as const,
+        logicalName: '값',
+        name: 'value_a',
+      }),
+    );
+    const warning: DictionaryLensIssue = {
+      tableId: 'b',
+      columnIndex: 0,
+      columnId: 'b-col',
+      status: 'name-mismatch',
+      logicalName: '값',
+      name: 'value_b',
+      expectedName: 'val_b',
+    };
+    h.setLens([...info, warning]);
+    const markers = h.lensMarkers();
+    assert.equal(markers.length, DICTIONARY_LENS_MARKER_LIMIT);
+    assert.ok(
+      markers.some((marker) => marker.severity === 4),
+      'the warning survives the cap',
+    );
   } finally {
     h.close();
   }

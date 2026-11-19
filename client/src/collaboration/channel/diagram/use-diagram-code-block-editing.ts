@@ -20,6 +20,7 @@ import {
   dictionaryLensSeverity,
   type DictionaryLensIssue,
 } from '@/lib/dictionary-lens';
+import { DICTIONARY_LENS_MARKER_LIMIT } from '@/lib/dictionary-lens';
 import { buildTableFocusRequest } from '@/lib/dsl-table-focus-request';
 import { findTableNameToken, isColumnInsideToken } from '@/lib/dsl-table-name-token';
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
@@ -452,30 +453,38 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         key: string,
         args?: Record<string, string>,
       ) => string;
-      const markers = (latest.current.lens ?? []).flatMap((issue) => {
+      // 경고(물리명·타입 불일치)를 먼저 채우고 상한까지만 표시한다. 전체 개수는 패널 헤더가 보여 준다.
+      const ordered = [...(latest.current.lens ?? [])].sort(
+        (a, b) =>
+          Number(dictionaryLensSeverity(a.status) !== 'warning') -
+          Number(dictionaryLensSeverity(b.status) !== 'warning'),
+      );
+      const markers: editor.IMarkerData[] = [];
+      for (const issue of ordered) {
+        if (markers.length >= DICTIONARY_LENS_MARKER_LIMIT) break;
         const block = controller.get(issue.tableId);
         // 편집 중·충돌·차단 블록은 줄 좌표와 내용이 저장본과 다를 수 있어 건너뛴다.
-        if (!block || block.state.status !== 'CLEAN') return [];
+        if (!block || block.state.status !== 'CLEAN') continue;
+        // 방금 커밋으로 컬럼 구성이 바뀌었는데 불일치 목록이 아직 이전 문서 기준이면 줄이 밀린다.
+        if (block.base.metadata.columnIds[issue.columnIndex] !== issue.columnId) continue;
         const range = collections.get(issue.tableId)?.getRange(issue.columnIndex + 1);
-        if (!range) return [];
+        if (!range) continue;
         const line = range.startLineNumber;
         const content = model.getLineContent(line);
         const startColumn = content.length - content.trimStart().length + 1;
         const message = dictionaryLensMessage(issue);
-        return [
-          {
-            startLineNumber: line,
-            endLineNumber: line,
-            startColumn,
-            endColumn: Math.max(startColumn + 1, model.getLineMaxColumn(line)),
-            severity:
-              dictionaryLensSeverity(issue.status) === 'warning'
-                ? monaco.MarkerSeverity.Warning
-                : monaco.MarkerSeverity.Info,
-            message: translate(message.key, message.args),
-          },
-        ];
-      });
+        markers.push({
+          startLineNumber: line,
+          endLineNumber: line,
+          startColumn,
+          endColumn: Math.max(startColumn + 1, model.getLineMaxColumn(line)),
+          severity:
+            dictionaryLensSeverity(issue.status) === 'warning'
+              ? monaco.MarkerSeverity.Warning
+              : monaco.MarkerSeverity.Info,
+          message: translate(message.key, message.args),
+        });
+      }
       monaco.editor.setModelMarkers(model, CODE_BLOCK_LENS_MARKER_OWNER, markers);
     };
     lensRef.current = applyLens;

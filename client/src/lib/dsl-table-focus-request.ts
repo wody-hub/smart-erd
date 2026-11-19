@@ -2,6 +2,9 @@ import type { BlockMetadata } from './dsl-block-contracts.js';
 import type { CodeEditorTableFocusRequest } from './code-editor-table-navigation.js';
 import { buildTableLockKey } from './table-lock-key.js';
 
+/** 요청이 유효한 시간(ms). 이 안에 캔버스가 노드를 찾지 못하면 버린다. */
+export const TABLE_FOCUS_REQUEST_TTL_MS = 3000;
+
 /** 같은 테이블을 연속으로 눌러도 캔버스가 새 요청으로 인식하도록 단조 증가시키는 ID. */
 let lastRequestId = 0;
 
@@ -44,5 +47,6 @@ export function buildTableFocusRequest(
     logicalName,
     startLine,
     endLine,
+    expiresAt: Date.now() + TABLE_FOCUS_REQUEST_TTL_MS,
   };
 }

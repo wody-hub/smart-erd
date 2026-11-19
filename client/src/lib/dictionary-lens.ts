@@ -38,6 +38,9 @@ export interface DictionaryLensIssue {
   actualType?: string;
 }
 
+/** 한 번에 표시하는 마커 상한. 사전이 비었거나 레거시가 많은 문서에서 마커가 수천 개로 불어나는 것을 막는다. */
+export const DICTIONARY_LENS_MARKER_LIMIT = 500;
+
 /** 마커 표시 심각도. 불일치는 경고, 미등록은 안내로 낮춘다(레거시 컬럼이 많아도 시끄럽지 않게). */
 export type DictionaryLensSeverity = 'warning' | 'info';
 

@@ -12,9 +12,13 @@ import { findTableNameToken, isColumnInsideToken } from '../../src/lib/dsl-table
 import {
   buildTableFocusRequest,
   nextTableFocusRequestId,
+  TABLE_FOCUS_REQUEST_TTL_MS,
 } from '../../src/lib/dsl-table-focus-request.js';
 import { buildTableLockKey } from '../../src/lib/table-lock-key.js';
-import { findPersistedTableNodeForFocus } from '../../src/lib/diagram-table-focus.js';
+import {
+  findPersistedTableNodeForFocus,
+  isTableFocusRequestExpired,
+} from '../../src/lib/diagram-table-focus.js';
 import type { TableNode } from '../../src/types/erd.js';
 
 /** 등록 용어 '등록 일시'(create_datetime, TIMESTAMP)와 '금액'(amount, 도메인 없음)만 있는 해석기. */
@@ -130,4 +134,17 @@ test('포커스 요청: 캔버스 노드 매칭 규칙으로 실제 노드를 �
   assert.equal(findPersistedTableNodeForFocus([other, node], request)?.id, 'n1');
   const a = nextTableFocusRequestId();
   assert.ok(nextTableFocusRequestId() > a);
+});
+
+test('포커스 요청은 만료 시각이 지나면 버려지고, 만료 시각이 없으면 유지된다', () => {
+  const request = buildTableFocusRequest(
+    { tablePhysicalName: 't', tableLogicalName: undefined },
+    1,
+    2,
+  );
+  assert.ok(request.expiresAt !== undefined);
+  assert.equal(isTableFocusRequestExpired(request, request.expiresAt! - 1), false);
+  assert.equal(isTableFocusRequestExpired(request, request.expiresAt! + 1), true);
+  assert.ok(request.expiresAt! - Date.now() <= TABLE_FOCUS_REQUEST_TTL_MS);
+  assert.equal(isTableFocusRequestExpired({}, Date.now() + 1e12), false, '코드 모드 요청은 그대로');
 });

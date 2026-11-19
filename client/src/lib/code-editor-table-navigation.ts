@@ -18,6 +18,8 @@ export interface CodeEditorNavigableTable {
 export interface CodeEditorTableFocusRequest extends CodeEditorNavigableTable {
   /** 동일 테이블 재요청도 구분하기 위한 request ID */
   requestId: number;
+  /** 이 시각(epoch ms) 이후에는 처리하지 않는다. 노드를 끝내 못 찾는 요청이 나중에 뷰포트를 움직이지 않게 한다. */
+  expiresAt?: number;
 }
 
 /** ERD 테이블에서 코드 줄 reveal 요청 */

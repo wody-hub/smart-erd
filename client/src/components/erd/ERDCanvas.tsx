@@ -50,7 +50,10 @@ import { KEYBINDINGS } from '@/constants/keybindings';
 import { applyErdLayout, ERD_AUTO_LAYOUT_CALLER_STRATEGY } from '@/lib/auto-layout';
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
 import { serializeDiagramDefinitionExportContent } from '@/lib/diagram-definition-export';
-import { findPersistedTableNodeForFocus } from '@/lib/diagram-table-focus';
+import {
+  findPersistedTableNodeForFocus,
+  isTableFocusRequestExpired,
+} from '@/lib/diagram-table-focus';
 import type { PreviewDraftOverlayGraph } from '@/lib/preview-draft-merge';
 import { cn } from '@/lib/utils';
 import { useFkConnectMode } from '@/hooks/useFkConnectMode';
@@ -891,6 +894,11 @@ function ERDCanvas({
       return;
     }
     if (lastHandledTableFocusRequestIdRef.current === tableFocusRequest.requestId) {
+      return;
+    }
+    // 만료된 요청(이름 변경 직후 등으로 노드를 못 찾은 경우)은 버려서 나중에 뷰포트가 갑자기 움직이지 않게 한다.
+    if (isTableFocusRequestExpired(tableFocusRequest)) {
+      lastHandledTableFocusRequestIdRef.current = tableFocusRequest.requestId;
       return;
     }
 
