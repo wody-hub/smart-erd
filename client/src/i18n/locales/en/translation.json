@@ -2404,7 +2404,47 @@
         "type": "The type of column ‘{{logical}}’ differs from the dictionary. Current {{actual}}, dictionary {{expectedType}}.",
         "stepFix": "Clean up the physical name in Dictionary > Terms (or Words), one term at a time while checking the impact.",
         "stepImpact": "Changing a term's physical name can rename the columns that use it, i.e. DB column names. Verify against the real DB before changing."
-      }
+      },
+      "list": {
+        "title": "Dictionary check list",
+        "description": "Grouped by term, most affected columns first. Jump to the code line or export CSV to clean up the dictionary one term at a time. This list never changes the document or the dictionary.",
+        "searchPlaceholder": "Search term, physical name, table",
+        "searchLabel": "Search the check list",
+        "filter": {
+          "all": "All",
+          "dictionary": "Dictionary cleanup",
+          "document": "Document mismatch",
+          "type": "Type",
+          "unregistered": "Unregistered"
+        },
+        "category": {
+          "dictionary": "Dictionary cleanup",
+          "document": "Document mismatch",
+          "type": "Type mismatch",
+          "unregistered": "Unregistered"
+        },
+        "valuesLine": "Current {{current}} · dictionary {{expected}}",
+        "unregisteredLine": "Logical name not in the dictionary",
+        "termLine": "term physical name {{term}}",
+        "impact": "{{columns}} columns · {{tables}} tables",
+        "toCode": "Go to code",
+        "toErd": "Show in ERD",
+        "expand": "Show occurrences of ‘{{logical}}’",
+        "collapse": "Hide occurrences of ‘{{logical}}’",
+        "empty": "No items match",
+        "export": "Export CSV",
+        "footer": "Showing {{count}} terms",
+        "csv": {
+          "logical": "Logical name",
+          "category": "Category",
+          "current": "Current",
+          "expected": "Dictionary",
+          "term": "Term physical name",
+          "columns": "Columns",
+          "tables": "Tables"
+        }
+      },
+      "openList": "Open the check list"
     },
     "quickFix": {
       "registerTerm": "Register term ‘{{name}}’…",

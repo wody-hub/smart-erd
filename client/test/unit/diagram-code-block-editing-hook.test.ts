@@ -101,6 +101,9 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
     ) => { actions: { title: string; command: { id: string; arguments: string[] } }[] };
   }[] = [];
   const registeredTerms: string[] = [];
+  const revealed: number[] = [];
+  const cursorMoves: { lineNumber: number; column: number }[] = [];
+  let focusCalls = 0;
   const registeredDomains: string[] = [];
   const lensDetails: DictionaryLensIssue[] = [];
   const commitCodeBlock = (commit: CodeBlockCommit) => {
@@ -283,6 +286,15 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
         },
       };
     },
+    revealLineInCenter: (line: number) => {
+      revealed.push(line);
+    },
+    setPosition: (position: { lineNumber: number; column: number }) => {
+      cursorMoves.push(position);
+    },
+    focus: () => {
+      focusCalls += 1;
+    },
     onMouseDown: (fn: (event: unknown) => void) => {
       mouseDown = fn;
       return {
@@ -355,6 +367,9 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
     registeredTerms,
     registeredDomains,
     lensDetails,
+    revealed,
+    cursorMoves,
+    focusCount: () => focusCalls,
     quickFixes: (markers: editor.IMarkerData[]) =>
       codeActionProviders.flatMap(
         (provider) => provider.provideCodeActions(model, {}, { markers }).actions,
@@ -801,6 +816,31 @@ test('hook: lens mismatch markers underline only the logical name and always off
     assert.equal(h.lensDetails.length, 1);
     assert.equal(h.lensDetails[0].logicalName, '값 a');
     assert.equal(h.commits.length, 0, 'the explanation never writes');
+  } finally {
+    h.close();
+  }
+});
+test('hook: reveal moves the editor to the column line (name token) without writing the document', async () => {
+  const h = await mounted(2, undefined, { logical: true });
+  try {
+    const before = h.model.getValue();
+    const ok = h.state().reveal('b', 0);
+    assert.equal(ok, true);
+    const line =
+      h.model
+        .getValue()
+        .split('\n')
+        .findIndex((text) => text.includes('값 b')) + 1;
+    assert.deepEqual(Array.from(h.revealed), [line]);
+    assert.equal(h.cursorMoves[0].lineNumber, line);
+    assert.equal(
+      h.cursorMoves[0].column,
+      findColumnNameToken(h.model.getLineContent(line))!.startColumn,
+    );
+    assert.equal(h.focusCount(), 1);
+    assert.equal(h.model.getValue(), before);
+    assert.equal(h.commits.length, 0);
+    assert.equal(h.state().reveal('missing', 0), false, 'unknown block is a no-op');
   } finally {
     h.close();
   }

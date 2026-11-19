@@ -30,6 +30,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import QuickTermDialog from '@/components/erd/QuickTermDialog';
+import DictionaryLensListDialog from '@/components/erd/DictionaryLensListDialog';
+import { groupDictionaryLens } from '@/lib/dictionary-lens-groups';
+import { buildTableFocusRequest } from '@/lib/dsl-table-focus-request';
 import QuickDomainDialog from '@/components/erd/QuickDomainDialog';
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
 
@@ -121,6 +124,8 @@ export default function DslEditableProjectionPanel({
   const [quickDomain, setQuickDomain] = useState<string | null>(null);
   /** 사전 점검 경고의 원인·영향 설명을 보여 줄 항목(null이면 닫힘). */
   const [lensDetail, setLensDetail] = useState<DictionaryLensIssue | null>(null);
+  /** 사전 점검 목록 팝업 열림 여부. */
+  const [lensListOpen, setLensListOpen] = useState(false);
   const editing = useDiagramCodeBlockEditing({
     accountId,
     diagramId,
@@ -136,6 +141,7 @@ export default function DslEditableProjectionPanel({
     onShowLensDetail: setLensDetail,
   });
   const lensSummary = useMemo(() => summarizeDictionaryLens(lens), [lens]);
+  const lensGroups = useMemo(() => groupDictionaryLens(lens), [lens]);
   const duplicates = useMemo(
     () =>
       projection.blocks.flatMap((block) =>
@@ -168,16 +174,19 @@ export default function DslEditableProjectionPanel({
         </span>
         {!changedBlocks.length && <span>{t('erd.unifiedEditing.CLEAN')}</span>}
         {lensSummary.columns > 0 && (
-          <span
-            className="text-muted-foreground"
+          <button
+            type="button"
+            className="rounded px-1 text-muted-foreground underline-offset-2 hover:bg-accent hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             data-testid="dsl-dictionary-lens-count"
             title={t('erd.dictionaryLens.summaryHint')}
+            aria-label={t('erd.dictionaryLens.openList')}
+            onClick={() => setLensListOpen(true)}
           >
             {t('erd.dictionaryLens.summary', {
               terms: lensSummary.terms,
               count: lensSummary.columns,
             })}
-          </span>
+          </button>
         )}
       </div>
       {editing.recoveredCount > 0 && (
@@ -342,6 +351,27 @@ export default function DslEditableProjectionPanel({
           }}
         />
       </div>
+      <DictionaryLensListDialog
+        open={lensListOpen}
+        onOpenChange={setLensListOpen}
+        groups={lensGroups}
+        onReveal={(issue) => editing.reveal(issue.tableId, issue.columnIndex)}
+        onNavigateToTable={
+          onNavigateToTable
+            ? (issue) =>
+                onNavigateToTable(
+                  buildTableFocusRequest(
+                    {
+                      tablePhysicalName: issue.tablePhysicalName ?? '',
+                      tableLogicalName: issue.tableLogicalName,
+                    },
+                    0,
+                    0,
+                  ),
+                )
+            : undefined
+        }
+      />
       <Dialog open={lensDetail !== null} onOpenChange={(open) => !open && setLensDetail(null)}>
         <DialogContent data-testid="dsl-dictionary-lens-detail">
           <DialogHeader>

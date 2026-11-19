@@ -54,6 +54,7 @@ for (const locale of ['ko', 'en'])
         useDiagramCodeBlockEditing: () => ({ blocks: [], onMount() {} }),
       },
       'use-diagram-unapplied-shared-draft': { useDiagramUnappliedSharedDraft: () => false },
+      'dictionary-lens-groups': { groupDictionaryLens: () => [] },
       'dictionary-lens': {
         buildDictionaryLens: () => [],
         summarizeDictionaryLens: () => ({ terms: 0, columns: 0 }),

@@ -113,6 +113,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
   const refreshRef = useRef<(() => void) | null>(null);
   const lensRef = useRef<(() => void) | null>(null);
   const hintsRef = useRef<((id?: string) => void) | null>(null);
+  const revealRef = useRef<((tableId: string, columnIndex: number) => boolean) | null>(null);
   useEffect(() => {
     controllerRef.current?.setReady(input.ready && pageActive.current);
     recoveryRef.current?.restore();
@@ -619,6 +620,19 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
     lensRef.current = () => {
       applyLens();
       applyAllHints();
+    };
+    /** 점검 목록에서 고른 컬럼 줄로 에디터를 이동한다(문서에는 쓰지 않는다). */
+    revealRef.current = (tableId, columnIndex) => {
+      const range = collections.get(tableId)?.getRange(columnIndex + 1);
+      if (!range) return false;
+      const token = findColumnNameToken(model.getLineContent(range.startLineNumber));
+      codeEditor.revealLineInCenter(range.startLineNumber);
+      codeEditor.setPosition({
+        lineNumber: range.startLineNumber,
+        column: token?.startColumn ?? 1,
+      });
+      codeEditor.focus();
+      return true;
     };
     applyLens();
     applyAllHints();
@@ -1203,12 +1217,15 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
       refreshRef.current = null;
       lensRef.current = null;
       hintsRef.current = null;
+      revealRef.current = null;
     };
   };
   return {
     onMount,
     recoveredCount,
     discardRecovered: () => recoveryRef.current?.discard(),
+    reveal: (tableId: string, columnIndex: number) =>
+      revealRef.current?.(tableId, columnIndex) ?? false,
     blocks: blocks.current,
     resolve: (id: string, choice: 'mine' | 'remote') => controllerRef.current?.resolve(id, choice),
   };

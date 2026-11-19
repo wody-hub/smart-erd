@@ -45,6 +45,10 @@ export interface DictionaryLensIssue {
   termPhysicalName?: string;
   /** 같은 논리명을 쓰는 이 문서의 컬럼 수 */
   sameNameColumns: number;
+  /** 소속 테이블 물리명(목록·ERD 이동용) */
+  tablePhysicalName?: string;
+  /** 소속 테이블 논리명 */
+  tableLogicalName?: string;
 }
 
 /** 한 번에 표시하는 마커 상한. 사전이 비었거나 레거시가 많은 문서에서 마커가 수천 개로 불어나는 것을 막는다. */
@@ -177,6 +181,8 @@ export function buildDictionaryLens(
         cause: dictionaryCause ? 'dictionary' : 'document',
         termPhysicalName: dictionaryCause ? termPhysicalName : undefined,
         sameNameColumns: 1,
+        tablePhysicalName: block.metadata.tablePhysicalName,
+        tableLogicalName: block.metadata.tableLogicalName,
       });
     });
   }
