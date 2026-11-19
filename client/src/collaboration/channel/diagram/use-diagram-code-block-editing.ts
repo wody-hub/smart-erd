@@ -13,7 +13,8 @@ import { useDiagramRejectedCommandToast } from './use-diagram-command-feedback';
 import { useDiagramErdCodeBlockActions } from './use-diagram-erd-code-block-actions';
 import type { useDiagramCodeProjection } from './use-diagram-code-projection';
 import type { ProjectionDictionaryVersion } from '@/collaboration/plugins/erd/erd-code-projection-port';
-import { bindBlockIds, termLinkDiagnostics, unknownTermDiagnostics } from '@/lib/code-block-commit';
+import { bindBlockIds } from '@/lib/code-block-commit';
+import { buildBlockMarkerSpecs } from '@/lib/code-block-diagnostic-markers';
 import { CodeBlockEditingController, type EditingBlock } from '@/lib/diagram-code-block-editing';
 import { diffProjection, type DslProjection, type TableBlock } from '@/lib/dsl-block-projection';
 import {
@@ -233,66 +234,31 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
     /** 진단이 있는 블록만 현재 decoration으로 마커를 만든다. */
     const blockMarkers = (block: EditingBlock): editor.IMarkerData[] => {
       if (
-        !block.failure ||
         block.state.status === 'CONFLICT' ||
         (block.state.status === 'BLOCKED' && block.state.blockedReason !== 'entity-removed')
       )
         return [];
       const range = collections.get(block.base.tableId)?.getRange(0);
       if (!range) return [];
-      const reason = block.failure.reasons[0];
-      // 이름 보류(미등록·등록 용어 연결)는 이름 위치마다 이름이 든 마커를 둔다.
-      const nameHold = termLinkDiagnostics(block.failure).length
-        ? { diagnostics: termLinkDiagnostics(block.failure), messageKey: 'termLink' as const }
-        : {
-            diagnostics: unknownTermDiagnostics(block.failure),
-            messageKey: 'unknownTerm' as const,
-          };
-      if (nameHold.diagnostics.length)
-        return nameHold.diagnostics.map((diagnostic) => {
-          const line = Math.min(model.getLineCount(), range.startLineNumber + diagnostic.line - 1);
-          return {
-            startLineNumber: line,
-            endLineNumber: line,
-            startColumn: Math.min(diagnostic.startColumn, model.getLineMaxColumn(line)),
-            endColumn: Math.min(
-              Math.max(diagnostic.endColumn, diagnostic.startColumn + 1),
-              model.getLineMaxColumn(line),
-            ),
-            severity: monaco.MarkerSeverity.Error,
-            message: latest.current.t(`erd.unifiedEditing.${nameHold.messageKey}`, {
-              name: diagnostic.messageArgs?.name ?? '',
-            }),
-          };
-        });
-      const key =
-        reason === 'dictionary-linked'
-          ? 'dictionaryLinked'
-          : reason === 'dictionary-changed'
-            ? 'dictionaryChanged'
-            : reason === 'missing-target' || reason === 'entity-removed'
-              ? 'entityRemoved'
-              : block.failure.status === 'invalid'
-                ? 'invalid'
-                : 'unsupported';
-      const message = latest.current.t(`erd.unifiedEditing.${key}`);
-      const diagnostics = block.failure.diagnostics.filter((d) => d.severity === 'error');
-      return (diagnostics.length ? diagnostics : [{ line: 1, startColumn: 1, endColumn: 2 }]).map(
-        (diagnostic) => {
-          const line = Math.min(model.getLineCount(), range.startLineNumber + diagnostic.line - 1);
-          return {
-            startLineNumber: line,
-            endLineNumber: line,
-            startColumn: Math.min(diagnostic.startColumn, model.getLineMaxColumn(line)),
-            endColumn: Math.min(
-              Math.max(diagnostic.endColumn, diagnostic.startColumn + 1),
-              model.getLineMaxColumn(line),
-            ),
-            severity: monaco.MarkerSeverity.Error,
-            message,
-          };
-        },
-      );
+      // 번역 키는 파서·편집 모듈이 만든 동적 문자열이라 타입 키 검사를 건너뛴다.
+      const translate = latest.current.t as unknown as (
+        key: string,
+        args?: Record<string, string>,
+      ) => string;
+      // 오류는 파서의 구체 메시지로, 경고는 반영을 막지 않는 안내로 같은 위치에 표시한다.
+      return buildBlockMarkerSpecs(block.failure, block.warnings).map((spec) => {
+        const line = Math.min(model.getLineCount(), range.startLineNumber + spec.line - 1);
+        const maxColumn = model.getLineMaxColumn(line);
+        return {
+          startLineNumber: line,
+          endLineNumber: line,
+          startColumn: Math.min(spec.startColumn, maxColumn),
+          endColumn: Math.min(Math.max(spec.endColumn, spec.startColumn + 1), maxColumn),
+          severity:
+            spec.severity === 'error' ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+          message: translate(spec.messageKey, spec.messageArgs),
+        };
+      });
     };
     /** 로컬 입력에서는 변경 ID의 상태만 교체하고 전체 투영 시에만 목록을 재구성한다. */
     const refresh = (id?: string) => {
@@ -309,7 +275,7 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
         const index = blockIndexes.get(id) ?? blocks.current.length;
         blockIndexes.set(id, index);
         blocks.current[index] = { ...block, state: { ...block.state } };
-        if (block.failure) failedIds.add(id);
+        if (block.failure || block.warnings?.length) failedIds.add(id);
         else failedIds.delete(id);
       }
       refreshBlocks((version) => version + 1);

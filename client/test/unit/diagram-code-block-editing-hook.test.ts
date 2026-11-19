@@ -11,11 +11,8 @@ import type { editor } from 'monaco-editor';
 import type { TFunction } from 'i18next';
 import type { useDiagramCodeBlockEditing } from '../../src/collaboration/channel/diagram/use-diagram-code-block-editing.js';
 import type { DiagramCodeProjectionPatch } from '../../src/collaboration/channel/diagram/diagram-code-projection-state.js';
-import {
-  bindBlockIds,
-  termLinkDiagnostics,
-  unknownTermDiagnostics,
-} from '../../src/lib/code-block-commit.js';
+import { bindBlockIds } from '../../src/lib/code-block-commit.js';
+import { buildBlockMarkerSpecs } from '../../src/lib/code-block-diagnostic-markers.js';
 import { CodeBlockEditingController } from '../../src/lib/diagram-code-block-editing.js';
 import * as projectionModel from '../../src/lib/dsl-live-projection-model.js';
 import * as editingModel from '../../src/lib/dsl-editable-projection-model.js';
@@ -102,7 +99,8 @@ async function mounted(size = 2, storage?: RecoveryStorage) {
         useDiagramErdCodeBlockActions: () => ({ commitCodeBlock }),
       },
       'use-diagram-command-feedback': { useDiagramRejectedCommandToast: () => () => {} },
-      'code-block-commit': { bindBlockIds, termLinkDiagnostics, unknownTermDiagnostics },
+      'code-block-commit': { bindBlockIds },
+      'code-block-diagnostic-markers': { buildBlockMarkerSpecs },
       'code-block-recovery-session': {
         ...recoverySession,
         browserRecoveryJournal: () => journal,

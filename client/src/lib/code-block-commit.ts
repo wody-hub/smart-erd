@@ -33,6 +33,8 @@ export interface BlockCommitFailure {
   status: 'unsupported' | 'invalid';
   reasons: string[];
   diagnostics: DslError[];
+  /** 구문·사전 오류로 반영을 막은 파서 오류. 마커가 구체 메시지를 쓰도록 보존한다. */
+  blocking?: DslError[];
 }
 /** 위치·내용 검증을 통과한 안정 ID 바인딩. */
 export interface BoundBlockIds {
@@ -365,6 +367,11 @@ export interface ComputeBlockCommitInput {
    * 커밋하지 않고 보류한다. 기본값은 true. 원격 재기준화처럼 커밋하지 않는 계산은 false로 끈다.
    */
   enforceRegisteredNames?: boolean;
+  /**
+   * 파싱이 끝나면 파서 진단 전체(오류·경고)를 알려 준다. 커밋 계약은 바꾸지 않고,
+   * 반영에 성공한 블록의 경고(도메인 미연결 등)를 표시하기 위한 보조 출력이다.
+   */
+  onParsed?: (diagnostics: readonly DslError[]) => void;
 }
 /** 현재 문서의 관측 충돌. 적용 전 UI 선택이 필요하며 커밋은 반환하지 않는다. */
 export interface BlockFieldConflict {
@@ -404,6 +411,7 @@ export function computeBlockCommit(
   );
   if (bound.status !== 'bound') return bound;
   const { parsed, original } = bound;
+  input.onParsed?.(parsed.diagnostics);
   const oldSyntax = original.syntax!,
     syntax = parsed.syntax!;
   for (let i = 0; i < syntax.columns.length; i++) {
@@ -448,7 +456,12 @@ export function computeBlockCommit(
     return true;
   });
   if (errors.length)
-    return { status: 'invalid', reasons: ['syntax'], diagnostics: parsed.diagnostics };
+    return {
+      status: 'invalid',
+      reasons: ['syntax'],
+      diagnostics: parsed.diagnostics,
+      blocking: errors,
+    };
   const current = currentSnapshot.nodes.find((node) => node.id === base.tableId);
   if (!current) return failure('unsupported', 'entity-removed', parsed);
   const currentMetadata = {

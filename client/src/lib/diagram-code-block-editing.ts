@@ -18,6 +18,7 @@ import {
   type BlockCommitTimer,
 } from './code-block-commit-state.js';
 import type { CodeBlockCommit, CodeBlockCommitResult } from './code-block-commit-contract.js';
+import type { DslError } from './dsl-parser.js';
 import {
   generateTableBlock,
   type ProjectionSnapshot,
@@ -47,6 +48,8 @@ export interface EditingBlock {
   remotePending: boolean;
   /** 마커와 안내에 사용할 진단. */
   failure?: BlockCommitConflictFailure;
+  /** 마지막 계산에서 얻은 파서 경고(도메인 미연결 등). 반영을 막지 않는 안내다. */
+  warnings?: DslError[];
   /** 구조 변경의 출처를 보존한다. */
   kind: BlockEditKind;
   /** 블록별 사용자 undo 이력. */
@@ -564,6 +567,8 @@ export class CodeBlockEditingController {
    * @returns 엄격 커밋 또는 적용 불가 진단
    */
   private compute(block: EditingBlock, text: string, commitId: string) {
+    // 파싱 전에 실패하면(사전 변경·중복 이름 등) 이전 경고가 남지 않도록 먼저 비운다.
+    block.warnings = [];
     return computeBlockCommit({
       base: block.base,
       edited: text,
@@ -571,6 +576,9 @@ export class CodeBlockEditingController {
       dictionaryFingerprint: this.options.fingerprint(),
       commitId,
       editKind: block.kind,
+      onParsed: (diagnostics) => {
+        block.warnings = diagnostics.filter((d) => d.severity === 'warning');
+      },
     });
   }
   /**
