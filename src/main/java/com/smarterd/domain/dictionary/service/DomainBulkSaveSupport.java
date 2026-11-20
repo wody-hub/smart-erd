@@ -2,6 +2,8 @@ package com.smarterd.domain.dictionary.service;
 
 import com.smarterd.domain.common.exception.DuplicateException;
 import com.smarterd.domain.common.message.MessageCode;
+import com.smarterd.domain.dictionary.entity.DictionaryChangeOperation;
+import com.smarterd.domain.dictionary.entity.DictionaryEntryType;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.entity.Domain;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
@@ -19,13 +21,22 @@ final class DomainBulkSaveSupport {
 
     private final DomainRepository domainRepository;
     private final DomainBulkExistingNameSupport existingNameSupport;
+    /** 세트 버전 증가·변경 로그 */
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
 
     /**
      * @param domainRepository 도메인 레포지토리
+     * @param existingNameSupport 기존 도메인명 조회 지원
+     * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
      */
-    DomainBulkSaveSupport(DomainRepository domainRepository, DomainBulkExistingNameSupport existingNameSupport) {
+    DomainBulkSaveSupport(
+        DomainRepository domainRepository,
+        DomainBulkExistingNameSupport existingNameSupport,
+        DictionaryChangeRecorder dictionaryChangeRecorder
+    ) {
         this.domainRepository = domainRepository;
         this.existingNameSupport = existingNameSupport;
+        this.dictionaryChangeRecorder = dictionaryChangeRecorder;
     }
 
     /**
@@ -34,9 +45,19 @@ final class DomainBulkSaveSupport {
      * @param team 팀
      * @param dictionarySet 사전 세트
      * @param candidateRows 저장 후보 행
+     * @param actorLoginId 작업자 loginId
      * @return 저장 결과
      */
-    BulkSaveResult saveAll(Team team, DictionarySet dictionarySet, List<DomainBulkRow> candidateRows) {
+    BulkSaveResult saveAll(
+        Team team,
+        DictionarySet dictionarySet,
+        List<DomainBulkRow> candidateRows,
+        String actorLoginId
+    ) {
+        if (candidateRows.isEmpty()) {
+            return new BulkSaveResult(0, 0);
+        }
+        final var change = dictionaryChangeRecorder.begin(dictionarySet, actorLoginId);
         final var existingNames = existingNameSupport.findExistingNames(dictionarySet, candidateRows);
         final var domainsToSave = new ArrayList<Domain>();
         var failedCount = 0;
@@ -53,6 +74,16 @@ final class DomainBulkSaveSupport {
             domainRepository.saveAll(domainsToSave);
         } catch (DataIntegrityViolationException e) {
             throw new DuplicateException(MessageCode.ERROR_BULK_CONCURRENT_DUPLICATE.code());
+        }
+        for (final var domain : domainsToSave) {
+            dictionaryChangeRecorder.record(
+                change,
+                DictionaryEntryType.DOMAIN,
+                domain.getId(),
+                DictionaryChangeOperation.CREATE,
+                null,
+                DictionaryEntryStates.domain(domain)
+            );
         }
         return new BulkSaveResult(domainsToSave.size(), failedCount);
     }

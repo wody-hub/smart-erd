@@ -35,6 +35,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 class TermBulkServiceTest {
 
     @Mock
+    private DictionaryChangeRecorder dictionaryChangeRecorder;
+
+    @Mock
     private TermRepository termRepository;
 
     @Mock
@@ -169,7 +172,8 @@ class TermBulkServiceTest {
             authService,
             teamService,
             createMessageSource(),
-            new TermCompositionPolicy(wordRepository, termRepository)
+            new TermCompositionPolicy(wordRepository, termRepository),
+            dictionaryChangeRecorder
         );
     }
 

@@ -1,5 +1,10 @@
 package com.smarterd.domain.dictionary.service;
 
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.CREATE;
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.DELETE;
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.UPDATE;
+import static com.smarterd.domain.dictionary.entity.DictionaryEntryType.DOMAIN;
+
 import com.smarterd.domain.common.exception.BusinessException;
 import com.smarterd.domain.common.exception.DuplicateException;
 import com.smarterd.domain.common.exception.EntityNotFoundException;
@@ -51,6 +56,9 @@ public class DomainService {
     /** 사전 세트 서비스 */
     private final DictionarySetService dictionarySetService;
 
+    /** 세트 버전 증가·변경 로그 */
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
+
     /**
      * 도메인을 생성한다.
      *
@@ -82,6 +90,7 @@ public class DomainService {
         String description
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
         final var typeComponents = DomainPhysicalTypeSupport.resolve(physicalType, dataType, dataLength, dataScale);
         validateStructuredTypeRules(typeComponents.dataType(), typeComponents.dataLength(), typeComponents.dataScale());
         final var standardLogicalName = DomainLogicalNameSupport.resolve(
@@ -109,6 +118,14 @@ public class DomainService {
             .dictionarySet(context.dictionarySet())
             .build();
         domainRepository.save(Objects.requireNonNull(domain));
+        dictionaryChangeRecorder.record(
+            change,
+            DOMAIN,
+            domain.getId(),
+            CREATE,
+            null,
+            DictionaryEntryStates.domain(domain)
+        );
 
         return toDomainResult(domain);
     }
@@ -211,6 +228,7 @@ public class DomainService {
         String description
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
         final var typeComponents = DomainPhysicalTypeSupport.resolve(physicalType, dataType, dataLength, dataScale);
         validateStructuredTypeRules(typeComponents.dataType(), typeComponents.dataLength(), typeComponents.dataScale());
         final var standardLogicalName = DomainLogicalNameSupport.resolve(
@@ -224,6 +242,7 @@ public class DomainService {
         final var domain = findDomainById(domainId);
         verifyDomainBelongsToTeam(domain, teamId);
         verifyDomainBelongsToSet(domain, setId);
+        final var before = DictionaryEntryStates.domain(domain);
 
         if (
             domainRepository.existsByDictionarySetAndLogicalNameAndIdNot(
@@ -245,6 +264,14 @@ public class DomainService {
             typeComponents.physicalType(),
             description
         );
+        dictionaryChangeRecorder.record(
+            change,
+            DOMAIN,
+            domain.getId(),
+            UPDATE,
+            before,
+            DictionaryEntryStates.domain(domain)
+        );
 
         return toDomainResult(domain);
     }
@@ -259,11 +286,13 @@ public class DomainService {
      */
     @Transactional
     public void deleteDomain(String loginId, Long teamId, Long setId, Long domainId) {
-        verifyWriteAccess(loginId, teamId, setId);
+        final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
 
         final var domain = Objects.requireNonNull(findDomainById(domainId));
         verifyDomainBelongsToTeam(domain, teamId);
         verifyDomainBelongsToSet(domain, setId);
+        final var before = DictionaryEntryStates.domain(domain);
 
         final var termCount = termRepository.countByDomain(domain);
         if (termCount > 0) {
@@ -271,6 +300,7 @@ public class DomainService {
         }
 
         domainRepository.delete(domain);
+        dictionaryChangeRecorder.record(change, DOMAIN, domainId, DELETE, before, null);
     }
 
     /**

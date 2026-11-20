@@ -29,6 +29,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 class WordBulkServiceTest {
 
     @Mock
+    private DictionaryChangeRecorder dictionaryChangeRecorder;
+
+    @Mock
     private WordRepository wordRepository;
 
     @Mock
@@ -63,7 +66,8 @@ class WordBulkServiceTest {
             objectMapper,
             authService,
             teamService,
-            messageSource
+            messageSource,
+            dictionaryChangeRecorder
         );
 
         when(authService.findUserByLoginId(loginId)).thenReturn(user);
@@ -111,7 +115,8 @@ class WordBulkServiceTest {
             objectMapper,
             authService,
             teamService,
-            messageSource
+            messageSource,
+            dictionaryChangeRecorder
         );
         final var csv = """
             logicalName,physicalName,description

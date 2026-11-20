@@ -2,6 +2,8 @@ package com.smarterd.domain.dictionary.service;
 
 import com.smarterd.domain.common.exception.DuplicateException;
 import com.smarterd.domain.common.message.MessageCode;
+import com.smarterd.domain.dictionary.entity.DictionaryChangeOperation;
+import com.smarterd.domain.dictionary.entity.DictionaryEntryType;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.entity.Domain;
 import com.smarterd.domain.dictionary.entity.Term;
@@ -11,6 +13,7 @@ import com.smarterd.domain.dictionary.service.BulkModels.BulkSaveResult;
 import com.smarterd.domain.team.entity.Team;
 import com.smarterd.utils.AppStringUtils;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -28,20 +31,25 @@ final class TermBulkSaveSupport {
     private final DomainRepository domainRepository;
     /** 용어 물리명 조합 정책 (저장 직전 재검사) */
     private final TermCompositionPolicy termCompositionPolicy;
+    /** 세트 버전 증가·변경 로그 */
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
 
     /**
      * @param termRepository 용어 레포지토리
      * @param domainRepository 도메인 레포지토리
      * @param termCompositionPolicy 용어 물리명 조합 정책
+     * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
      */
     TermBulkSaveSupport(
         TermRepository termRepository,
         DomainRepository domainRepository,
-        TermCompositionPolicy termCompositionPolicy
+        TermCompositionPolicy termCompositionPolicy,
+        DictionaryChangeRecorder dictionaryChangeRecorder
     ) {
         this.termRepository = termRepository;
         this.domainRepository = domainRepository;
         this.termCompositionPolicy = termCompositionPolicy;
+        this.dictionaryChangeRecorder = dictionaryChangeRecorder;
     }
 
     /**
@@ -50,9 +58,20 @@ final class TermBulkSaveSupport {
      * @param team 팀
      * @param dictionarySet 사전 세트
      * @param candidateRows 저장 후보 행
+     * @param actorLoginId 작업자 loginId
      * @return 저장 결과
      */
-    BulkSaveResult saveAll(Team team, DictionarySet dictionarySet, List<TermBulkRow> candidateRows) {
+    BulkSaveResult saveAll(
+        Team team,
+        DictionarySet dictionarySet,
+        List<TermBulkRow> candidateRows,
+        String actorLoginId
+    ) {
+        if (candidateRows.isEmpty()) {
+            return new BulkSaveResult(0, 0);
+        }
+        // 세트 버전을 먼저 올려 같은 세트의 단어·용어 쓰기를 직렬화한 뒤 조합을 다시 검사한다.
+        final var change = dictionaryChangeRecorder.begin(dictionarySet, actorLoginId);
         termCompositionPolicy.verifyBulkRowsBeforeSave(dictionarySet, candidateRows);
         final var domainMap = findDomainsByLogicalName(dictionarySet);
         final var existingTermsByLogicalName = findExistingTermsByLogicalName(
@@ -60,8 +79,13 @@ final class TermBulkSaveSupport {
             candidateRows.stream().map(TermBulkRow::logicalName).toList()
         );
         final var termsToSave = new ArrayList<Term>();
+        final var beforeById = new HashMap<Long, DictionaryEntryStates.TermState>();
 
         for (final var row : candidateRows) {
+            final var existing = existingTermsByLogicalName.get(row.logicalName());
+            if (existing != null) {
+                beforeById.put(existing.getId(), DictionaryEntryStates.term(existing));
+            }
             termsToSave.add(toTerm(team, dictionarySet, row, domainMap, existingTermsByLogicalName));
         }
 
@@ -69,6 +93,17 @@ final class TermBulkSaveSupport {
             termRepository.saveAll(termsToSave);
         } catch (DataIntegrityViolationException e) {
             throw new DuplicateException(MessageCode.ERROR_BULK_CONCURRENT_DUPLICATE.code());
+        }
+        for (final var term : termsToSave) {
+            final var before = beforeById.get(term.getId());
+            dictionaryChangeRecorder.record(
+                change,
+                DictionaryEntryType.TERM,
+                term.getId(),
+                before == null ? DictionaryChangeOperation.CREATE : DictionaryChangeOperation.UPDATE,
+                before,
+                DictionaryEntryStates.term(term)
+            );
         }
         return new BulkSaveResult(termsToSave.size(), 0);
     }
@@ -79,7 +114,7 @@ final class TermBulkSaveSupport {
      * @param dictionarySet 사전 세트
      * @return 도메인 논리명 맵
      */
-    private Map<String, Domain> findDomainsByLogicalName(DictionarySet dictionarySet) {
+    Map<String, Domain> findDomainsByLogicalName(DictionarySet dictionarySet) {
         return domainRepository
             .findByDictionarySet(dictionarySet)
             .stream()

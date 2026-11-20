@@ -1,5 +1,6 @@
 package com.smarterd.domain.dictionary.service;
 
+import com.smarterd.domain.dictionary.entity.Word;
 import java.time.Instant;
 
 /**
@@ -23,4 +24,23 @@ public record WordResult(
     Long dictionarySetId,
     Instant createdAt,
     Instant updatedAt
-) {}
+) {
+    /**
+     * 단어 엔티티를 서비스 결과로 변환한다.
+     *
+     * @param word 단어 엔티티
+     * @return 서비스 계층 단어 결과
+     */
+    public static WordResult from(Word word) {
+        return new WordResult(
+            word.getId(),
+            word.getLogicalName(),
+            word.getPhysicalName(),
+            word.getDescription(),
+            word.getTeam().getId(),
+            word.getDictionarySet() != null ? word.getDictionarySet().getId() : null,
+            word.getCreatedAt(),
+            word.getUpdatedAt()
+        );
+    }
+}

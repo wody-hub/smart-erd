@@ -1,5 +1,10 @@
 package com.smarterd.domain.dictionary.service;
 
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.CREATE;
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.DELETE;
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.UPDATE;
+import static com.smarterd.domain.dictionary.entity.DictionaryEntryType.TERM;
+
 import com.smarterd.domain.common.exception.BusinessException;
 import com.smarterd.domain.common.exception.DuplicateException;
 import com.smarterd.domain.common.exception.EntityNotFoundException;
@@ -54,6 +59,9 @@ public class TermService {
     /** 용어 물리명 조합 정책 */
     private final TermCompositionPolicy termCompositionPolicy;
 
+    /** 세트 버전 증가·변경 로그 */
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
+
     /**
      * 용어를 생성한다.
      *
@@ -77,6 +85,7 @@ public class TermService {
         String description
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
 
         if (termRepository.existsByDictionarySetAndLogicalName(context.dictionarySet(), logicalName)) {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_TERM_LOGICAL_NAME.code(), logicalName);
@@ -94,6 +103,7 @@ public class TermService {
             .domain(domain)
             .build();
         termRepository.save(Objects.requireNonNull(term));
+        dictionaryChangeRecorder.record(change, TERM, term.getId(), CREATE, null, DictionaryEntryStates.term(term));
 
         return toTermResult(term);
     }
@@ -188,10 +198,12 @@ public class TermService {
         String description
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
 
         final var term = findTermById(termId);
         verifyTermBelongsToTeam(term, teamId);
         verifyTermBelongsToSet(term, setId);
+        final var before = DictionaryEntryStates.term(term);
 
         if (termRepository.existsByDictionarySetAndLogicalNameAndIdNot(context.dictionarySet(), logicalName, termId)) {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_TERM_LOGICAL_NAME.code(), logicalName);
@@ -205,6 +217,7 @@ public class TermService {
         );
         final var domain = resolveDomain(domainId, context.team(), context.dictionarySet());
         term.update(logicalName, physicalName, domain, description);
+        dictionaryChangeRecorder.record(change, TERM, term.getId(), UPDATE, before, DictionaryEntryStates.term(term));
 
         return toTermResult(term);
     }
@@ -219,13 +232,16 @@ public class TermService {
      */
     @Transactional
     public void deleteTerm(String loginId, Long teamId, Long setId, Long termId) {
-        verifyWriteAccess(loginId, teamId, setId);
+        final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
 
         final var term = Objects.requireNonNull(findTermById(termId));
         verifyTermBelongsToTeam(term, teamId);
         verifyTermBelongsToSet(term, setId);
+        final var before = DictionaryEntryStates.term(term);
 
         termRepository.delete(term);
+        dictionaryChangeRecorder.record(change, TERM, termId, DELETE, before, null);
     }
 
     /**

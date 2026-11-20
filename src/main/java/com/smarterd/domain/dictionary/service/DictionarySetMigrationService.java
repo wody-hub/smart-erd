@@ -1,9 +1,12 @@
 package com.smarterd.domain.dictionary.service;
 
 import com.smarterd.domain.diagram.repository.DiagramRepository;
+import com.smarterd.domain.dictionary.entity.DictionaryChangeOperation;
+import com.smarterd.domain.dictionary.entity.DictionaryEntryType;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
 import com.smarterd.domain.team.repository.TeamRepository;
+import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +29,8 @@ public class DictionarySetMigrationService {
     private final TermRepository termRepository;
     private final DiagramRepository diagramRepository;
     private final DictionarySetService dictionarySetService;
+    /** 세트 버전 증가·변경 로그 */
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
     /** 팀 단위 트랜잭션 경계 제어용 트랜잭션 매니저 */
     private final PlatformTransactionManager transactionManager;
 
@@ -56,6 +61,18 @@ public class DictionarySetMigrationService {
         final var updatedDomains = domainRepository.backfillNullDictionarySetByTeam(team, defaultSet);
         final var updatedTerms = termRepository.backfillNullDictionarySetByTeam(team, defaultSet);
         final var updatedDiagrams = diagramRepository.backfillNullDictionarySetByTeam(team, defaultSet);
+        if (updatedDomains + updatedTerms > 0) {
+            // 세트 내용이 바뀌었으므로 버전을 올린다. 옮겨지는 행(세트 null)은 기존 세트 쓰기와 겹치지 않아 잠금 순서 문제가 없다.
+            final var change = dictionaryChangeRecorder.begin(defaultSet, null);
+            dictionaryChangeRecorder.record(
+                change,
+                DictionaryEntryType.SET,
+                null,
+                DictionaryChangeOperation.BACKFILL,
+                null,
+                Map.of("domains", updatedDomains, "terms", updatedTerms)
+            );
+        }
         if (updatedDomains + updatedTerms + updatedDiagrams > 0) {
             log.info(
                 "Dictionary set backfill completed: teamId={}, domains={}, terms={}, diagrams={}",

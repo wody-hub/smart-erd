@@ -1,5 +1,10 @@
 package com.smarterd.domain.dictionary.service;
 
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.CREATE;
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.DELETE;
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.UPDATE;
+import static com.smarterd.domain.dictionary.entity.DictionaryEntryType.WORD;
+
 import com.smarterd.domain.common.exception.BusinessException;
 import com.smarterd.domain.common.exception.DuplicateException;
 import com.smarterd.domain.common.exception.EntityNotFoundException;
@@ -35,6 +40,7 @@ public class WordService {
     private final AuthService authService;
     private final TeamService teamService;
     private final DictionarySetService dictionarySetService;
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
 
     /**
      * 단어를 생성한다.
@@ -57,6 +63,7 @@ public class WordService {
         String description
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
 
         if (wordRepository.existsByDictionarySetAndLogicalName(context.dictionarySet(), logicalName)) {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_WORD_LOGICAL_NAME.code(), logicalName);
@@ -70,7 +77,8 @@ public class WordService {
             .dictionarySet(context.dictionarySet())
             .build();
         wordRepository.save(Objects.requireNonNull(word));
-        return toWordResult(word);
+        dictionaryChangeRecorder.record(change, WORD, word.getId(), CREATE, null, DictionaryEntryStates.word(word));
+        return WordResult.from(word);
     }
 
     /**
@@ -96,7 +104,7 @@ public class WordService {
             normalizedKeyword == null
                 ? wordRepository.findByDictionarySet(context.dictionarySet(), pageable)
                 : wordRepository.searchByDictionarySet(context.dictionarySet(), normalizedKeyword, pageable)
-        ).map(this::toWordResult);
+        ).map(WordResult::from);
         return resultPage;
     }
 
@@ -113,7 +121,7 @@ public class WordService {
         final var words = wordRepository
             .findByDictionarySetOrderByLogicalNameAscIdAsc(context.dictionarySet())
             .stream()
-            .map(this::toWordResult)
+            .map(WordResult::from)
             .toList();
         return new WordExportResult(context.dictionarySet().getName(), words);
     }
@@ -132,7 +140,7 @@ public class WordService {
         final var word = findWordById(wordId);
         verifyWordBelongsToTeam(word, teamId);
         verifyWordBelongsToSet(word, setId);
-        return toWordResult(word);
+        return WordResult.from(word);
     }
 
     /**
@@ -158,16 +166,19 @@ public class WordService {
         String description
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
         final var word = findWordById(wordId);
         verifyWordBelongsToTeam(word, teamId);
         verifyWordBelongsToSet(word, setId);
+        final var before = DictionaryEntryStates.word(word);
 
         if (wordRepository.existsByDictionarySetAndLogicalNameAndIdNot(context.dictionarySet(), logicalName, wordId)) {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_WORD_LOGICAL_NAME.code(), logicalName);
         }
 
         word.update(logicalName, physicalName, description);
-        return toWordResult(word);
+        dictionaryChangeRecorder.record(change, WORD, word.getId(), UPDATE, before, DictionaryEntryStates.word(word));
+        return WordResult.from(word);
     }
 
     /**
@@ -180,11 +191,14 @@ public class WordService {
      */
     @Transactional
     public void deleteWord(String loginId, Long teamId, Long setId, Long wordId) {
-        verifyWriteAccess(loginId, teamId, setId);
+        final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
         final var word = findWordById(wordId);
         verifyWordBelongsToTeam(word, teamId);
         verifyWordBelongsToSet(word, setId);
+        final var before = DictionaryEntryStates.word(word);
         wordRepository.delete(word);
+        dictionaryChangeRecorder.record(change, WORD, wordId, DELETE, before, null);
     }
 
     /**
@@ -255,25 +269,6 @@ public class WordService {
         if (word.getDictionarySet() == null || !word.getDictionarySet().getId().equals(setId)) {
             throw new BusinessException(MessageCode.ERROR_BUSINESS_DICTIONARY_SET_TEAM_MISMATCH.code());
         }
-    }
-
-    /**
-     * 단어 엔티티를 서비스 결과로 변환한다.
-     *
-     * @param word 단어 엔티티
-     * @return 서비스 계층 단어 결과
-     */
-    private WordResult toWordResult(Word word) {
-        return new WordResult(
-            word.getId(),
-            word.getLogicalName(),
-            word.getPhysicalName(),
-            word.getDescription(),
-            word.getTeam().getId(),
-            word.getDictionarySet() != null ? word.getDictionarySet().getId() : null,
-            word.getCreatedAt(),
-            word.getUpdatedAt()
-        );
     }
 
     /**

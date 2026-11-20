@@ -1,8 +1,6 @@
 package com.smarterd.domain.dictionary.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.smarterd.domain.dictionary.entity.DictionarySet;
-import com.smarterd.domain.dictionary.entity.Domain;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
 import com.smarterd.domain.dictionary.service.BulkModels.BulkSaveResult;
@@ -16,8 +14,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.context.MessageSource;
@@ -37,9 +33,6 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
 
     private static final String ERROR_REPORT_ACCESSOR_ERROR = "Failed to resolve term error report methods";
 
-    /** 도메인 레포지토리 (도메인 논리명 매핑) */
-    private final DomainRepository domainRepository;
-
     /** 사전 세트 서비스 */
     private final DictionarySetService dictionarySetService;
     private final TermBulkValidationSupport validationSupport = new TermBulkValidationSupport(this::msg);
@@ -57,6 +50,7 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
      * @param teamService 팀 서비스
      * @param messageSource 메시지 소스
      * @param termCompositionPolicy 용어 물리명 조합 정책
+     * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
      */
     public TermBulkService(
         TermRepository termRepository,
@@ -67,13 +61,18 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
         AuthService authService,
         TeamService teamService,
         MessageSource messageSource,
-        TermCompositionPolicy termCompositionPolicy
+        TermCompositionPolicy termCompositionPolicy,
+        DictionaryChangeRecorder dictionaryChangeRecorder
     ) {
         super(authService, teamService, messageSource, validationSessionStore, objectMapper);
-        this.domainRepository = domainRepository;
         this.dictionarySetService = dictionarySetService;
         this.termCompositionPolicy = termCompositionPolicy;
-        this.saveSupport = new TermBulkSaveSupport(termRepository, domainRepository, termCompositionPolicy);
+        this.saveSupport = new TermBulkSaveSupport(
+            termRepository,
+            domainRepository,
+            termCompositionPolicy,
+            dictionaryChangeRecorder
+        );
     }
 
     /** {@inheritDoc} */
@@ -139,7 +138,12 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
         validateRowCount(rawRows);
 
         final var checker = termCompositionPolicy.bulkCheckerForRawRows(dictionarySet, rawRows);
-        final var validationResult = validationSupport.validateRows(rawRows, domainMap(dictionarySet), checker, locale);
+        final var validationResult = validationSupport.validateRows(
+            rawRows,
+            saveSupport.findDomainsByLogicalName(dictionarySet),
+            checker,
+            locale
+        );
         final var session = validationResult.toSession(
             loginId,
             teamId,
@@ -183,7 +187,7 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
             .filter((row) -> !excludedRowNumbers.contains(row.rowNumber()))
             .map(ValidatedTermRow::row)
             .toList();
-        return saveSupport.saveAll(team, dictionarySet, candidateRows);
+        return saveSupport.saveAll(team, dictionarySet, candidateRows, loginId);
     }
 
     /**
@@ -265,19 +269,6 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
                 )
             )
         );
-    }
-
-    /**
-     * 사전 세트에 속한 도메인을 논리명 기준으로 반환한다.
-     *
-     * @param dictionarySet 사전 세트
-     * @return 도메인 논리명 맵
-     */
-    private Map<String, Domain> domainMap(DictionarySet dictionarySet) {
-        return domainRepository
-            .findByDictionarySet(dictionarySet)
-            .stream()
-            .collect(Collectors.toMap(Domain::getLogicalName, Function.identity()));
     }
 
     /**

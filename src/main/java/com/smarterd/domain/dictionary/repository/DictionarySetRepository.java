@@ -9,7 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 /**
  * {@link DictionarySet} 데이터 접근 레포지토리.
  */
-public interface DictionarySetRepository extends JpaRepository<DictionarySet, Long> {
+public interface DictionarySetRepository extends JpaRepository<DictionarySet, Long>, DictionarySetRepositoryCustom {
     /**
      * 팀의 사전 세트 목록을 생성일 오름차순으로 조회한다.
      *

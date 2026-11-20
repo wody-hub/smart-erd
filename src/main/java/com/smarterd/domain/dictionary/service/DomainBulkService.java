@@ -45,6 +45,7 @@ public class DomainBulkService extends AbstractBulkService<DomainUploadRow> {
      * @param authService      인증 서비스
      * @param teamService      팀 서비스
      * @param messageSource    메시지 소스
+     * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
      */
     public DomainBulkService(
         DomainRepository domainRepository,
@@ -53,12 +54,13 @@ public class DomainBulkService extends AbstractBulkService<DomainUploadRow> {
         ObjectMapper objectMapper,
         AuthService authService,
         TeamService teamService,
-        MessageSource messageSource
+        MessageSource messageSource,
+        DictionaryChangeRecorder dictionaryChangeRecorder
     ) {
         super(authService, teamService, messageSource, validationSessionStore, objectMapper);
         this.dictionarySetService = dictionarySetService;
         this.existingNameSupport = new DomainBulkExistingNameSupport(domainRepository);
-        this.saveSupport = new DomainBulkSaveSupport(domainRepository, existingNameSupport);
+        this.saveSupport = new DomainBulkSaveSupport(domainRepository, existingNameSupport, dictionaryChangeRecorder);
     }
 
     @Override
@@ -183,7 +185,7 @@ public class DomainBulkService extends AbstractBulkService<DomainUploadRow> {
             .filter((row) -> !excludedRows.contains(row.rowNumber()))
             .map(ValidatedDomainRow::row)
             .toList();
-        return saveSupport.saveAll(team, dictionarySet, candidateRows);
+        return saveSupport.saveAll(team, dictionarySet, candidateRows, loginId);
     }
 
     /**
