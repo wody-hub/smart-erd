@@ -38,7 +38,7 @@ class WsTicketHandshakeInterceptorTest {
     private WebSocketHandler webSocketHandler;
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({ "1,1", "1,2", "1,3", "3,3" })
+    @org.junit.jupiter.params.provider.CsvSource({ "1,1", "1,2", "1,3", "3,3", "1,4", "3,4", "4,4" })
     void beforeHandshake_storesCommonSessionAttributesOnSuccess(int minimum, int protocolVersion) {
         final var properties = new com.smarterd.config.websocket.CollaborationProperties();
         properties.setMinEditProtocolVersion(minimum);
@@ -75,7 +75,7 @@ class WsTicketHandshakeInterceptorTest {
 
     @ParameterizedTest
     @ValueSource(
-        strings = { "", "&protocolVersion=1", "&protocolVersion=2", "&protocolVersion=4", "&protocolVersion=invalid" }
+        strings = { "", "&protocolVersion=1", "&protocolVersion=2", "&protocolVersion=5", "&protocolVersion=invalid" }
     )
     void oldNegotiatedProtocolIsMarkedForExplicitPolicyClose(String query) {
         final var properties = new com.smarterd.config.websocket.CollaborationProperties();
@@ -93,6 +93,31 @@ class WsTicketHandshakeInterceptorTest {
         );
         when(request.getURI()).thenReturn(URI.create("/ws/diagram/42?ticket=ticket-1" + query));
         when(validateDiagramCollaborationHandshakeUseCase.validate("/ws/diagram/42", "ticket-1", version)).thenReturn(
+            Optional.of(new DiagramHandshakeValidationResult(session, 42L))
+        );
+        final var attributes = new HashMap<String, Object>();
+        assertThat(interceptor.beforeHandshake(request, response, webSocketHandler, attributes)).isTrue();
+        assertThat(attributes).containsEntry("protocol-too-old", Boolean.TRUE);
+    }
+
+    @Test
+    void protocolV3IsMarkedTooOldWhenMinimumIsFour() {
+        final var properties = new com.smarterd.config.websocket.CollaborationProperties();
+        properties.setMinEditProtocolVersion(4);
+        final var interceptor = new WsTicketHandshakeInterceptor(
+            new com.smarterd.collaboration.CollaborationProtocolPolicy(properties),
+            validateDiagramCollaborationHandshakeUseCase
+        );
+        final var session = new CollaborationAuthenticatedSession(
+            "user",
+            "tester",
+            "Tester",
+            new com.smarterd.collaboration.channel.CollaborationResourceKey("diagram", "42"),
+            Instant.now().plusSeconds(60),
+            3
+        );
+        when(request.getURI()).thenReturn(URI.create("/ws/diagram/42?ticket=ticket-1&protocolVersion=3"));
+        when(validateDiagramCollaborationHandshakeUseCase.validate("/ws/diagram/42", "ticket-1", 3)).thenReturn(
             Optional.of(new DiagramHandshakeValidationResult(session, 42L))
         );
         final var attributes = new HashMap<String, Object>();
