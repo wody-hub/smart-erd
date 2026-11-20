@@ -17,6 +17,7 @@ import java.time.Instant;
  * @param domainLogicalName 연결 도메인 논리명 (nullable)
  * @param createdAt         생성 시각
  * @param updatedAt         수정 시각
+ * @param version           행 버전
  */
 @Schema(description = "용어 응답")
 public record TermResponse(
@@ -38,7 +39,9 @@ public record TermResponse(
 
     @Schema(description = "생성 시각 (UTC, ISO-8601)") Instant createdAt,
 
-    @Schema(description = "수정 시각 (UTC, ISO-8601)") Instant updatedAt
+    @Schema(description = "수정 시각 (UTC, ISO-8601)") Instant updatedAt,
+
+    @Schema(description = "행 버전 (수정·삭제 시 expectedVersion으로 보낸다)", example = "0") long version
 ) {
     /**
      * Term 엔티티로부터 응답 DTO를 생성한다.
@@ -58,7 +61,8 @@ public record TermResponse(
             domain != null ? domain.getId() : null,
             domain != null ? domain.getLogicalName() : null,
             term.getCreatedAt(),
-            term.getUpdatedAt()
+            term.getUpdatedAt(),
+            term.getVersion()
         );
     }
 }

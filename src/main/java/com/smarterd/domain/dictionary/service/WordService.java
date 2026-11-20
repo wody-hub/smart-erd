@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -153,6 +154,7 @@ public class WordService {
      * @param logicalName 변경할 논리명
      * @param physicalName 변경할 물리명
      * @param description 변경할 설명
+     * @param expectedVersion 기대 행 버전 (nullable, 불일치 시 409)
      * @return 수정된 단어 결과
      */
     @Transactional
@@ -163,13 +165,15 @@ public class WordService {
         Long wordId,
         String logicalName,
         String physicalName,
-        String description
+        String description,
+        @Nullable Long expectedVersion
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
         final var word = findWordById(wordId);
         verifyWordBelongsToTeam(word, teamId);
         verifyWordBelongsToSet(word, setId);
+        DictionaryEntryVersionCheck.verify(expectedVersion, word.getVersion(), WORD, wordId);
         final var before = DictionaryEntryStates.word(word);
 
         if (wordRepository.existsByDictionarySetAndLogicalNameAndIdNot(context.dictionarySet(), logicalName, wordId)) {
@@ -177,6 +181,7 @@ public class WordService {
         }
 
         word.update(logicalName, physicalName, description);
+        wordRepository.flush();
         dictionaryChangeRecorder.record(change, WORD, word.getId(), UPDATE, before, DictionaryEntryStates.word(word));
         return WordResult.from(word);
     }
@@ -188,14 +193,16 @@ public class WordService {
      * @param teamId 팀 ID
      * @param setId 사전 세트 ID
      * @param wordId 단어 ID
+     * @param expectedVersion 기대 행 버전 (nullable, 불일치 시 409)
      */
     @Transactional
-    public void deleteWord(String loginId, Long teamId, Long setId, Long wordId) {
+    public void deleteWord(String loginId, Long teamId, Long setId, Long wordId, @Nullable Long expectedVersion) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
         final var word = findWordById(wordId);
         verifyWordBelongsToTeam(word, teamId);
         verifyWordBelongsToSet(word, setId);
+        DictionaryEntryVersionCheck.verify(expectedVersion, word.getVersion(), WORD, wordId);
         final var before = DictionaryEntryStates.word(word);
         wordRepository.delete(word);
         dictionaryChangeRecorder.record(change, WORD, wordId, DELETE, before, null);

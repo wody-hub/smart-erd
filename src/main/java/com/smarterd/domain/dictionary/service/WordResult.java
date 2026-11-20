@@ -14,6 +14,7 @@ import java.time.Instant;
  * @param dictionarySetId 소속 사전 세트 ID
  * @param createdAt 생성 시각
  * @param updatedAt 수정 시각
+ * @param version 행 버전
  */
 public record WordResult(
     Long id,
@@ -23,7 +24,8 @@ public record WordResult(
     Long teamId,
     Long dictionarySetId,
     Instant createdAt,
-    Instant updatedAt
+    Instant updatedAt,
+    long version
 ) {
     /**
      * 단어 엔티티를 서비스 결과로 변환한다.
@@ -40,7 +42,8 @@ public record WordResult(
             word.getTeam().getId(),
             word.getDictionarySet() != null ? word.getDictionarySet().getId() : null,
             word.getCreatedAt(),
-            word.getUpdatedAt()
+            word.getUpdatedAt(),
+            word.getVersion()
         );
     }
 }

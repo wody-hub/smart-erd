@@ -210,6 +210,7 @@ public class DomainService {
      * @param dataLength 변경할 데이터 길이
      * @param dataScale 변경할 데이터 소수점 길이
      * @param description 변경할 설명
+     * @param expectedVersion 기대 행 버전 (nullable, 불일치 시 409)
      * @return 수정된 도메인 결과
      */
     @Transactional
@@ -225,7 +226,8 @@ public class DomainService {
         String dataType,
         Integer dataLength,
         Integer dataScale,
-        String description
+        String description,
+        @Nullable Long expectedVersion
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
@@ -242,6 +244,7 @@ public class DomainService {
         final var domain = findDomainById(domainId);
         verifyDomainBelongsToTeam(domain, teamId);
         verifyDomainBelongsToSet(domain, setId);
+        DictionaryEntryVersionCheck.verify(expectedVersion, domain.getVersion(), DOMAIN, domainId);
         final var before = DictionaryEntryStates.domain(domain);
 
         if (
@@ -264,6 +267,7 @@ public class DomainService {
             typeComponents.physicalType(),
             description
         );
+        domainRepository.flush();
         dictionaryChangeRecorder.record(
             change,
             DOMAIN,
@@ -283,15 +287,17 @@ public class DomainService {
      * @param teamId   팀 ID
      * @param setId    사전 세트 ID
      * @param domainId 도메인 ID
+     * @param expectedVersion 기대 행 버전 (nullable, 불일치 시 409)
      */
     @Transactional
-    public void deleteDomain(String loginId, Long teamId, Long setId, Long domainId) {
+    public void deleteDomain(String loginId, Long teamId, Long setId, Long domainId, @Nullable Long expectedVersion) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
 
         final var domain = Objects.requireNonNull(findDomainById(domainId));
         verifyDomainBelongsToTeam(domain, teamId);
         verifyDomainBelongsToSet(domain, setId);
+        DictionaryEntryVersionCheck.verify(expectedVersion, domain.getVersion(), DOMAIN, domainId);
         final var before = DictionaryEntryStates.domain(domain);
 
         final var termCount = termRepository.countByDomain(domain);
@@ -405,7 +411,8 @@ public class DomainService {
             domain.getTeam().getId(),
             domain.getDictionarySet() != null ? domain.getDictionarySet().getId() : null,
             domain.getCreatedAt(),
-            domain.getUpdatedAt()
+            domain.getUpdatedAt(),
+            domain.getVersion()
         );
     }
 
@@ -450,6 +457,7 @@ public class DomainService {
      * @param dictionarySetId 소속 사전 세트 ID
      * @param createdAt 생성 시각
      * @param updatedAt 수정 시각
+     * @param version 행 버전
      */
     public record DomainResult(
         Long id,
@@ -464,7 +472,8 @@ public class DomainService {
         Long teamId,
         Long dictionarySetId,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        long version
     ) {}
 
     /**

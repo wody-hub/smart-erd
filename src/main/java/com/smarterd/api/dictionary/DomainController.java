@@ -143,7 +143,7 @@ public class DomainController {
     @Operation(summary = "도메인 수정", description = "도메인 정보를 수정한다. 팀 멤버만 가능.")
     @ApiResponse(responseCode = "200", description = "수정 성공")
     @ApiResponse(responseCode = "400", description = "잘못된 요청")
-    @ApiResponse(responseCode = "409", description = "논리명 중복")
+    @ApiResponse(responseCode = "409", description = "논리명 중복 또는 expectedVersion 불일치")
     @PutMapping("/{domainId}")
     public ResponseEntity<DomainResponse> updateDomain(
         @AuthenticationPrincipal Jwt jwt,
@@ -166,7 +166,8 @@ public class DomainController {
                     request.dataType(),
                     request.dataLength(),
                     request.dataScale(),
-                    request.description()
+                    request.description(),
+                    request.expectedVersion()
                 )
             )
         );
@@ -178,19 +179,24 @@ public class DomainController {
      * @param jwt      인증된 JWT 토큰
      * @param teamId   팀 ID
      * @param domainId 도메인 ID
+     * @param expectedVersion 기대 행 버전 (선택)
      * @return 204 No Content
      */
     @Operation(summary = "도메인 삭제", description = "도메인을 삭제한다. 용어에서 참조 중이면 삭제 불가.")
     @ApiResponse(responseCode = "204", description = "삭제 성공")
     @ApiResponse(responseCode = "400", description = "도메인 미존재, 접근 권한 없음, 또는 참조 중")
+    @ApiResponse(responseCode = "409", description = "expectedVersion 불일치")
     @DeleteMapping("/{domainId}")
     public ResponseEntity<Void> deleteDomain(
         @AuthenticationPrincipal Jwt jwt,
         @Parameter(description = "팀 ID") @PathVariable Long teamId,
         @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
-        @Parameter(description = "도메인 ID") @PathVariable Long domainId
+        @Parameter(description = "도메인 ID") @PathVariable Long domainId,
+        @Parameter(description = "기대 행 버전 (선택, 불일치 시 409)") @RequestParam(
+            required = false
+        ) Long expectedVersion
     ) {
-        domainService.deleteDomain(jwt.getSubject(), teamId, setId, domainId);
+        domainService.deleteDomain(jwt.getSubject(), teamId, setId, domainId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 
@@ -214,7 +220,8 @@ public class DomainController {
             result.teamId(),
             result.dictionarySetId(),
             result.createdAt(),
-            result.updatedAt()
+            result.updatedAt(),
+            result.version()
         );
     }
 }

@@ -20,6 +20,7 @@ import java.time.Instant;
  * @param dictionarySetId 소속 사전 세트 ID
  * @param createdAt    생성 시각
  * @param updatedAt    수정 시각
+ * @param version           행 버전
  */
 @Schema(description = "도메인 응답")
 public record DomainResponse(
@@ -47,7 +48,9 @@ public record DomainResponse(
 
     @Schema(description = "생성 시각 (UTC, ISO-8601)") Instant createdAt,
 
-    @Schema(description = "수정 시각 (UTC, ISO-8601)") Instant updatedAt
+    @Schema(description = "수정 시각 (UTC, ISO-8601)") Instant updatedAt,
+
+    @Schema(description = "행 버전 (수정·삭제 시 expectedVersion으로 보낸다)", example = "0") long version
 ) {
     /**
      * Domain 엔티티로부터 응답 DTO를 생성한다.
@@ -69,7 +72,8 @@ public record DomainResponse(
             domain.getTeam().getId(),
             domain.getDictionarySet() != null ? domain.getDictionarySet().getId() : null,
             domain.getCreatedAt(),
-            domain.getUpdatedAt()
+            domain.getUpdatedAt(),
+            domain.getVersion()
         );
     }
 }

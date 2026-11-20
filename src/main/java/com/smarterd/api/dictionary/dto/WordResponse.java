@@ -16,7 +16,9 @@ public record WordResponse(
     @Schema(description = "소속 팀 ID", example = "1") Long teamId,
     @Schema(description = "소속 사전 세트 ID", example = "1") Long dictionarySetId,
     @Schema(description = "생성 시각 (UTC, ISO-8601)") Instant createdAt,
-    @Schema(description = "수정 시각 (UTC, ISO-8601)") Instant updatedAt
+    @Schema(description = "수정 시각 (UTC, ISO-8601)") Instant updatedAt,
+
+    @Schema(description = "행 버전 (수정·삭제 시 expectedVersion으로 보낸다)", example = "0") long version
 ) {
     public static WordResponse from(Word word) {
         return new WordResponse(
@@ -27,7 +29,8 @@ public record WordResponse(
             word.getTeam().getId(),
             word.getDictionarySet() != null ? word.getDictionarySet().getId() : null,
             word.getCreatedAt(),
-            word.getUpdatedAt()
+            word.getUpdatedAt(),
+            word.getVersion()
         );
     }
 }

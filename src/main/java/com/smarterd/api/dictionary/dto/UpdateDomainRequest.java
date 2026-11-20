@@ -19,6 +19,7 @@ import jakarta.validation.constraints.Size;
  * @param dataLength 데이터 길이 (선택, 양수)
  * @param dataScale 데이터 소수점 길이 (선택, 0 이상)
  * @param description  설명 (선택, 최대 500자)
+ * @param expectedVersion 기대 행 버전 (선택, 불일치 시 409)
  */
 @Schema(description = "도메인 수정 요청")
 public record UpdateDomainRequest(
@@ -53,7 +54,10 @@ public record UpdateDomainRequest(
 
     @Schema(description = "설명 (최대 500자)", example = "화폐 금액을 나타내는 타입")
     @Size(max = 500, message = "{validation.size.description}")
-    String description
+    String description,
+
+    @Schema(description = "기대 행 버전 (선택). 보내면 현재 버전과 같아야 하며 다르면 409", example = "3")
+    Long expectedVersion
 ) {
     @AssertTrue(message = "{validation.domain-type.required}")
     public boolean isDomainTypeProvided() {

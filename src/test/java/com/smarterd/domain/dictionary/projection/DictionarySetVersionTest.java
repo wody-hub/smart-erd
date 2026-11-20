@@ -82,9 +82,10 @@ class DictionarySetVersionTest extends DictionaryIntegrationTestSupport {
             "등록 일시",
             "reg_dt",
             null,
-            "설명"
+            "설명",
+            null
         );
-        termService.deleteTerm(seed.memberLogin(), seed.teamId(), seed.setId(), created.id());
+        termService.deleteTerm(seed.memberLogin(), seed.teamId(), seed.setId(), created.id(), null);
 
         assertThat(version(seed.setId())).isEqualTo(start + 3);
         assertThat(logs(seed.setId())).containsExactly(
@@ -132,12 +133,22 @@ class DictionarySetVersionTest extends DictionaryIntegrationTestSupport {
             null,
             null,
             null,
-            "설명"
+            "설명",
+            null
         );
-        domainService.deleteDomain(seed.memberLogin(), seed.teamId(), seed.setId(), domain.id());
+        domainService.deleteDomain(seed.memberLogin(), seed.teamId(), seed.setId(), domain.id(), null);
         final var word = wordService.createWord(seed.memberLogin(), seed.teamId(), seed.setId(), "등록", "reg", null);
-        wordService.updateWord(seed.memberLogin(), seed.teamId(), seed.setId(), word.id(), "등록", "regist", null);
-        wordService.deleteWord(seed.memberLogin(), seed.teamId(), seed.setId(), word.id());
+        wordService.updateWord(
+            seed.memberLogin(),
+            seed.teamId(),
+            seed.setId(),
+            word.id(),
+            "등록",
+            "regist",
+            null,
+            null
+        );
+        wordService.deleteWord(seed.memberLogin(), seed.teamId(), seed.setId(), word.id(), null);
 
         assertThat(version(seed.setId())).isEqualTo(start + 6);
         assertThat(logs(seed.setId()))
@@ -281,7 +292,8 @@ class DictionarySetVersionTest extends DictionaryIntegrationTestSupport {
                         term.getLogicalName(),
                         term.getPhysicalName(),
                         null,
-                        "동시 " + term.getId()
+                        "동시 " + term.getId(),
+                        null
                     );
                 };
                 futures.add(executor.submit(task));

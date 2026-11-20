@@ -102,7 +102,7 @@ public class WordController {
     @Operation(summary = "단어 수정")
     @ApiResponse(responseCode = "200", description = "수정 성공")
     @ApiResponse(responseCode = "400", description = "잘못된 요청")
-    @ApiResponse(responseCode = "409", description = "논리명 중복")
+    @ApiResponse(responseCode = "409", description = "논리명 중복 또는 expectedVersion 불일치")
     @PutMapping("/{wordId}")
     public ResponseEntity<WordResponse> updateWord(
         @AuthenticationPrincipal Jwt jwt,
@@ -120,7 +120,8 @@ public class WordController {
                     wordId,
                     request.logicalName(),
                     request.physicalName(),
-                    request.description()
+                    request.description(),
+                    request.expectedVersion()
                 )
             )
         );
@@ -129,14 +130,18 @@ public class WordController {
     @Operation(summary = "단어 삭제")
     @ApiResponse(responseCode = "204", description = "삭제 성공")
     @ApiResponse(responseCode = "400", description = "단어 미존재 또는 접근 권한 없음")
+    @ApiResponse(responseCode = "409", description = "expectedVersion 불일치")
     @DeleteMapping("/{wordId}")
     public ResponseEntity<Void> deleteWord(
         @AuthenticationPrincipal Jwt jwt,
         @Parameter(description = "팀 ID") @PathVariable Long teamId,
         @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
-        @Parameter(description = "단어 ID") @PathVariable Long wordId
+        @Parameter(description = "단어 ID") @PathVariable Long wordId,
+        @Parameter(description = "기대 행 버전 (선택, 불일치 시 409)") @RequestParam(
+            required = false
+        ) Long expectedVersion
     ) {
-        wordService.deleteWord(jwt.getSubject(), teamId, setId, wordId);
+        wordService.deleteWord(jwt.getSubject(), teamId, setId, wordId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 
@@ -155,7 +160,8 @@ public class WordController {
             result.teamId(),
             result.dictionarySetId(),
             result.createdAt(),
-            result.updatedAt()
+            result.updatedAt(),
+            result.version()
         );
     }
 }

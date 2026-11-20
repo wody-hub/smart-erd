@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Size;
  * @param logicalName  논리명
  * @param physicalName 물리명
  * @param description  설명
+ * @param expectedVersion 기대 행 버전 (선택, 불일치 시 409)
  */
 @Schema(description = "단어 수정 요청")
 public record UpdateWordRequest(
@@ -25,5 +26,8 @@ public record UpdateWordRequest(
 
     @Schema(description = "설명 (최대 500자)", example = "시스템 사용자")
     @Size(max = 500, message = "{validation.size.description}")
-    String description
+    String description,
+
+    @Schema(description = "기대 행 버전 (선택). 보내면 현재 버전과 같아야 하며 다르면 409", example = "3")
+    Long expectedVersion
 ) {}

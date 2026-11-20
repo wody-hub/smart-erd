@@ -101,7 +101,8 @@ class TermCompositionValidationTest extends DictionaryIntegrationTestSupport {
             "등록 일시",
             "legacy_reg_date",
             domain.getId(),
-            "설명만 수정"
+            "설명만 수정",
+            null
         );
 
         assertThat(updated.physicalName()).isEqualTo("legacy_reg_date");
@@ -125,6 +126,7 @@ class TermCompositionValidationTest extends DictionaryIntegrationTestSupport {
                 "등록 일시",
                 "reg_date",
                 null,
+                null,
                 null
             )
         )
@@ -139,6 +141,7 @@ class TermCompositionValidationTest extends DictionaryIntegrationTestSupport {
             legacy.getId(),
             "등록 일시",
             "reg_dt",
+            null,
             null,
             null
         );

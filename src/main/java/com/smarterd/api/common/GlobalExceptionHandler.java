@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -90,6 +91,30 @@ public class GlobalExceptionHandler {
                     )
             );
         return ResponseEntity.badRequest().body(ErrorResponse.of(message));
+    }
+
+    /**
+     * 행 버전 낙관적 잠금 실패(동시 수정)를 409 Conflict로 반환한다.
+     *
+     * <p>사전 항목은 세트 버전 잠금으로 같은 세트 쓰기가 직렬화되지만, 세트 잠금을 거치지 않는 경로에서
+     * {@code @Version} 충돌이 나면 500 대신 재시도 가능한 409로 알린다.</p>
+     *
+     * @param ex     낙관적 잠금 실패
+     * @param locale 요청 로케일
+     * @return 409 응답 (다국어 메시지)
+     */
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleOptimisticLockingFailure(
+        ObjectOptimisticLockingFailureException ex,
+        Locale locale
+    ) {
+        log.warn("Optimistic locking conflict: entity={}, id={}", ex.getPersistentClassName(), ex.getIdentifier());
+        final var message = messageSource.getMessage(
+            Objects.requireNonNull(MessageCode.ERROR_BUSINESS_DICTIONARY_ENTRY_CONCURRENT_UPDATE.code()),
+            null,
+            locale
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponse.of(message));
     }
 
     /**

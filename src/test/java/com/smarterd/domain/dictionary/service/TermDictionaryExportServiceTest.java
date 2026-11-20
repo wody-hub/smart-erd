@@ -33,7 +33,8 @@ class TermDictionaryExportServiceTest {
                         10L,
                         "이름",
                         Instant.parse("2026-03-25T00:00:00Z"),
-                        Instant.parse("2026-03-25T00:00:00Z")
+                        Instant.parse("2026-03-25T00:00:00Z"),
+                        0L
                     )
                 )
             )

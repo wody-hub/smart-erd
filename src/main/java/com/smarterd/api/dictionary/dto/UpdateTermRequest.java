@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Size;
  * @param physicalName 물리명 (필수, 1~100자)
  * @param domainId     연결 도메인 ID (선택)
  * @param description  설명 (선택, 최대 500자)
+ * @param expectedVersion 기대 행 버전 (선택, 불일치 시 409)
  */
 @Schema(description = "용어 수정 요청")
 public record UpdateTermRequest(
@@ -28,5 +29,8 @@ public record UpdateTermRequest(
 
     @Schema(description = "설명 (최대 500자)", example = "시스템 사용자의 표시 이름")
     @Size(max = 500, message = "{validation.size.description}")
-    String description
+    String description,
+
+    @Schema(description = "기대 행 버전 (선택). 보내면 현재 버전과 같아야 하며 다르면 409", example = "3")
+    Long expectedVersion
 ) {}

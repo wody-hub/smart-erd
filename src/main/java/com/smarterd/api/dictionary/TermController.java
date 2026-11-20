@@ -139,7 +139,7 @@ public class TermController {
     @Operation(summary = "용어 수정", description = "용어 정보를 수정한다. 팀 멤버만 가능.")
     @ApiResponse(responseCode = "200", description = "수정 성공")
     @ApiResponse(responseCode = "400", description = "잘못된 요청")
-    @ApiResponse(responseCode = "409", description = "논리명 중복")
+    @ApiResponse(responseCode = "409", description = "논리명 중복 또는 expectedVersion 불일치")
     @PutMapping("/{termId}")
     public ResponseEntity<TermResponse> updateTerm(
         @AuthenticationPrincipal Jwt jwt,
@@ -158,7 +158,8 @@ public class TermController {
                     request.logicalName(),
                     request.physicalName(),
                     request.domainId(),
-                    request.description()
+                    request.description(),
+                    request.expectedVersion()
                 )
             )
         );
@@ -170,19 +171,24 @@ public class TermController {
      * @param jwt    인증된 JWT 토큰
      * @param teamId 팀 ID
      * @param termId 용어 ID
+     * @param expectedVersion 기대 행 버전 (선택)
      * @return 204 No Content
      */
     @Operation(summary = "용어 삭제", description = "용어를 삭제한다. 팀 멤버만 가능.")
     @ApiResponse(responseCode = "204", description = "삭제 성공")
     @ApiResponse(responseCode = "400", description = "용어 미존재 또는 접근 권한 없음")
+    @ApiResponse(responseCode = "409", description = "expectedVersion 불일치")
     @DeleteMapping("/{termId}")
     public ResponseEntity<Void> deleteTerm(
         @AuthenticationPrincipal Jwt jwt,
         @Parameter(description = "팀 ID") @PathVariable Long teamId,
         @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
-        @Parameter(description = "용어 ID") @PathVariable Long termId
+        @Parameter(description = "용어 ID") @PathVariable Long termId,
+        @Parameter(description = "기대 행 버전 (선택, 불일치 시 409)") @RequestParam(
+            required = false
+        ) Long expectedVersion
     ) {
-        termService.deleteTerm(jwt.getSubject(), teamId, setId, termId);
+        termService.deleteTerm(jwt.getSubject(), teamId, setId, termId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 
@@ -203,7 +209,8 @@ public class TermController {
             result.domainId(),
             result.domainLogicalName(),
             result.createdAt(),
-            result.updatedAt()
+            result.updatedAt(),
+            result.version()
         );
     }
 }

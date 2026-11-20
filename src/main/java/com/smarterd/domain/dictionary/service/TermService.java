@@ -184,6 +184,7 @@ public class TermService {
      * @param physicalName 변경할 물리명
      * @param domainId 변경할 도메인 ID
      * @param description 변경할 설명
+     * @param expectedVersion 기대 행 버전 (nullable, 불일치 시 409)
      * @return 수정된 용어 결과
      */
     @Transactional
@@ -195,7 +196,8 @@ public class TermService {
         String logicalName,
         String physicalName,
         Long domainId,
-        String description
+        String description,
+        @Nullable Long expectedVersion
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
@@ -203,6 +205,7 @@ public class TermService {
         final var term = findTermById(termId);
         verifyTermBelongsToTeam(term, teamId);
         verifyTermBelongsToSet(term, setId);
+        DictionaryEntryVersionCheck.verify(expectedVersion, term.getVersion(), TERM, termId);
         final var before = DictionaryEntryStates.term(term);
 
         if (termRepository.existsByDictionarySetAndLogicalNameAndIdNot(context.dictionarySet(), logicalName, termId)) {
@@ -217,6 +220,7 @@ public class TermService {
         );
         final var domain = resolveDomain(domainId, context.team(), context.dictionarySet());
         term.update(logicalName, physicalName, domain, description);
+        termRepository.flush();
         dictionaryChangeRecorder.record(change, TERM, term.getId(), UPDATE, before, DictionaryEntryStates.term(term));
 
         return toTermResult(term);
@@ -229,15 +233,17 @@ public class TermService {
      * @param teamId  팀 ID
      * @param setId   사전 세트 ID
      * @param termId  용어 ID
+     * @param expectedVersion 기대 행 버전 (nullable, 불일치 시 409)
      */
     @Transactional
-    public void deleteTerm(String loginId, Long teamId, Long setId, Long termId) {
+    public void deleteTerm(String loginId, Long teamId, Long setId, Long termId, @Nullable Long expectedVersion) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
 
         final var term = Objects.requireNonNull(findTermById(termId));
         verifyTermBelongsToTeam(term, teamId);
         verifyTermBelongsToSet(term, setId);
+        DictionaryEntryVersionCheck.verify(expectedVersion, term.getVersion(), TERM, termId);
         final var before = DictionaryEntryStates.term(term);
 
         termRepository.delete(term);
@@ -363,7 +369,8 @@ public class TermService {
             domain != null ? domain.getId() : null,
             domain != null ? domain.getLogicalName() : null,
             term.getCreatedAt(),
-            term.getUpdatedAt()
+            term.getUpdatedAt(),
+            term.getVersion()
         );
     }
 
@@ -389,6 +396,7 @@ public class TermService {
      * @param domainLogicalName 연결 도메인 논리명
      * @param createdAt 생성 시각
      * @param updatedAt 수정 시각
+     * @param version 행 버전
      */
     public record TermResult(
         Long id,
@@ -400,7 +408,8 @@ public class TermService {
         Long domainId,
         String domainLogicalName,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        long version
     ) {}
 
     /**
