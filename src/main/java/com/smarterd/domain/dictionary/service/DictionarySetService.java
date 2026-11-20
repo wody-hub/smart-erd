@@ -8,6 +8,7 @@ import com.smarterd.domain.diagram.repository.DiagramRepository;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.repository.DictionarySetRepository;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
+import com.smarterd.domain.dictionary.repository.RetiredTermRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
 import com.smarterd.domain.dictionary.repository.WordRepository;
 import com.smarterd.domain.team.entity.Team;
@@ -38,6 +39,8 @@ public class DictionarySetService {
     private final TermRepository termRepository;
     /** 단어 레포지토리 */
     private final WordRepository wordRepository;
+    /** 삭제된 용어 묘비 레포지토리 */
+    private final RetiredTermRepository retiredTermRepository;
     /** 인증 서비스 */
     private final AuthService authService;
     /** 팀 서비스 */
@@ -164,6 +167,7 @@ public class DictionarySetService {
         diagramRepository.clearDictionarySetReferences(dictionarySet);
         // FK 제약 순서: Term -> Domain -> DictionarySet
         termRepository.deleteByDictionarySet(dictionarySet);
+        retiredTermRepository.deleteByDictionarySetId(dictionarySet.getId());
         wordRepository.deleteByDictionarySet(dictionarySet);
         domainRepository.deleteByDictionarySet(dictionarySet);
         dictionarySetRepository.delete(dictionarySet);

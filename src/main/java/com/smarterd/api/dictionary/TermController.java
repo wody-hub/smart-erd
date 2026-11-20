@@ -193,6 +193,33 @@ public class TermController {
     }
 
     /**
+     * 삭제(폐기)된 용어를 같은 ID와 삭제 직전 값으로 복원한다.
+     *
+     * @param jwt    인증된 JWT 토큰
+     * @param teamId 팀 ID
+     * @param setId  사전 세트 ID
+     * @param termId 삭제된 용어 ID
+     * @return 200 OK + TermResponse
+     */
+    @Operation(
+        summary = "삭제된 용어 복원",
+        description = "삭제된 용어를 같은 ID와 삭제 직전 값으로 되돌린다. 팀 멤버(ADMIN/MEMBER)만 가능."
+    )
+    @ApiResponse(responseCode = "200", description = "복원 성공")
+    @ApiResponse(responseCode = "400", description = "동결된 도메인이 세트에 없음")
+    @ApiResponse(responseCode = "404", description = "삭제된 용어 없음")
+    @ApiResponse(responseCode = "409", description = "같은 논리명의 활성 용어가 있음")
+    @PostMapping("/{termId}/restore")
+    public ResponseEntity<TermResponse> restoreTerm(
+        @AuthenticationPrincipal Jwt jwt,
+        @Parameter(description = "팀 ID") @PathVariable Long teamId,
+        @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
+        @Parameter(description = "삭제된 용어 ID") @PathVariable Long termId
+    ) {
+        return ResponseEntity.ok(toTermResponse(termService.restoreTerm(jwt.getSubject(), teamId, setId, termId)));
+    }
+
+    /**
      * 서비스 계층 용어 결과를 HTTP 응답 DTO로 변환한다.
      *
      * @param result 서비스 계층 결과

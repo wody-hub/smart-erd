@@ -14,6 +14,7 @@ import com.smarterd.domain.diagram.repository.DiagramRepository;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.repository.DictionarySetRepository;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
+import com.smarterd.domain.dictionary.repository.RetiredTermRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
 import com.smarterd.domain.dictionary.repository.WordRepository;
 import com.smarterd.domain.team.entity.Team;
@@ -54,6 +55,9 @@ class DictionarySetServiceTest {
 
     @Mock
     private TeamService teamService;
+
+    @Mock
+    private RetiredTermRepository retiredTermRepository;
 
     @InjectMocks
     private DictionarySetService dictionarySetService;
@@ -138,6 +142,7 @@ class DictionarySetServiceTest {
         // then
         verify(diagramRepository).clearDictionarySetReferences(dictionarySet);
         verify(termRepository).deleteByDictionarySet(dictionarySet);
+        verify(retiredTermRepository).deleteByDictionarySetId(dictionarySet.getId());
         verify(wordRepository).deleteByDictionarySet(dictionarySet);
         verify(domainRepository).deleteByDictionarySet(dictionarySet);
         verify(dictionarySetRepository).delete(dictionarySet);

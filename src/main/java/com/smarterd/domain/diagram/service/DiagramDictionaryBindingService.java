@@ -10,12 +10,15 @@ import com.smarterd.domain.common.message.MessageCode;
 import com.smarterd.domain.diagram.entity.Diagram;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.entity.Domain;
+import com.smarterd.domain.dictionary.entity.RetiredTerm;
 import com.smarterd.domain.dictionary.entity.Term;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
+import com.smarterd.domain.dictionary.repository.RetiredTermRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
 import com.smarterd.utils.AppStringUtils;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.lang.Nullable;
@@ -42,13 +45,17 @@ public class DiagramDictionaryBindingService {
     /** 도메인 레포지토리 */
     private final DomainRepository domainRepository;
 
+    /** 삭제된 용어 묘비 레포지토리 (폐기 참조 보존) */
+    private final RetiredTermRepository retiredTermRepository;
+
     /** JSON 파서 */
     private final ObjectMapper objectMapper;
 
     /**
      * 다이어그램 content의 term/domain 바인딩을 대상 세트 기준으로 정리한다.
      *
-     * <p>세트에 존재하지 않는 termId/domainId는 제거한다.</p>
+     * <p>세트에 존재하지 않는 termId/domainId는 제거한다. 대상 세트에서 삭제(폐기)된 용어의 termId는 묘비로 해석되는
+     * 유효 참조이므로 지우지 않는다(결정 ③, 설계 D4-4).</p>
      *
      * @param diagram   대상 다이어그램
      * @param targetSet 변경 대상 사전 세트
@@ -61,11 +68,13 @@ public class DiagramDictionaryBindingService {
             return InvalidationCounts.empty();
         }
 
-        final Set<Long> validTermIds = termRepository
-            .findByDictionarySet(targetSet)
-            .stream()
-            .map(Term::getId)
-            .collect(Collectors.toSet());
+        final Set<Long> validTermIds = Stream.concat(
+            termRepository.findByDictionarySet(targetSet).stream().map(Term::getId),
+            retiredTermRepository
+                .findByDictionarySetIdOrderByLogicalNameAscIdAsc(targetSet.getId())
+                .stream()
+                .map(RetiredTerm::getId)
+        ).collect(Collectors.toSet());
         final Set<Long> validDomainIds = domainRepository
             .findByDictionarySet(targetSet)
             .stream()

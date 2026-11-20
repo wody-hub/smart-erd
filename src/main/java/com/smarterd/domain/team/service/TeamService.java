@@ -17,6 +17,7 @@ import com.smarterd.domain.diagram.service.DiagramSnapshotService;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import com.smarterd.domain.dictionary.repository.DictionarySetRepository;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
+import com.smarterd.domain.dictionary.repository.RetiredTermRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
 import com.smarterd.domain.project.repository.ProjectRepository;
 import com.smarterd.domain.team.entity.Team;
@@ -79,6 +80,9 @@ public class TeamService {
 
     /** 용어 레포지토리 (팀 삭제 cascade용) */
     private final TermRepository termRepository;
+
+    /** 삭제된 용어 묘비 레포지토리 */
+    private final RetiredTermRepository retiredTermRepository;
 
     /** 사전 세트 레포지토리 (팀 삭제 cascade용) */
     private final DictionarySetRepository dictionarySetRepository;
@@ -306,6 +310,7 @@ public class TeamService {
             projectRepository.deleteByTeam(team);
         }
         termRepository.deleteByTeam(team);
+        retiredTermRepository.deleteByTeamId(team.getId());
         domainRepository.deleteByTeam(team);
         dictionarySetRepository.deleteByTeam(team);
         teamRepository.delete(team); // members는 orphanRemoval

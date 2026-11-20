@@ -2,6 +2,7 @@ package com.smarterd.domain.dictionary.service;
 
 import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.CREATE;
 import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.DELETE;
+import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.RESTORE;
 import static com.smarterd.domain.dictionary.entity.DictionaryChangeOperation.UPDATE;
 import static com.smarterd.domain.dictionary.entity.DictionaryEntryType.TERM;
 
@@ -11,7 +12,10 @@ import com.smarterd.domain.common.exception.EntityNotFoundException;
 import com.smarterd.domain.common.message.MessageCode;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.entity.Domain;
+import com.smarterd.domain.dictionary.entity.RetiredTerm;
 import com.smarterd.domain.dictionary.entity.Term;
+import com.smarterd.domain.dictionary.repository.DomainRepository;
+import com.smarterd.domain.dictionary.repository.RetiredTermRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
 import com.smarterd.domain.team.entity.Team;
 import com.smarterd.domain.team.service.TeamService;
@@ -61,6 +65,12 @@ public class TermService {
 
     /** 세트 버전 증가·변경 로그 */
     private final DictionaryChangeRecorder dictionaryChangeRecorder;
+
+    /** 삭제된 용어 묘비 레포지토리 */
+    private final RetiredTermRepository retiredTermRepository;
+
+    /** 도메인 레포지토리 (복원 시 동결 도메인 확인) */
+    private final DomainRepository domainRepository;
 
     /**
      * 용어를 생성한다.
@@ -227,7 +237,9 @@ public class TermService {
     }
 
     /**
-     * 용어를 삭제한다.
+     * 용어를 삭제한다 (결정 ③: 삭제 직전 값을 묘비에 동결한 소프트 삭제).
+     *
+     * <p>문서가 가진 {@code termId}는 묘비로 계속 해석되어 폐기 표시와 동결값을 보여 줄 수 있다.</p>
      *
      * @param loginId 요청 사용자의 로그인 ID
      * @param teamId  팀 ID
@@ -246,8 +258,64 @@ public class TermService {
         DictionaryEntryVersionCheck.verify(expectedVersion, term.getVersion(), TERM, termId);
         final var before = DictionaryEntryStates.term(term);
 
+        retiredTermRepository.save(RetiredTerm.freeze(term, change.setVersion(), Instant.now(), loginId));
         termRepository.delete(term);
         dictionaryChangeRecorder.record(change, TERM, termId, DELETE, before, null);
+    }
+
+    /**
+     * 삭제된 용어를 같은 ID와 삭제 직전 값으로 복원한다.
+     *
+     * <p>같은 세트에 같은 논리명의 활성 용어가 있으면 409, 동결된 도메인이 세트에 없으면 400으로 거부한다(값이 조용히
+     * 바뀌지 않도록). 복원은 새 물리명을 만들지 않으므로 단어 조합 검사를 하지 않는다. 복원된 행 버전은 삭제 전보다 1 크다.</p>
+     *
+     * @param loginId 요청 사용자의 로그인 ID
+     * @param teamId  팀 ID
+     * @param setId   사전 세트 ID
+     * @param termId  삭제된 용어 ID
+     * @return 복원된 용어 결과
+     */
+    @Transactional
+    public TermResult restoreTerm(String loginId, Long teamId, Long setId, Long termId) {
+        final var context = verifyWriteAccess(loginId, teamId, setId);
+        final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
+
+        final var retired = retiredTermRepository
+            .findById(Objects.requireNonNull(termId, "termId must not be null"))
+            .filter((found) -> found.getTeamId().equals(teamId) && found.getDictionarySetId().equals(setId))
+            .orElseThrow(() -> new EntityNotFoundException(MessageCode.ERROR_NOT_FOUND_RETIRED_TERM.code(), termId));
+        if (termRepository.existsByDictionarySetAndLogicalName(context.dictionarySet(), retired.getLogicalName())) {
+            throw new DuplicateException(
+                MessageCode.ERROR_DUPLICATE_TERM_LOGICAL_NAME.code(),
+                retired.getLogicalName()
+            );
+        }
+        if (retired.getDomainId() != null && !domainExistsInSet(retired.getDomainId(), setId)) {
+            throw new BusinessException(
+                MessageCode.ERROR_BUSINESS_TERM_RESTORE_DOMAIN_MISSING.code(),
+                retired.getDomainLogicalName()
+            );
+        }
+
+        retiredTermRepository.reinstate(retired, retired.getTermVersion() + 1, Instant.now(), loginId);
+        retiredTermRepository.delete(retired);
+        final var term = findTermById(termId);
+        dictionaryChangeRecorder.record(change, TERM, termId, RESTORE, null, DictionaryEntryStates.term(term));
+        return toTermResult(term);
+    }
+
+    /**
+     * 도메인이 지정 세트에 아직 있는지 확인한다.
+     *
+     * @param domainId 도메인 ID
+     * @param setId    사전 세트 ID
+     * @return 있으면 true
+     */
+    private boolean domainExistsInSet(Long domainId, Long setId) {
+        return domainRepository
+            .findById(domainId)
+            .filter((domain) -> domain.getDictionarySet() != null && domain.getDictionarySet().getId().equals(setId))
+            .isPresent();
     }
 
     /**
