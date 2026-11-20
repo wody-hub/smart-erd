@@ -47,6 +47,11 @@ interface UseApplyToErdOptions {
   policyScope?: SyncPolicyScope;
   /** 구조 변경 차단 여부 */
   hasBlockingStructureLocks?: boolean;
+  /**
+   * 파싱에 쓴 사전이 완전한지 여부 (기본 true — 사전을 쓰지 않는 DDL 입력).
+   * false면 사전에서 못 찾은 용어·도메인이 "연결 없음"으로 파싱돼 기존 연결을 지우므로 적용을 막는다.
+   */
+  isDictionaryComplete?: boolean;
   /** 수동 ERD 적용 직전 실행할 사전 검증 */
   beforeManualApply?: () => boolean;
   /** 수동 ERD 적용을 실제 실행하기 직전 수행할 후처리 */
@@ -331,6 +336,7 @@ export function useApplyToErd({
   parsing,
   policyScope = {},
   hasBlockingStructureLocks = false,
+  isDictionaryComplete = true,
   beforeManualApply,
   beforeExecuteManualApply,
   onManualApplySuccess,
@@ -376,7 +382,7 @@ export function useApplyToErd({
     parseResult != null && !(parseResult.tables.length === 0 && parseResult.errors.length > 0);
 
   /** Apply 버튼 활성화 여부 */
-  const canApply = canEdit && hasApplicableParseResult && !parsing;
+  const canApply = canEdit && hasApplicableParseResult && !parsing && isDictionaryComplete;
   /** 교체 확인 다이얼로그 설명 문구 */
   const confirmDescription = isLargeDiagram
     ? t('erd.codeEditor.confirmDescriptionLarge', {
@@ -406,6 +412,13 @@ export function useApplyToErd({
       if (hasBlockingStructureLocks) {
         if (source === 'manual') {
           toast.info(t('erd.edge.structureBlockedApply'));
+        }
+        return false;
+      }
+
+      if (!isDictionaryComplete) {
+        if (source === 'manual') {
+          toast.info(t('erd.codeEditor.dictionaryIncompleteApply'));
         }
         return false;
       }
@@ -518,6 +531,7 @@ export function useApplyToErd({
       parseResult,
       syncPolicy,
       hasBlockingStructureLocks,
+      isDictionaryComplete,
       beforeManualApply,
       onManualApplySuccess,
       t,

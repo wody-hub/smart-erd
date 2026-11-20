@@ -1860,6 +1860,7 @@
       "placeholder": "-- Enter SQL DDL here...\n-- Example:\n-- CREATE TABLE users (\n--   id SERIAL PRIMARY KEY,\n--   name VARCHAR(100) NOT NULL\n-- );",
       "applyButton": "Apply to ERD",
       "applyOnlyButton": "Apply only",
+      "dictionaryIncompleteApply": "Applying to the ERD is blocked because the dictionary could not be fully loaded. Apply again after the dictionary loads so term and domain links are not removed.",
       "applying": "Applying...",
       "confirmTitle": "Replace ERD",
       "confirmDescription": "Applying DDL will replace all existing tables and relationships. This action cannot be undone. Do you want to continue?",

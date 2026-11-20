@@ -132,6 +132,7 @@ test('VIEWER and unready reconciliation skips writes/toasts and retries the same
       useErdDictionary: () => ({
         setId: 'dictionary',
         isDictionaryReady: true,
+        isDictionaryComplete: true,
         dictionaryRevision: '1',
       }),
     },
@@ -169,6 +170,56 @@ test('VIEWER and unready reconciliation skips writes/toasts and retries the same
   ready = true;
   render(true);
   assert.equal(reconciles, 1, '건너뛴 revision은 완료로 기록하지 않는다');
+});
+
+test('reconciliation never runs while the dictionary queries are not all complete (failed/partial fetch)', () => {
+  let complete = false;
+  let reconciles = 0;
+  let planned = 0;
+  const h = sourceHookHarness('src/hooks/useDiagramDictionaryReconciliation.ts', {
+    'document-mutation-session': { useDocumentMutationSession: () => ({ ready: true }) },
+    ErdDictionaryContext: {
+      useErdDictionary: () => ({
+        setId: 'dictionary',
+        // 첫 조회 실패에서도 isFetched 기반 isDictionaryReady는 true가 된다.
+        isDictionaryReady: true,
+        isDictionaryComplete: complete,
+        dictionaryRevision: '1',
+      }),
+    },
+    'use-diagram-erd-read-snapshot': {
+      useDiagramErdNodesSnapshot: () => ({
+        currentNodes: [{ id: 't', data: { label: 't', columns: [] } }],
+      }),
+    },
+    'use-diagram-dictionary-reconciliation-actions': {
+      useDiagramDictionaryReconciliationActions: () => ({
+        reconcile: () => {
+          reconciles++;
+          return 'applied';
+        },
+      }),
+    },
+    'diagram-dictionary-reconciliation': {
+      buildDiagramDictionaryReconciliationPlan: () => {
+        planned++;
+        return { tableMetaUpdates: [{ nodeId: 't', updates: { label: 'x' } }], columnUpdates: [] };
+      },
+    },
+  });
+  const hook = h.exports.useDiagramDictionaryReconciliation as (params: unknown) => void;
+  const render = () => {
+    h.render(() =>
+      hook({ canEdit: true, diagramId: 'd', isPreviewMode: false, previewSyncStatus: 'live' }),
+    );
+    h.runEffects();
+  };
+  render();
+  assert.equal(planned, 0, '불완전한 사전으로는 계획조차 만들지 않는다');
+  assert.equal(reconciles, 0);
+  complete = true;
+  render();
+  assert.equal(reconciles, 1, '완전해지면 같은 revision을 적용한다');
 });
 
 for (const action of ['undo', 'redo']) {

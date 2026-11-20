@@ -380,6 +380,8 @@ export default function DslCodeEditorPanel({
     terms,
     domains,
     isDictionaryReady,
+    isDictionaryComplete,
+    isDictionaryFetching,
     termByNameMap,
     domainByNameMap,
     domainMap,
@@ -415,7 +417,15 @@ export default function DslCodeEditorPanel({
     [domainByNameMap, domainMap, termByNameMap, wordMatchIndex],
   );
 
-  const { dslText, parsedText, parseResult, parsing, handleDslChange, reparseDsl } = useDslParse({
+  const {
+    dslText,
+    parsedText,
+    parseResult,
+    parsing,
+    parsedDictionary,
+    handleDslChange,
+    reparseDsl,
+  } = useDslParse({
     dictionary,
   });
   dslTextValueRef.current = dslText;
@@ -538,6 +548,19 @@ export default function DslCodeEditorPanel({
   const errorCount = parseResult?.diagnostics.filter((d) => d.severity === 'error').length ?? 0;
   /** 경고 건수 */
   const warningCount = parseResult?.diagnostics.filter((d) => d.severity === 'warning').length ?? 0;
+  /** 파싱 결과에 테이블이 있는지 여부 (없으면 사전과 무관한 결과다) */
+  const hasParsedTablesForApply = (parseResult?.result.tables.length ?? 0) > 0;
+  /**
+   * 파싱 결과를 ERD에 적용해도 용어·도메인 연결이 사전 누락 때문에 지워지지 않는지 여부.
+   * 사전이 완전하고, 현재 파싱 결과가 그 사전으로 다시 파싱된 뒤여야 한다(사전 변경 직후 디바운스 구간 제외).
+   */
+  const isDictionaryApplySafe =
+    isDictionaryComplete && (parsedDictionary === dictionary || !hasParsedTablesForApply);
+  /** 사전 불완전으로 적용을 막은 사유 (조회 중에는 표시하지 않는다) */
+  const dictionaryBlockedReason =
+    canEdit && !isDictionaryComplete && !isDictionaryFetching
+      ? t('erd.codeEditor.dictionaryIncompleteApply')
+      : null;
 
   /**
    * ERD 적용 직전에 사용할 canonical DSL 문자열을 계산한다.
@@ -640,6 +663,7 @@ export default function DslCodeEditorPanel({
     parsing,
     policyScope: { teamId, projectId, diagramId },
     hasBlockingStructureLocks: remoteEditLocks.hasBlockingStructureLocks,
+    isDictionaryComplete: isDictionaryApplySafe,
     beforeManualApply: useCallback(() => {
       if (!persistDraft) {
         return true;
@@ -1784,7 +1808,7 @@ export default function DslCodeEditorPanel({
     if (
       !persistDraft ||
       !ydoc ||
-      !hasDictionary ||
+      !isDictionaryComplete ||
       !codeModeSharedDraftBootstrap ||
       !isCodeEditable()
     ) {
@@ -1813,7 +1837,7 @@ export default function DslCodeEditorPanel({
   }, [
     codeModeSharedDraftBootstrap,
     dictionary,
-    hasDictionary,
+    isDictionaryComplete,
     isCodeEditable,
     mutationSession,
     canEdit,
@@ -2501,6 +2525,7 @@ export default function DslCodeEditorPanel({
           warningCount={warningCount}
           hasDslText={dslText.trim().length > 0}
           statusMeta={codeStatusMeta}
+          dictionaryBlockedReason={dictionaryBlockedReason}
         />
       </CodeEditorFooter>
 
@@ -2580,6 +2605,7 @@ const DslFooterStatus = memo(function DslFooterStatus({
   warningCount,
   hasDslText,
   statusMeta,
+  dictionaryBlockedReason,
 }: {
   parsing: boolean;
   parseResult: DslParseResult | null;
@@ -2587,6 +2613,8 @@ const DslFooterStatus = memo(function DslFooterStatus({
   warningCount: number;
   hasDslText: boolean;
   statusMeta: SyncStatusMeta | StatusIndicatorMeta | null;
+  /** 사전 불완전으로 ERD 적용을 막은 사유 (null이면 표시하지 않음) */
+  dictionaryBlockedReason: string | null;
 }) {
   const { t } = useTranslation();
 
@@ -2631,6 +2659,13 @@ const DslFooterStatus = memo(function DslFooterStatus({
             </span>
           )}
         </>
+      )}
+
+      {dictionaryBlockedReason && (
+        <span className="flex items-center gap-1 text-erd-warning" role="status">
+          <AlertTriangle className="h-3 w-3" />
+          {dictionaryBlockedReason}
+        </span>
       )}
 
       {statusMeta && (

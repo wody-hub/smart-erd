@@ -62,6 +62,7 @@ export function ErdLocalDictionaryProvider({ children }: ErdLocalDictionaryProvi
       domains: store.domains,
       words: store.words,
       isDictionaryReady: true,
+      isDictionaryComplete: true,
       isDictionaryFetching: false,
       dictionaryRevision: store.revision,
       ...view,

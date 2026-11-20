@@ -1,5 +1,6 @@
 import axiosInstance from './axiosInstance';
 import { downloadBlob } from '@/lib/download';
+import { BULK_FETCH_PAGE_SIZE, fetchAllPages } from '@/lib/fetch-all-pages';
 import type {
   BulkSaveResponse,
   BulkValidationResponse,
@@ -7,9 +8,6 @@ import type {
   Word,
   WordFormData,
 } from '@/types/dictionary';
-
-/** 일괄 조회 시 페이지당 단어 수 */
-const BULK_FETCH_PAGE_SIZE = 5_000;
 
 /**
  * 팀·사전 세트에 속한 모든 단어를 페이지 순회하여 조회한다.
@@ -19,19 +17,10 @@ const BULK_FETCH_PAGE_SIZE = 5_000;
  * @returns 전체 단어 목록
  */
 export async function fetchWords(teamId: string, setId: string): Promise<Word[]> {
-  const allWords: Word[] = [];
-  const MAX_PAGES = 100;
-
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const pageResult = await fetchWordsPage(teamId, setId, page, BULK_FETCH_PAGE_SIZE);
-    allWords.push(...pageResult.content);
-    if (pageResult.last) {
-      return allWords;
-    }
-  }
-
-  console.warn('[fetchWords] 페이지 상한 초과, 조회 중단');
-  return allWords;
+  return fetchAllPages(
+    (page) => fetchWordsPage(teamId, setId, page, BULK_FETCH_PAGE_SIZE),
+    'fetchWords',
+  );
 }
 
 /**

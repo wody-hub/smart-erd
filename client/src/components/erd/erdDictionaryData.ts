@@ -10,6 +10,10 @@ import {
   type LogicalNameResolution,
 } from '@/lib/logical-name-resolution';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
+import {
+  isDictionaryQuerySetComplete,
+  isWithinSingleBulkPage,
+} from '@/lib/dictionary-completeness';
 import type { Domain, Term, Word } from '@/types/dictionary';
 import type { Column } from '@/types/erd';
 
@@ -239,6 +243,13 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
     domainsQuery.isFetched &&
     wordsQuery.isFetched &&
     !isDictionaryFetching;
+  /**
+   * 세 조회가 모두 성공했고 각 목록이 전체 조회 한 페이지 안에서 끝났을 때만 true.
+   * 재조정·DSL 적용처럼 "목록에 없음"을 연결 해제로 이어 가는 소비자 전용이다.
+   */
+  const isDictionaryComplete =
+    isDictionaryQuerySetComplete(!!teamId && !!setId, [termsQuery, domainsQuery, wordsQuery]) &&
+    isWithinSingleBulkPage([terms, domains, words]);
   const dictionaryRevision = [
     termsQuery.dataUpdatedAt,
     domainsQuery.dataUpdatedAt,
@@ -256,10 +267,20 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
       domains,
       words,
       isDictionaryReady,
+      isDictionaryComplete,
       isDictionaryFetching,
       dictionaryRevision,
       ...view,
     }),
-    [terms, domains, words, isDictionaryReady, isDictionaryFetching, dictionaryRevision, view],
+    [
+      terms,
+      domains,
+      words,
+      isDictionaryReady,
+      isDictionaryComplete,
+      isDictionaryFetching,
+      dictionaryRevision,
+      view,
+    ],
   );
 }

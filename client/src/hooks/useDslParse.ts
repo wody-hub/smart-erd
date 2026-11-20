@@ -22,6 +22,11 @@ interface UseDslParseReturn {
   parseResult: DslParseResult | null;
   /** 파싱 중 여부 */
   parsing: boolean;
+  /**
+   * 현재 parseResult를 만든 사전 (아직 결과가 없으면 null).
+   * 사전이 바뀐 직후에는 재파싱(디바운스)이 끝날 때까지 이전 사전을 가리킨다.
+   */
+  parsedDictionary: DslDictionary | null;
   /** DSL 텍스트 변경 핸들러 (Monaco Editor onChange 호환) */
   handleDslChange: (value: string | undefined) => void;
   /** 현재 DSL 텍스트를 강제로 다시 파싱한다. */
@@ -59,6 +64,8 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
   const [parseResult, setParseResult] = useState<DslParseResult | null>(null);
   /** 파싱 중 여부 */
   const [parsing, setParsing] = useState(false);
+  /** 현재 parseResult를 만든 사전 */
+  const [parsedDictionary, setParsedDictionary] = useState<DslDictionary | null>(null);
 
   /** 디바운스 타이머 ref */
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -69,6 +76,8 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
   dictionaryRef.current = dictionary;
   /** 마지막으로 반영한 dictionary 참조 */
   const lastDictionaryRef = useRef(dictionary);
+  /** 워커에 보낸 최신 파싱 요청이 쓰는 dictionary (워커는 마지막 set-dictionary 사전으로 파싱한다) */
+  const workerParseDictionaryRef = useRef<DslDictionary | null>(null);
   /** 최신 dslText 참조 */
   const dslTextRef = useRef(dslText);
   dslTextRef.current = dslText;
@@ -120,6 +129,7 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
       if (message.type === 'parsed') {
         lastExecutedParseKeyRef.current = message.parseKey;
         setParseResult(message.result);
+        setParsedDictionary(workerParseDictionaryRef.current);
         setParsedText(dslTextRef.current);
         setParsing(false);
         return;
@@ -128,13 +138,15 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
       workerEnabledRef.current = false;
       workerRef.current?.terminate();
       workerRef.current = null;
-      const fallbackResult = parseDsl(dslTextRef.current, dictionaryRef.current);
+      const fallbackDictionary = dictionaryRef.current;
+      const fallbackResult = parseDsl(dslTextRef.current, fallbackDictionary);
       if (message.requestId !== parseSeqRef.current) {
         setParsing(false);
         return;
       }
       lastExecutedParseKeyRef.current = message.parseKey;
       setParseResult(fallbackResult);
+      setParsedDictionary(fallbackDictionary);
       setParsedText(dslTextRef.current);
       setParsing(false);
     };
@@ -149,13 +161,15 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
         return;
       }
       const parseKey = buildParseQueueKey(latestText);
-      const result = parseDsl(latestText, dictionaryRef.current);
+      const latestDictionary = dictionaryRef.current;
+      const result = parseDsl(latestText, latestDictionary);
       if (parseKey !== lastQueuedParseKeyRef.current) {
         setParsing(false);
         return;
       }
       lastExecutedParseKeyRef.current = parseKey;
       setParseResult(result);
+      setParsedDictionary(latestDictionary);
       setParsedText(latestText);
       setParsing(false);
     };
@@ -193,6 +207,7 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
 
     if (!text.trim()) {
       setParseResult(EMPTY_PARSE_RESULT);
+      setParsedDictionary(dictionaryRef.current);
       setParsedText('');
       setParsing(false);
       return;
@@ -207,6 +222,8 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
       }
       const worker = workerRef.current;
       if (workerEnabledRef.current && worker) {
+        // 워커에 마지막으로 보낸 사전. 사전 변경 효과가 아직 안 돌았다면 이전 사전이라 보수적으로 불일치가 된다.
+        workerParseDictionaryRef.current = lastDictionaryRef.current;
         worker.postMessage({
           type: 'parse',
           requestId: seq,
@@ -216,12 +233,14 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
         return;
       }
       lastExecutedParseKeyRef.current = parseKey;
-      const result = parseDsl(text, dictionaryRef.current);
+      const parseDictionary = dictionaryRef.current;
+      const result = parseDsl(text, parseDictionary);
       if (seq !== parseSeqRef.current) {
         setParsing(false);
         return;
       }
       setParseResult(result);
+      setParsedDictionary(parseDictionary);
       setParsedText(text);
       setParsing(false);
     }, 300);
@@ -287,6 +306,7 @@ export function useDslParse({ dictionary }: UseDslParseOptions): UseDslParseRetu
     parsedText,
     parseResult,
     parsing,
+    parsedDictionary,
     handleDslChange,
     reparseDsl,
   };

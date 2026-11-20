@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
-import { fetchTerms, updateTerm } from '@/api/termApi';
+import { fetchTerm, updateTerm } from '@/api/termApi';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -16,7 +16,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { queryKeys } from '@/constants/query-keys';
-import { getErrorMessage } from '@/lib/api-error';
+import { getErrorMessage, undefinedIfNotFound } from '@/lib/api-error';
 import type { DictionaryLensIssue } from '@/lib/dictionary-lens';
 import {
   buildTermFixDraft,
@@ -71,7 +71,8 @@ export default function DictionaryLensTermFixDialog({
   const saveMutation = useMutation({
     mutationFn: async () => {
       // 서버의 용어 수정은 전체 교체라서, 캐시된 값이 아니라 저장 직전의 최신 용어를 기준으로 본문을 만든다.
-      const latest = (await fetchTerms(teamId, setId)).find((item) => item.id === draft!.termId);
+      // 전체 목록(페이지 상한 대상) 대신 용어 상세 API로 읽는다. 삭제됐으면(404) undefined로 충돌 처리된다.
+      const latest = await undefinedIfNotFound(fetchTerm(teamId, setId, draft!.termId));
       const plan = planTermFixSave(draft!, latest, physicalName);
       if (!plan.ok) throw new TermFixConflictError(plan.reason);
       return updateTerm(teamId, setId, draft!.termId, plan.payload);

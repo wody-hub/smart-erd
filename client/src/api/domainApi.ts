@@ -1,5 +1,6 @@
 import axiosInstance from './axiosInstance';
 import { downloadBlob } from '@/lib/download';
+import { BULK_FETCH_PAGE_SIZE, fetchAllPages } from '@/lib/fetch-all-pages';
 import type {
   Domain,
   DomainFormData,
@@ -7,8 +8,6 @@ import type {
   BulkValidationResponse,
   BulkSaveResponse,
 } from '@/types/dictionary';
-
-const BULK_FETCH_PAGE_SIZE = 5_000;
 
 /**
  * 팀의 도메인 목록을 조회한다.
@@ -18,18 +17,10 @@ const BULK_FETCH_PAGE_SIZE = 5_000;
  * @returns 도메인 목록
  */
 export async function fetchDomains(teamId: string, setId: string): Promise<Domain[]> {
-  const allDomains: Domain[] = [];
-  const MAX_PAGES = 100;
-
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const pageResult = await fetchDomainsPage(teamId, setId, page, BULK_FETCH_PAGE_SIZE);
-    allDomains.push(...pageResult.content);
-    if (pageResult.last) {
-      return allDomains;
-    }
-  }
-  console.warn('[fetchDomains] 페이지 상한 초과, 조회 중단');
-  return allDomains;
+  return fetchAllPages(
+    (page) => fetchDomainsPage(teamId, setId, page, BULK_FETCH_PAGE_SIZE),
+    'fetchDomains',
+  );
 }
 
 /**

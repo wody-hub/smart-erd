@@ -1,5 +1,6 @@
 import axiosInstance from './axiosInstance';
 import { downloadBlob } from '@/lib/download';
+import { BULK_FETCH_PAGE_SIZE, fetchAllPages } from '@/lib/fetch-all-pages';
 import type {
   Term,
   TermFormData,
@@ -7,8 +8,6 @@ import type {
   BulkValidationResponse,
   BulkSaveResponse,
 } from '@/types/dictionary';
-
-const BULK_FETCH_PAGE_SIZE = 5_000;
 
 /**
  * 팀의 용어 목록을 조회한다.
@@ -18,18 +17,26 @@ const BULK_FETCH_PAGE_SIZE = 5_000;
  * @returns 용어 목록
  */
 export async function fetchTerms(teamId: string, setId: string): Promise<Term[]> {
-  const allTerms: Term[] = [];
-  const MAX_PAGES = 100;
+  return fetchAllPages(
+    (page) => fetchTermsPage(teamId, setId, page, BULK_FETCH_PAGE_SIZE),
+    'fetchTerms',
+  );
+}
 
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const pageResult = await fetchTermsPage(teamId, setId, page, BULK_FETCH_PAGE_SIZE);
-    allTerms.push(...pageResult.content);
-    if (pageResult.last) {
-      return allTerms;
-    }
-  }
-  console.warn('[fetchTerms] 페이지 상한 초과, 조회 중단');
-  return allTerms;
+/**
+ * 용어 한 건을 상세 조회한다.
+ * 용어가 없을 때뿐 아니라 사용자·팀·세트가 없을 때도 404로 실패하므로 404를 "용어 삭제"로 단정하지 않는다.
+ *
+ * @param teamId 조회할 팀 ID
+ * @param setId  조회할 사전 세트 ID
+ * @param termId 조회할 용어 ID
+ * @returns 용어
+ */
+export async function fetchTerm(teamId: string, setId: string, termId: number): Promise<Term> {
+  const res = await axiosInstance.get<Term>(
+    `/teams/${teamId}/dictionary-sets/${setId}/terms/${termId}`,
+  );
+  return res.data;
 }
 
 /**

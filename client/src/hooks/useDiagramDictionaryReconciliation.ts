@@ -19,7 +19,11 @@ interface UseDiagramDictionaryReconciliationParams {
  * ERD 진입 시 현재 사전 기준으로 테이블/컬럼 메타데이터를 1회 재조정한다.
  *
  * 용어/도메인 수정 이후 다이어그램에 다시 진입하면 최신 사전 상태를 반영한다.
- * 이 조정은 로컬 시스템 트랜잭션으로 적용되어 undo 히스토리와 WS 즉시 broadcast에 포함되지 않는다.
+ * 용어·도메인·단어 조회가 모두 성공한 완전한 사전(`isDictionaryComplete`)일 때만 실행한다.
+ * 조회 실패·재조회 실패·일시 중단·잘린 목록·여러 페이지에 걸친 목록을 "사전에서 삭제됨"으로 해석해
+ * 연결을 지우지 않기 위해서다.
+ * 이 조정은 로컬 시스템 트랜잭션으로 적용되어 undo 히스토리에는 남지 않는다.
+ * 다만 WS 소켓이 열려 있으면 다른 협업자에게는 일반 Y.Doc 업데이트로 전파된다.
  *
  * @param params.diagramId 다이어그램 ID
  * @returns 없음
@@ -32,7 +36,7 @@ export function useDiagramDictionaryReconciliation({
 }: UseDiagramDictionaryReconciliationParams): void {
   const {
     setId,
-    isDictionaryReady,
+    isDictionaryComplete,
     dictionaryRevision,
     findTermById,
     findDomainById,
@@ -49,7 +53,7 @@ export function useDiagramDictionaryReconciliation({
       !canEdit ||
       !session?.ready ||
       !setId ||
-      !isDictionaryReady ||
+      !isDictionaryComplete ||
       isPreviewMode ||
       previewSyncStatus === 'syncing' ||
       diagramErdNodesSnapshot.currentNodes.length === 0
@@ -105,7 +109,7 @@ export function useDiagramDictionaryReconciliation({
     findDomainById,
     findTermById,
     isPreviewMode,
-    isDictionaryReady,
+    isDictionaryComplete,
     previewSyncStatus,
     resolveLogicalName,
     setId,
