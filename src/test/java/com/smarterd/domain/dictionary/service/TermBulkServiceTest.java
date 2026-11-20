@@ -8,8 +8,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.entity.Domain;
 import com.smarterd.domain.dictionary.entity.Term;
+import com.smarterd.domain.dictionary.entity.Word;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
+import com.smarterd.domain.dictionary.repository.WordRepository;
 import com.smarterd.domain.dictionary.service.session.InMemoryBulkValidationSessionStore;
 import com.smarterd.domain.team.entity.Team;
 import com.smarterd.domain.team.service.TeamService;
@@ -37,6 +39,9 @@ class TermBulkServiceTest {
 
     @Mock
     private DomainRepository domainRepository;
+
+    @Mock
+    private WordRepository wordRepository;
 
     @Mock
     private DictionarySetService dictionarySetService;
@@ -110,6 +115,16 @@ class TermBulkServiceTest {
         when(teamService.findTeamById(fixture.teamId())).thenReturn(fixture.team());
         when(dictionarySetService.findByTeamAndId(fixture.team(), fixture.setId())).thenReturn(fixture.dictionarySet());
         when(domainRepository.findByDictionarySet(fixture.dictionarySet())).thenReturn(List.of(domain));
+        when(wordRepository.findByDictionarySet(fixture.dictionarySet())).thenReturn(
+            List.of(
+                Word.builder()
+                    .logicalName("사용자명")
+                    .physicalName("user_name")
+                    .team(fixture.team())
+                    .dictionarySet(fixture.dictionarySet())
+                    .build()
+            )
+        );
         when(
             termRepository.findByDictionarySetAndLogicalNameIn(fixture.dictionarySet(), List.of("사용자명"))
         ).thenReturn(List.of(existingTerm));
@@ -153,7 +168,8 @@ class TermBulkServiceTest {
             objectMapper,
             authService,
             teamService,
-            createMessageSource()
+            createMessageSource(),
+            new TermCompositionPolicy(wordRepository, termRepository)
         );
     }
 

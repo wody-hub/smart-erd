@@ -39,48 +39,53 @@ final class TermBulkValidationSupport {
     TermBulkValidationResult validateRows(
         List<Map<String, String>> rawRows,
         Map<String, Domain> domainMap,
+        TermCompositionPolicy.BulkChecker compositionChecker,
         Locale locale
     ) {
         final var seenNames = new HashSet<String>();
         final var result = new TermBulkValidationResult(rawRows.size());
+        final var context = new RowContext(seenNames, domainMap, compositionChecker, locale);
 
         for (var i = 0; i < rawRows.size(); i++) {
-            validateRow(rawRows.get(i), i + 2, seenNames, domainMap, locale, result);
+            validateRow(rawRows.get(i), i + 2, context, result);
         }
         return result;
     }
+
+    /**
+     * 행 검증 공통 입력.
+     *
+     * @param seenNames          파일 내 논리명 중복 검사용 집합
+     * @param domainMap          도메인 논리명 맵
+     * @param compositionChecker 단어 조합 검사기
+     * @param locale             요청 로케일
+     */
+    private record RowContext(
+        Set<String> seenNames,
+        Map<String, Domain> domainMap,
+        TermCompositionPolicy.BulkChecker compositionChecker,
+        Locale locale
+    ) {}
 
     /**
      * 단일 행을 검증하고 결과에 반영한다.
      *
      * @param row 파싱된 행
      * @param rowNumber 원본 행 번호
-     * @param seenNames 파일 내 이미 등장한 논리명 집합
-     * @param domainMap 사전 세트 내 도메인 논리명 맵
-     * @param locale 요청 로케일
+     * @param context 행 검증 공통 입력
      * @param result 검증 결과 누적 객체
      */
     private void validateRow(
         Map<String, String> row,
         int rowNumber,
-        Set<String> seenNames,
-        Map<String, Domain> domainMap,
-        Locale locale,
+        RowContext context,
         TermBulkValidationResult result
     ) {
         final var logicalName = AppStringUtils.trimToEmpty(row.getOrDefault("logicalName", ""));
         final var physicalName = AppStringUtils.trimToEmpty(row.getOrDefault("physicalName", ""));
         final var domainLogicalName = AppStringUtils.trimToEmpty(row.getOrDefault("domainLogicalName", ""));
         final var description = AppStringUtils.trimToEmpty(row.getOrDefault("description", ""));
-        final var errors = validateSingleRow(
-            logicalName,
-            physicalName,
-            domainLogicalName,
-            description,
-            seenNames,
-            domainMap,
-            locale
-        );
+        final var errors = validateSingleRow(logicalName, physicalName, domainLogicalName, description, context);
         final var data = validationPreviewData(logicalName, physicalName, domainLogicalName, description);
         final var previewRow = new BulkValidationRowResult(rowNumber, errors.isEmpty(), errors, data);
         addValidationResult(
@@ -119,15 +124,13 @@ final class TermBulkValidationSupport {
     }
 
     /**
-     * 단일 용어 행의 필드 검증, 도메인 참조 검사, 중복 검사를 수행한다.
+     * 단일 용어 행의 필드 검증, 도메인 참조 검사, 중복 검사, 단어 조합 검사를 수행한다.
      *
      * @param logicalName 논리명
      * @param physicalName 물리명
      * @param domainLogicalName 도메인 논리명
      * @param description 설명
-     * @param seenNames 파일 내 이미 등장한 논리명 집합
-     * @param domainMap 사전 세트 내 도메인 논리명 맵
-     * @param locale 요청 로케일
+     * @param context 행 검증 공통 입력
      * @return 에러 메시지 목록
      */
     private List<String> validateSingleRow(
@@ -135,14 +138,19 @@ final class TermBulkValidationSupport {
         String physicalName,
         String domainLogicalName,
         String description,
-        Set<String> seenNames,
-        Map<String, Domain> domainMap,
-        Locale locale
+        RowContext context
     ) {
         final var errors = new ArrayList<String>();
+        final var locale = context.locale();
         validateRequiredAndLength(logicalName, physicalName, description, errors, locale);
-        validateDomainReference(domainLogicalName, domainMap, errors, locale);
-        validateDuplicate(logicalName, seenNames, errors, locale);
+        validateDomainReference(domainLogicalName, context.domainMap(), errors, locale);
+        validateDuplicate(logicalName, context.seenNames(), errors, locale);
+        if (errors.isEmpty()) {
+            context
+                .compositionChecker()
+                .check(logicalName, physicalName)
+                .ifPresent((violation) -> errors.add(msg(violation.code().code(), locale, violation.args())));
+        }
         return errors;
     }
 

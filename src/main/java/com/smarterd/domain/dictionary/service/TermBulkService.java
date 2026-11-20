@@ -44,6 +44,8 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
     private final DictionarySetService dictionarySetService;
     private final TermBulkValidationSupport validationSupport = new TermBulkValidationSupport(this::msg);
     private final TermBulkSaveSupport saveSupport;
+    /** 용어 물리명 조합 정책 */
+    private final TermCompositionPolicy termCompositionPolicy;
 
     /**
      * @param termRepository 용어 레포지토리
@@ -54,6 +56,7 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
      * @param authService 인증 서비스
      * @param teamService 팀 서비스
      * @param messageSource 메시지 소스
+     * @param termCompositionPolicy 용어 물리명 조합 정책
      */
     public TermBulkService(
         TermRepository termRepository,
@@ -63,12 +66,14 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
         ObjectMapper objectMapper,
         AuthService authService,
         TeamService teamService,
-        MessageSource messageSource
+        MessageSource messageSource,
+        TermCompositionPolicy termCompositionPolicy
     ) {
         super(authService, teamService, messageSource, validationSessionStore, objectMapper);
         this.domainRepository = domainRepository;
         this.dictionarySetService = dictionarySetService;
-        this.saveSupport = new TermBulkSaveSupport(termRepository, domainRepository);
+        this.termCompositionPolicy = termCompositionPolicy;
+        this.saveSupport = new TermBulkSaveSupport(termRepository, domainRepository, termCompositionPolicy);
     }
 
     /** {@inheritDoc} */
@@ -133,7 +138,8 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
         final var rawRows = parseFile(file, file.getOriginalFilename());
         validateRowCount(rawRows);
 
-        final var validationResult = validationSupport.validateRows(rawRows, domainMap(dictionarySet), locale);
+        final var checker = termCompositionPolicy.bulkCheckerForRawRows(dictionarySet, rawRows);
+        final var validationResult = validationSupport.validateRows(rawRows, domainMap(dictionarySet), checker, locale);
         final var session = validationResult.toSession(
             loginId,
             teamId,

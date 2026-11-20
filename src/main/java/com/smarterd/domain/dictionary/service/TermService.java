@@ -51,6 +51,9 @@ public class TermService {
     /** 사전 세트 서비스 */
     private final DictionarySetService dictionarySetService;
 
+    /** 용어 물리명 조합 정책 */
+    private final TermCompositionPolicy termCompositionPolicy;
+
     /**
      * 용어를 생성한다.
      *
@@ -79,6 +82,7 @@ public class TermService {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_TERM_LOGICAL_NAME.code(), logicalName);
         }
 
+        termCompositionPolicy.verifyNewTerm(context.dictionarySet(), logicalName, physicalName);
         final var domain = resolveDomain(domainId, context.team(), context.dictionarySet());
 
         final var term = Term.builder()
@@ -193,6 +197,12 @@ public class TermService {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_TERM_LOGICAL_NAME.code(), logicalName);
         }
 
+        termCompositionPolicy.verifyChangedTerm(
+            context.dictionarySet(),
+            term.getPhysicalName(),
+            logicalName,
+            physicalName
+        );
         final var domain = resolveDomain(domainId, context.team(), context.dictionarySet());
         term.update(logicalName, physicalName, domain, description);
 

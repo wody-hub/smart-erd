@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "description": "Shared word-composition vectors. Read by client/test/unit/word-composition-shared-vectors.test.ts (analyzeWordComposition) and WordCompositionVectorTest (WordCompositionAnalyzer). Expected fields are compared exactly.",
+  "cases": [
+    {
+      "name": "two whitespace tokens compose with underscore",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" },
+        { "logicalName": "일시", "physicalName": "dt" }
+      ],
+      "input": "등록 일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "reg_dt", "missingSegments": [] }
+    },
+    {
+      "name": "single token equal to a whole word",
+      "words": [{ "logicalName": "사용자", "physicalName": "user" }],
+      "input": "사용자",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "user", "missingSegments": [] }
+    },
+    {
+      "name": "token without spaces is not decomposed into words",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" },
+        { "logicalName": "일시", "physicalName": "dt" }
+      ],
+      "input": "등록일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["등록일시"] }
+    },
+    {
+      "name": "one missing token makes the composition incomplete",
+      "words": [{ "logicalName": "등록", "physicalName": "reg" }],
+      "input": "등록 시각",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["시각"] }
+    },
+    {
+      "name": "repeated missing tokens are reported once in order",
+      "words": [{ "logicalName": "등록", "physicalName": "reg" }],
+      "input": "가 등록 나 가",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["가", "나"] }
+    },
+    {
+      "name": "words whose whitespace-normalized names collide with different physical names are ambiguous",
+      "words": [
+        { "logicalName": "사용 자", "physicalName": "user" },
+        { "logicalName": "사용자", "physicalName": "usr" }
+      ],
+      "input": "사용자",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": true, "derivedPhysicalName": "", "missingSegments": ["사용자"] }
+    },
+    {
+      "name": "colliding normalized names with the same physical name are not ambiguous",
+      "words": [
+        { "logicalName": "사용 자", "physicalName": "user" },
+        { "logicalName": "사용자", "physicalName": "user" }
+      ],
+      "input": "사용자",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "user", "missingSegments": [] }
+    },
+    {
+      "name": "a word with an inner space matches the token written without the space",
+      "words": [{ "logicalName": "등록 일시", "physicalName": "reg_dt" }],
+      "input": "등록일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "reg_dt", "missingSegments": [] }
+    },
+    {
+      "name": "empty input",
+      "words": [{ "logicalName": "등록", "physicalName": "reg" }],
+      "input": "",
+      "expected": { "isEmpty": true, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": [] }
+    },
+    {
+      "name": "whitespace-only input including NBSP and ideographic space",
+      "words": [{ "logicalName": "등록", "physicalName": "reg" }],
+      "input": "  　\t ",
+      "expected": { "isEmpty": true, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": [] }
+    },
+    {
+      "name": "leading and trailing whitespace is trimmed",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" },
+        { "logicalName": "일시", "physicalName": "dt" }
+      ],
+      "input": "  등록   일시\n",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "reg_dt", "missingSegments": [] }
+    },
+    {
+      "name": "NBSP separates tokens (JS whitespace class)",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" },
+        { "logicalName": "일시", "physicalName": "dt" }
+      ],
+      "input": "등록 일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "reg_dt", "missingSegments": [] }
+    },
+    {
+      "name": "ideographic space separates tokens",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" },
+        { "logicalName": "일시", "physicalName": "dt" }
+      ],
+      "input": "등록　일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "reg_dt", "missingSegments": [] }
+    },
+    {
+      "name": "BOM (U+FEFF) separates tokens like JS \\s",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" },
+        { "logicalName": "일시", "physicalName": "dt" }
+      ],
+      "input": "등록﻿일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "reg_dt", "missingSegments": [] }
+    },
+    {
+      "name": "NEL (U+0085) is not whitespace in JS and stays inside the token",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" },
+        { "logicalName": "일시", "physicalName": "dt" }
+      ],
+      "input": "등록\u0085일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["등록\u0085일시"] }
+    },
+    {
+      "name": "words with whitespace-only logical names are ignored",
+      "words": [
+        { "logicalName": "  ", "physicalName": "blank" },
+        { "logicalName": "코드", "physicalName": "cd" }
+      ],
+      "input": "코드",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "cd", "missingSegments": [] }
+    },
+    {
+      "name": "physical names keep their case and order",
+      "words": [
+        { "logicalName": "고객", "physicalName": "CUST" },
+        { "logicalName": "번호", "physicalName": "No" }
+      ],
+      "input": "번호 고객",
+      "expected": { "isEmpty": false, "isCompleteMatch": true, "isAmbiguous": false, "derivedPhysicalName": "No_CUST", "missingSegments": [] }
+    },
+    {
+      "name": "an ambiguous token and a missing token are both reported",
+      "words": [
+        { "logicalName": "사용 자", "physicalName": "user" },
+        { "logicalName": "사용자", "physicalName": "usr" }
+      ],
+      "input": "사용자 명",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": true, "derivedPhysicalName": "", "missingSegments": ["사용자", "명"] }
+    },
+    {
+      "name": "no words at all",
+      "words": [],
+      "input": "등록 일시",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["등록", "일시"] }
+    }
+  ]
+}

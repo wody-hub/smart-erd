@@ -26,14 +26,22 @@ final class TermBulkSaveSupport {
 
     private final TermRepository termRepository;
     private final DomainRepository domainRepository;
+    /** 용어 물리명 조합 정책 (저장 직전 재검사) */
+    private final TermCompositionPolicy termCompositionPolicy;
 
     /**
      * @param termRepository 용어 레포지토리
      * @param domainRepository 도메인 레포지토리
+     * @param termCompositionPolicy 용어 물리명 조합 정책
      */
-    TermBulkSaveSupport(TermRepository termRepository, DomainRepository domainRepository) {
+    TermBulkSaveSupport(
+        TermRepository termRepository,
+        DomainRepository domainRepository,
+        TermCompositionPolicy termCompositionPolicy
+    ) {
         this.termRepository = termRepository;
         this.domainRepository = domainRepository;
+        this.termCompositionPolicy = termCompositionPolicy;
     }
 
     /**
@@ -45,6 +53,7 @@ final class TermBulkSaveSupport {
      * @return 저장 결과
      */
     BulkSaveResult saveAll(Team team, DictionarySet dictionarySet, List<TermBulkRow> candidateRows) {
+        termCompositionPolicy.verifyBulkRowsBeforeSave(dictionarySet, candidateRows);
         final var domainMap = findDomainsByLogicalName(dictionarySet);
         final var existingTermsByLogicalName = findExistingTermsByLogicalName(
             dictionarySet,
