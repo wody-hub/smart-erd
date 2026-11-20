@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
-import { updateTerm } from '@/api/termApi';
+import { fetchTerms, updateTerm } from '@/api/termApi';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -18,8 +18,19 @@ import { Label } from '@/components/ui/label';
 import { queryKeys } from '@/constants/query-keys';
 import { getErrorMessage } from '@/lib/api-error';
 import type { DictionaryLensIssue } from '@/lib/dictionary-lens';
-import { buildTermFixDraft, validateTermPhysicalName } from '@/lib/dictionary-lens-fix';
+import {
+  buildTermFixDraft,
+  planTermFixSave,
+  validateTermPhysicalName,
+} from '@/lib/dictionary-lens-fix';
 import { useErdDictionary } from './ErdDictionaryContext';
+
+/** 저장 직전 최신 용어와 달라 저장을 중단했음을 알리는 오류. */
+class TermFixConflictError extends Error {
+  constructor(readonly reason: 'missing' | 'changed') {
+    super(`term fix aborted: ${reason}`);
+  }
+}
 
 /** 용어 물리명 수정 팝업의 입력. */
 interface DictionaryLensTermFixDialogProps {
@@ -58,13 +69,13 @@ export default function DictionaryLensTermFixDialog({
     !!draft && !!draft.suggestedPhysicalName && physicalName.trim() !== draft.suggestedPhysicalName;
 
   const saveMutation = useMutation({
-    mutationFn: () =>
-      updateTerm(teamId, setId, draft!.termId, {
-        logicalName: draft!.logicalName,
-        physicalName: physicalName.trim(),
-        domainId: draft!.domainId,
-        description: draft!.description ?? undefined,
-      }),
+    mutationFn: async () => {
+      // 서버의 용어 수정은 전체 교체라서, 캐시된 값이 아니라 저장 직전의 최신 용어를 기준으로 본문을 만든다.
+      const latest = (await fetchTerms(teamId, setId)).find((item) => item.id === draft!.termId);
+      const plan = planTermFixSave(draft!, latest, physicalName);
+      if (!plan.ok) throw new TermFixConflictError(plan.reason);
+      return updateTerm(teamId, setId, draft!.termId, plan.payload);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId, setId) });
       toast.success(
@@ -75,7 +86,16 @@ export default function DictionaryLensTermFixDialog({
       );
       onClose();
     },
-    onError: (err) => toast.error(getErrorMessage(err, t('erd.dictionaryLens.fix.failed'))),
+    onError: (err) => {
+      if (err instanceof TermFixConflictError) {
+        // 낡은 점검 결과로 덮어쓰지 않고 사전을 다시 읽어 목록을 새로 만든다.
+        queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId, setId) });
+        toast.error(t(`erd.dictionaryLens.fix.conflict.${err.reason}`));
+        onClose();
+        return;
+      }
+      toast.error(getErrorMessage(err, t('erd.dictionaryLens.fix.failed')));
+    },
   });
 
   return (

@@ -75,3 +75,50 @@ export function validateTermPhysicalName(value: string, current: string): TermPh
   if (trimmed === current) return 'same';
   return null;
 }
+
+/** 저장 직전에 서버의 최신 용어와 비교한 결과. */
+export type TermFixSavePlan =
+  | {
+      ok: true;
+      /** updateTerm에 보낼 본문. 도메인·설명은 최신 값을 그대로 쓴다. */
+      payload: {
+        logicalName: string;
+        physicalName: string;
+        domainId: number | null;
+        description: string | undefined;
+      };
+    }
+  | {
+      ok: false;
+      /** missing: 용어가 사라졌다. changed: 점검 이후 다른 사용자가 물리명을 바꿨다. */
+      reason: 'missing' | 'changed';
+    };
+
+/**
+ * 캐시된 초안이 아니라 서버의 최신 용어를 기준으로 저장 본문을 만든다.
+ *
+ * 서버의 용어 수정은 전체 교체(PUT)라서 낡은 캐시의 도메인·설명을 보내면 다른 사용자의 변경을 조용히 되돌린다.
+ * 그래서 도메인·설명은 최신 값을 쓰고, 점검 이후 물리명이 이미 바뀌었으면 저장하지 않는다.
+ *
+ * @param draft           점검 시점의 초안
+ * @param latest          서버에서 방금 읽은 최신 용어(없으면 undefined)
+ * @param newPhysicalName 입력한 새 물리명
+ * @returns 저장 본문 또는 중단 사유
+ */
+export function planTermFixSave(
+  draft: Pick<TermFixDraft, 'termId' | 'currentPhysicalName'>,
+  latest: (FixableTerm & { logicalName: string }) | undefined,
+  newPhysicalName: string,
+): TermFixSavePlan {
+  if (!latest || latest.id !== draft.termId) return { ok: false, reason: 'missing' };
+  if (latest.physicalName !== draft.currentPhysicalName) return { ok: false, reason: 'changed' };
+  return {
+    ok: true,
+    payload: {
+      logicalName: latest.logicalName,
+      physicalName: newPhysicalName.trim(),
+      domainId: latest.domainId ?? null,
+      description: latest.description ?? undefined,
+    },
+  };
+}

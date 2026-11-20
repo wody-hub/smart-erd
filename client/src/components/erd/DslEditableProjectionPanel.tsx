@@ -142,7 +142,8 @@ export default function DslEditableProjectionPanel({
     onRegisterTerm: setQuickTerm,
     onRegisterDomain: setQuickDomain,
     onShowLensDetail: setLensDetail,
-    onFixTerm: setFixIssue,
+    // 편집할 수 없는 사용자(읽기 전용·세션 준비 전)에게는 사전 수정을 제안하지 않는다.
+    onFixTerm: ready ? setFixIssue : undefined,
   });
   const lensSummary = useMemo(() => summarizeDictionaryLens(lens), [lens]);
   // 목록을 열었을 때만 용어 단위로 묶는다.
@@ -363,10 +364,14 @@ export default function DslEditableProjectionPanel({
         open={lensListOpen}
         onOpenChange={setLensListOpen}
         groups={lensGroups}
-        onFixTerm={(issue) => {
-          setLensListOpen(false);
-          setFixIssue(issue);
-        }}
+        onFixTerm={
+          ready
+            ? (issue) => {
+                setLensListOpen(false);
+                setFixIssue(issue);
+              }
+            : undefined
+        }
         onReveal={(issue) => editing.reveal(issue.tableId, issue.columnId)}
         onNavigateToTable={
           onNavigateToTable
@@ -427,19 +432,21 @@ export default function DslEditableProjectionPanel({
                 <li>{t('erd.dictionaryLens.detail.stepFix')}</li>
                 <li>{t('erd.dictionaryLens.detail.stepImpact')}</li>
               </ul>
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => {
-                    setFixIssue(lensDetail);
-                    setLensDetail(null);
-                  }}
-                  data-testid="dsl-dictionary-lens-detail-fix"
-                >
-                  {t('erd.dictionaryLens.detail.fix')}
-                </Button>
-              </div>
+              {ready && (
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setFixIssue(lensDetail);
+                      setLensDetail(null);
+                    }}
+                    data-testid="dsl-dictionary-lens-detail-fix"
+                  >
+                    {t('erd.dictionaryLens.detail.fix')}
+                  </Button>
+                </div>
+              )}
             </>
           )}
         </DialogContent>

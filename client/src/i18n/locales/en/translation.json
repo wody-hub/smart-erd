@@ -2470,6 +2470,10 @@
           "empty": "Enter a physical name.",
           "whitespace": "A physical name cannot contain spaces.",
           "same": "Same as the current physical name."
+        },
+        "conflict": {
+          "missing": "This term no longer exists in the dictionary, so nothing was saved. The dictionary was reloaded.",
+          "changed": "Another user already changed this term's physical name. Nothing was saved so a stale check cannot overwrite it; the dictionary was reloaded."
         }
       }
     },
