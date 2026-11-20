@@ -44,6 +44,8 @@ interface DictionaryLensListDialogProps {
   onReveal: (issue: DictionaryLensIssue) => boolean;
   /** ERD 캔버스에서 해당 테이블로 이동한다 */
   onNavigateToTable?: (issue: DictionaryLensIssue) => void;
+  /** 사전이 원인인 항목의 용어 물리명을 사전에서 고친다 */
+  onFixTerm?: (issue: DictionaryLensIssue) => void;
 }
 
 /**
@@ -77,6 +79,7 @@ export default function DictionaryLensListDialog({
   groups,
   onReveal,
   onNavigateToTable,
+  onFixTerm,
 }: DictionaryLensListDialogProps) {
   const { t } = useTranslation();
   /** 분류 필터 */
@@ -233,6 +236,20 @@ export default function DictionaryLensListDialog({
                       tables: group.tables.length,
                     })}
                   </span>
+                  {onFixTerm && group.category === 'dictionary' && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onFixTerm(group.issues[0])}
+                      aria-label={t('erd.dictionaryLens.list.fixTermFor', {
+                        logical: group.logicalName,
+                      })}
+                      data-testid="dsl-dictionary-lens-fix-term"
+                    >
+                      {t('erd.dictionaryLens.list.fixTerm')}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="sm"

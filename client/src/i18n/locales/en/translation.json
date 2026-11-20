@@ -2403,7 +2403,8 @@
         "name": "The physical name of column ‘{{logical}}’ differs from the dictionary. Current {{name}}, dictionary {{expected}}.",
         "type": "The type of column ‘{{logical}}’ differs from the dictionary. Current {{actual}}, dictionary {{expectedType}}.",
         "stepFix": "Clean up the physical name in Dictionary > Terms (or Words), one term at a time while checking the impact.",
-        "stepImpact": "Changing a term's physical name can rename the columns that use it, i.e. DB column names. Verify against the real DB before changing."
+        "stepImpact": "Changing a term's physical name can rename the columns that use it, i.e. DB column names. Verify against the real DB before changing.",
+        "fix": "Edit term in dictionary…"
       },
       "list": {
         "title": "Dictionary check list",
@@ -2444,14 +2445,39 @@
           "tables": "Tables"
         },
         "revealFailed": "Could not find that column line. The document may have changed.",
-        "toCodeFor": "Go to code for ‘{{logical}}’"
+        "toCodeFor": "Go to code for ‘{{logical}}’",
+        "fixTerm": "Fix term",
+        "fixTermFor": "Fix term ‘{{logical}}’"
       },
-      "openList": "Open the check list"
+      "openList": "Open the check list",
+      "fix": {
+        "title": "Edit term ‘{{logical}}’ in the dictionary",
+        "intro": "Only the term's physical name changes. Logical name, domain and description stay.",
+        "current": "Current term physical name",
+        "suggested": "Word composition",
+        "impact": "Impact in this document",
+        "impactValue": "{{count}} columns",
+        "input": "New physical name",
+        "notFound": "This term was not found in the dictionary. It may have changed; reopen the check list.",
+        "warning": "Saving changes the dictionary and automatically renames {{count}} columns in the open document. Real DB column names may change, and other documents using this dictionary are affected. This screen cannot undo the rename.",
+        "confirm": "I checked the impact and verified it against the real DB.",
+        "save": "Save to dictionary",
+        "cancel": "Cancel",
+        "saved": "Changed the physical name of ‘{{logical}}’ to {{physical}}. Document columns will update shortly.",
+        "failed": "Could not save the term.",
+        "notSuggested": "Differs from the word composition ({{suggested}}). The check will keep flagging it.",
+        "problem": {
+          "empty": "Enter a physical name.",
+          "whitespace": "A physical name cannot contain spaces.",
+          "same": "Same as the current physical name."
+        }
+      }
     },
     "quickFix": {
       "registerTerm": "Register term ‘{{name}}’…",
       "registerDomain": "Register domain ‘{{name}}’…",
-      "showDictionaryDetail": "Explain this dictionary check…"
+      "showDictionaryDetail": "Explain this dictionary check…",
+      "fixTerm": "Edit physical name of term ‘{{name}}’…"
     }
   },
   "dictionary": {

@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/dialog';
 import QuickTermDialog from '@/components/erd/QuickTermDialog';
 import DictionaryLensListDialog from '@/components/erd/DictionaryLensListDialog';
+import DictionaryLensTermFixDialog from '@/components/erd/DictionaryLensTermFixDialog';
 import { groupDictionaryLens } from '@/lib/dictionary-lens-groups';
 import { buildTableFocusRequest } from '@/lib/dsl-table-focus-request';
 import QuickDomainDialog from '@/components/erd/QuickDomainDialog';
@@ -126,6 +127,8 @@ export default function DslEditableProjectionPanel({
   const [lensDetail, setLensDetail] = useState<DictionaryLensIssue | null>(null);
   /** 사전 점검 목록 팝업 열림 여부. */
   const [lensListOpen, setLensListOpen] = useState(false);
+  /** 사전에서 용어 물리명을 고칠 항목(null이면 닫힘). */
+  const [fixIssue, setFixIssue] = useState<DictionaryLensIssue | null>(null);
   const editing = useDiagramCodeBlockEditing({
     accountId,
     diagramId,
@@ -139,6 +142,7 @@ export default function DslEditableProjectionPanel({
     onRegisterTerm: setQuickTerm,
     onRegisterDomain: setQuickDomain,
     onShowLensDetail: setLensDetail,
+    onFixTerm: setFixIssue,
   });
   const lensSummary = useMemo(() => summarizeDictionaryLens(lens), [lens]);
   // 목록을 열었을 때만 용어 단위로 묶는다.
@@ -359,6 +363,10 @@ export default function DslEditableProjectionPanel({
         open={lensListOpen}
         onOpenChange={setLensListOpen}
         groups={lensGroups}
+        onFixTerm={(issue) => {
+          setLensListOpen(false);
+          setFixIssue(issue);
+        }}
         onReveal={(issue) => editing.reveal(issue.tableId, issue.columnId)}
         onNavigateToTable={
           onNavigateToTable
@@ -375,6 +383,13 @@ export default function DslEditableProjectionPanel({
                 )
             : undefined
         }
+      />
+      <DictionaryLensTermFixDialog
+        key={
+          fixIssue ? `${fixIssue.logicalName}:${fixIssue.tableId}:${fixIssue.columnId}` : 'closed'
+        }
+        issue={fixIssue}
+        onClose={() => setFixIssue(null)}
       />
       <Dialog open={lensDetail !== null} onOpenChange={(open) => !open && setLensDetail(null)}>
         <DialogContent data-testid="dsl-dictionary-lens-detail">
@@ -407,10 +422,25 @@ export default function DslEditableProjectionPanel({
             </DialogDescription>
           </DialogHeader>
           {lensDetail?.cause === 'dictionary' && (
-            <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-              <li>{t('erd.dictionaryLens.detail.stepFix')}</li>
-              <li>{t('erd.dictionaryLens.detail.stepImpact')}</li>
-            </ul>
+            <>
+              <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                <li>{t('erd.dictionaryLens.detail.stepFix')}</li>
+                <li>{t('erd.dictionaryLens.detail.stepImpact')}</li>
+              </ul>
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setFixIssue(lensDetail);
+                    setLensDetail(null);
+                  }}
+                  data-testid="dsl-dictionary-lens-detail-fix"
+                >
+                  {t('erd.dictionaryLens.detail.fix')}
+                </Button>
+              </div>
+            </>
           )}
         </DialogContent>
       </Dialog>

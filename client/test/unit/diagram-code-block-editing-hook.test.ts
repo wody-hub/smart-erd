@@ -106,6 +106,7 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
   let focusCalls = 0;
   const registeredDomains: string[] = [];
   const lensDetails: DictionaryLensIssue[] = [];
+  const termFixes: DictionaryLensIssue[] = [];
   const commitCodeBlock = (commit: CodeBlockCommit) => {
     commits.push(commit);
     for (const patch of commit.patches) {
@@ -240,6 +241,9 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
     onShowLensDetail: (issue: DictionaryLensIssue) => {
       lensDetails.push(issue);
     },
+    onFixTerm: (issue: DictionaryLensIssue) => {
+      termFixes.push(issue);
+    },
   };
   let result = h.render(() => hook(input));
   h.runEffects();
@@ -367,6 +371,7 @@ async function mounted(size = 2, storage?: RecoveryStorage, options: { logical?:
     registeredTerms,
     registeredDomains,
     lensDetails,
+    termFixes,
     revealed,
     cursorMoves,
     focusCount: () => focusCalls,
@@ -776,12 +781,12 @@ test('hook: Quick Fix offers to register an unregistered name as a term and open
 });
 test('hook: Quick Fix commands are disposable and do not accumulate across mounts', async () => {
   const first = await mounted();
-  assert.equal(first.commandCount(), 3, 'term, domain and detail commands per mount');
+  assert.equal(first.commandCount(), 4, 'term, domain, detail and fix commands per mount');
   first.close();
   assert.equal(first.commandCount(), 0, 'unmount disposes the registered commands');
   const second = await mounted();
   try {
-    assert.equal(second.commandCount(), 3);
+    assert.equal(second.commandCount(), 4);
   } finally {
     second.close();
   }
@@ -810,11 +815,20 @@ test('hook: lens mismatch markers underline only the logical name and always off
     assert.equal(marker.startColumn, token.startColumn);
     assert.equal(marker.endColumn, token.endColumn, 'underline stops at the name token');
     const actions = h.quickFixes(h.lensMarkers());
-    assert.equal(actions.length, 1);
-    assert.match(actions[0].title, /erd\.quickFix\.showDictionaryDetail/);
-    h.runCommand(actions[0].command.id, actions[0].command.arguments[0] as never);
+    assert.equal(
+      actions.length,
+      2,
+      'dictionary-caused issues offer the term fix and the explanation',
+    );
+    const fix = actions.find((action) => action.title.includes('erd.quickFix.fixTerm'));
+    const detail = actions.find((action) => action.title.includes('showDictionaryDetail'));
+    assert.ok(fix && detail);
+    h.runCommand(detail.command.id, detail.command.arguments[0] as never);
     assert.equal(h.lensDetails.length, 1);
     assert.equal(h.lensDetails[0].logicalName, '값 a');
+    h.runCommand(fix.command.id, fix.command.arguments[0] as never);
+    assert.equal(h.termFixes.length, 1);
+    assert.equal(h.termFixes[0].logicalName, '값 a');
     assert.equal(h.commits.length, 0, 'the explanation never writes');
   } finally {
     h.close();

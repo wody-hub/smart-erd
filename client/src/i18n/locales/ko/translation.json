@@ -2401,7 +2401,8 @@
         "name": "컬럼 ‘{{logical}}’의 물리명이 사전과 다릅니다. 현재 {{name}}, 사전 기준 {{expected}}.",
         "type": "컬럼 ‘{{logical}}’의 타입이 사전과 다릅니다. 현재 {{actual}}, 사전 기준 {{expectedType}}.",
         "stepFix": "사전 > 용어(또는 단어)에서 물리명을 정리하세요. 한 번에 모두 고치지 말고 용어 단위로 영향을 확인하며 정리합니다.",
-        "stepImpact": "용어 물리명을 바꾸면 이 용어를 쓰는 컬럼의 이름, 곧 DB 컬럼명이 바뀔 수 있습니다. 실제 DB와 맞는지 확인한 뒤 변경하세요."
+        "stepImpact": "용어 물리명을 바꾸면 이 용어를 쓰는 컬럼의 이름, 곧 DB 컬럼명이 바뀔 수 있습니다. 실제 DB와 맞는지 확인한 뒤 변경하세요.",
+        "fix": "사전에서 용어 수정…"
       },
       "list": {
         "title": "사전 점검 목록",
@@ -2442,14 +2443,39 @@
           "tables": "테이블"
         },
         "revealFailed": "해당 컬럼 줄을 찾지 못했습니다. 문서가 바뀌었을 수 있습니다.",
-        "toCodeFor": "‘{{logical}}’ 코드로 이동"
+        "toCodeFor": "‘{{logical}}’ 코드로 이동",
+        "fixTerm": "용어 수정",
+        "fixTermFor": "‘{{logical}}’ 용어 수정"
       },
-      "openList": "점검 목록 열기"
+      "openList": "점검 목록 열기",
+      "fix": {
+        "title": "사전에서 용어 ‘{{logical}}’ 수정",
+        "intro": "용어의 물리명만 바꿉니다. 논리명·도메인·설명은 그대로입니다.",
+        "current": "현재 용어 물리명",
+        "suggested": "단어 조합 결과",
+        "impact": "이 문서의 영향",
+        "impactValue": "컬럼 {{count}}개",
+        "input": "새 물리명",
+        "notFound": "사전에서 이 용어를 찾지 못했습니다. 사전이 바뀌었을 수 있으니 점검 목록을 다시 열어 주세요.",
+        "warning": "저장하면 사전이 바뀌고, 열려 있는 문서의 컬럼 {{count}}개 이름이 자동으로 갱신됩니다. 실제 DB 컬럼명이 바뀔 수 있고, 이 사전을 쓰는 다른 문서에도 적용됩니다. 한 번 바뀐 이름은 이 화면에서 되돌릴 수 없습니다.",
+        "confirm": "영향을 확인했고 실제 DB와 맞는지 검토했습니다.",
+        "save": "사전에 저장",
+        "cancel": "취소",
+        "saved": "용어 ‘{{logical}}’의 물리명을 {{physical}}(으)로 바꿨습니다. 문서 컬럼이 곧 자동 갱신됩니다.",
+        "failed": "용어를 저장하지 못했습니다.",
+        "notSuggested": "단어 조합 결과({{suggested}})와 다릅니다. 저장해도 사전 점검에 계속 표시됩니다.",
+        "problem": {
+          "empty": "물리명을 입력하세요.",
+          "whitespace": "물리명에는 공백을 쓸 수 없습니다.",
+          "same": "현재 물리명과 같습니다."
+        }
+      }
     },
     "quickFix": {
       "registerTerm": "‘{{name}}’ 용어 등록…",
       "registerDomain": "‘{{name}}’ 도메인 등록…",
-      "showDictionaryDetail": "사전 점검 설명 보기…"
+      "showDictionaryDetail": "사전 점검 설명 보기…",
+      "fixTerm": "사전에서 용어 ‘{{name}}’ 물리명 수정…"
     }
   },
   "dictionary": {
