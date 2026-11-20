@@ -12,10 +12,12 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 
 /**
  * 단어 사전 엔티티.
@@ -48,6 +50,12 @@ public class Word extends BaseAuditEntity {
 
     @Column(length = 500)
     private String description;
+
+    /** 행 버전 (낙관적 잠금·편집 사전조건). 기존 행은 DB 기본값 0으로 채워진다. */
+    @Version
+    @ColumnDefault("0")
+    @Column(nullable = false)
+    private long version;
 
     @Builder
     public Word(String logicalName, String physicalName, Team team, DictionarySet dictionarySet, String description) {

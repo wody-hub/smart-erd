@@ -12,10 +12,12 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 
 /**
  * 도메인(데이터 타입 사전) 엔티티.
@@ -75,6 +77,12 @@ public class Domain extends BaseAuditEntity {
     /** 설명 (선택) — 최대 500자 */
     @Column(length = 500)
     private String description;
+
+    /** 행 버전 (낙관적 잠금·편집 사전조건). 기존 행은 DB 기본값 0으로 채워진다. */
+    @Version
+    @ColumnDefault("0")
+    @Column(nullable = false)
+    private long version;
 
     /**
      * 도메인 엔티티를 생성한다.

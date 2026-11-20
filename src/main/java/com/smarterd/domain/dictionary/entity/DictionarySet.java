@@ -16,6 +16,7 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 
 /**
  * 팀 내 사전 세트(용어/도메인 묶음) 엔티티.
@@ -42,6 +43,16 @@ public class DictionarySet extends BaseAuditEntity {
 
     @Column(nullable = false)
     private boolean isDefault;
+
+    /**
+     * 세트 내용 버전 (사전 스냅샷 revision).
+     *
+     * <p>용어·도메인·단어가 바뀔 때마다 원자 UPDATE({@code content_version + 1})로만 올린다. 엔티티 flush가
+     * 낡은 값을 덮어쓰지 않도록 insert/update 대상에서 제외한다. 기존 행은 DB 기본값 0으로 채워진다.</p>
+     */
+    @ColumnDefault("0")
+    @Column(nullable = false, insertable = false, updatable = false)
+    private long contentVersion;
 
     @Builder
     public DictionarySet(String name, String description, Team team, boolean isDefault) {
