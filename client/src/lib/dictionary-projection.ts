@@ -1,0 +1,261 @@
+import {
+  resolveLogicalName as resolveLogicalNameFromDictionary,
+  type LogicalNameResolution,
+} from './logical-name-resolution.js';
+import { buildWordMatchIndex } from './word-composition.js';
+import type { Domain, RetiredTerm, Term, Word } from '../types/dictionary.js';
+import type {
+  Column,
+  DictionaryLinkKind,
+  ProjectedColumn,
+  ProjectedTableData,
+  TableNodeData,
+} from '../types/erd.js';
+
+/**
+ * 읽기 시점 투영에 필요한 사전 조회 계약.
+ *
+ * `ErdDictionaryView`(서버 스냅샷·로컬 사전)가 구조적으로 만족한다.
+ */
+export interface DictionaryProjectionSource {
+  /** 활성 용어 id 조회 */
+  findTermById: (termId: number) => Term | undefined;
+  /** 폐기 용어 동결값 id 조회 */
+  findRetiredTermById: (termId: number) => RetiredTerm | undefined;
+  /** 도메인 id 조회 */
+  findDomainById: (domainId: number) => Domain | undefined;
+  /** 논리명 해석 (엄격 단어 조합 + 등록 용어) */
+  resolveLogicalName: (logicalName: string) => LogicalNameResolution;
+}
+
+/** 투영 입력을 만드는 사전 목록 */
+export interface DictionaryProjectionLists {
+  /** 활성 용어 */
+  terms: readonly Term[];
+  /** 도메인 */
+  domains: readonly Domain[];
+  /** 단어 */
+  words: readonly Word[];
+  /** 폐기 용어 동결값 */
+  retiredTerms: readonly RetiredTerm[];
+}
+
+/**
+ * 같은 논리명이 여러 번 나오면 ID가 가장 작은 항목을 남긴다 (목록 순서와 무관한 결정적 색인).
+ *
+ * @param items 대상 목록
+ * @returns 논리명 → 항목
+ */
+export function indexByLogicalName<T extends { id: number; logicalName: string }>(
+  items: readonly T[],
+): Map<string, T> {
+  const byName = new Map<string, T>();
+  for (const item of items) {
+    const current = byName.get(item.logicalName);
+    if (!current || item.id < current.id) {
+      byName.set(item.logicalName, item);
+    }
+  }
+  return byName;
+}
+
+/**
+ * 사전 목록에서 투영 입력을 만든다 (순수 함수, 논리명 해석은 호출 단위로 캐시).
+ *
+ * @param lists 용어·도메인·단어·폐기 용어 목록
+ * @returns 투영 입력
+ */
+export function createDictionaryProjectionSource(
+  lists: DictionaryProjectionLists,
+): DictionaryProjectionSource {
+  const termById = new Map(lists.terms.map((term) => [term.id, term]));
+  const retiredById = new Map(lists.retiredTerms.map((retired) => [retired.id, retired]));
+  const domainById = new Map(lists.domains.map((domain) => [domain.id, domain]));
+  const termByName = indexByLogicalName(lists.terms);
+  const wordMatchIndex = buildWordMatchIndex([...lists.words]);
+  const resolutionCache = new Map<string, LogicalNameResolution>();
+  return {
+    findTermById: (termId) => termById.get(termId),
+    findRetiredTermById: (termId) => retiredById.get(termId),
+    findDomainById: (domainId) => domainById.get(domainId),
+    resolveLogicalName: (logicalName) => {
+      const cached = resolutionCache.get(logicalName);
+      if (cached) return cached;
+      const resolved = resolveLogicalNameFromDictionary(logicalName, {
+        termByName,
+        domainById,
+        wordMatchIndex,
+      });
+      resolutionCache.set(logicalName, resolved);
+      return resolved;
+    },
+  };
+}
+
+/** 사전에서 정해진 컬럼 값 (용어 또는 폐기 동결값 기준) */
+interface TermDerivedValues {
+  /** 논리명 */
+  logicalName: string;
+  /** 물리명 */
+  name: string;
+  /** 용어 ID */
+  termId: number;
+  /** 도메인 ID (용어가 소유, 없으면 undefined) */
+  domainId: number | undefined;
+  /** 도메인 물리 타입 (없으면 undefined → 저장 타입 유지) */
+  physicalType: string | undefined;
+}
+
+/**
+ * 활성 용어의 파생값을 만든다. 도메인은 용어가 소유한다(결정 ②).
+ *
+ * @param term   활성 용어
+ * @param source 투영 입력
+ * @returns 파생값
+ */
+function deriveFromTerm(term: Term, source: DictionaryProjectionSource): TermDerivedValues {
+  const domain = term.domainId != null ? source.findDomainById(term.domainId) : undefined;
+  return {
+    logicalName: term.logicalName,
+    name: term.physicalName,
+    termId: term.id,
+    domainId: domain?.id,
+    physicalType: domain?.physicalType,
+  };
+}
+
+/**
+ * 폐기 용어의 동결값을 파생값으로 만든다(결정 ③).
+ *
+ * @param retired 폐기 용어 동결값
+ * @returns 파생값
+ */
+function deriveFromRetired(retired: RetiredTerm): TermDerivedValues {
+  return {
+    logicalName: retired.logicalName,
+    name: retired.physicalName,
+    termId: retired.id,
+    domainId: retired.domainId ?? undefined,
+    physicalType: retired.physicalType ?? undefined,
+  };
+}
+
+/** 연결 해석 결과 */
+interface LinkResolution {
+  /** 연결 종류 */
+  link: DictionaryLinkKind;
+  /** 파생값 (link가 none이면 undefined) */
+  derived?: TermDerivedValues;
+}
+
+/**
+ * 저장된 용어 참조와 논리명으로 연결을 해석한다.
+ *
+ * 순서: 명시 참조(활성 → 폐기 동결값) → 해제 표식이 없으면 논리명 자동 연결(엄격 조합 + 등록 용어).
+ * 참조가 활성·폐기 어디에도 없으면 참조가 없는 것과 같다.
+ *
+ * @param termId      저장된 용어 ID
+ * @param logicalName 저장된 논리명
+ * @param unlinked    사용자 연결 해제 표식
+ * @param source      투영 입력
+ * @returns 연결 해석 결과
+ */
+function resolveLink(
+  termId: number | undefined,
+  logicalName: string | undefined,
+  unlinked: boolean | undefined,
+  source: DictionaryProjectionSource,
+): LinkResolution {
+  if (termId != null) {
+    const term = source.findTermById(termId);
+    if (term) return { link: 'explicit', derived: deriveFromTerm(term, source) };
+    const retired = source.findRetiredTermById(termId);
+    if (retired) return { link: 'retired', derived: deriveFromRetired(retired) };
+  }
+  if (unlinked || !logicalName?.trim()) {
+    return { link: 'none' };
+  }
+  const resolution = source.resolveLogicalName(logicalName);
+  if (resolution.isRegisteredTerm && resolution.term) {
+    return { link: 'inferred', derived: deriveFromTerm(resolution.term, source) };
+  }
+  return { link: 'none' };
+}
+
+/**
+ * 저장 컬럼 하나를 화면용 컬럼으로 투영한다 (순수 함수, 입력 불변).
+ *
+ * - 연결(명시·폐기·자동): 논리명·물리명·termId·domainId는 사전 값, type은 용어 도메인 타입(없으면 저장값).
+ * - 비연결: 저장값. 명시 도메인이 사전에 있으면 type만 도메인 타입. 단어 조합만 맞는 경우 물리명은 덮어쓰지 않는다.
+ *
+ * @param column 저장 컬럼
+ * @param source 투영 입력
+ * @returns 화면용 컬럼
+ */
+export function projectColumn(column: Column, source: DictionaryProjectionSource): ProjectedColumn {
+  const { link, derived } = resolveLink(
+    column.termId,
+    column.logicalName,
+    column.termUnlinked,
+    source,
+  );
+  if (derived) {
+    return {
+      ...column,
+      logicalName: derived.logicalName,
+      name: derived.name,
+      termId: derived.termId,
+      domainId: derived.domainId,
+      type: derived.physicalType ?? column.type,
+      link,
+      retired: link === 'retired',
+    };
+  }
+  const domain = column.domainId != null ? source.findDomainById(column.domainId) : undefined;
+  return {
+    ...column,
+    termId: undefined,
+    domainId: domain?.id,
+    type: domain?.physicalType ?? column.type,
+    link: 'none',
+    retired: false,
+  };
+}
+
+/**
+ * 저장 테이블 데이터를 화면용으로 투영한다 (순수 함수, 입력 불변, 컬럼 순서 유지).
+ *
+ * @param data   저장 테이블 데이터
+ * @param source 투영 입력
+ * @returns 화면용 테이블 데이터
+ */
+export function projectTableData(
+  data: TableNodeData,
+  source: DictionaryProjectionSource,
+): ProjectedTableData {
+  const { link, derived } = resolveLink(
+    data.tableTermId,
+    data.logicalTableName,
+    data.tableTermUnlinked,
+    source,
+  );
+  const columns = data.columns.map((column) => projectColumn(column, source));
+  if (derived) {
+    return {
+      ...data,
+      label: derived.name,
+      logicalTableName: derived.logicalName,
+      tableTermId: derived.termId,
+      tableLink: link,
+      tableRetired: link === 'retired',
+      columns,
+    };
+  }
+  return {
+    ...data,
+    tableTermId: undefined,
+    tableLink: 'none',
+    tableRetired: false,
+    columns,
+  };
+}

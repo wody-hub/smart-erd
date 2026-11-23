@@ -24,6 +24,25 @@ export interface Column {
   termId?: number;
   /** 연결된 Domain ID — 데이터 사전 연동용 */
   domainId?: number;
+  /**
+   * 사용자가 "연결 해제"한 컬럼 표식. true이면 논리명이 용어와 같아도 읽을 때 자동 연결하지 않는다.
+   * termId가 있으면 무시된다(명시 연결이 우선).
+   */
+  termUnlinked?: boolean;
+}
+
+/** 사전 연결 해석 결과 (읽기 시점 투영) */
+export type DictionaryLinkKind = 'explicit' | 'inferred' | 'retired' | 'none';
+
+/**
+ * 읽기 시점 투영을 거친 화면용 컬럼. 사전 파생값(name·type·logicalName·termId·domainId)이 채워져 있다.
+ * 문서(Y.Doc)에 쓰면 안 된다.
+ */
+export interface ProjectedColumn extends Column {
+  /** 연결 해석 결과 */
+  link: DictionaryLinkKind;
+  /** 폐기(소프트 삭제)된 용어의 동결값을 쓰는지 */
+  retired: boolean;
 }
 
 /**
@@ -62,12 +81,26 @@ export interface TableNodeData extends Record<string, unknown> {
   logicalTableName?: string;
   /** 연결된 Term ID (Feature 1: 용어사전 연동) */
   tableTermId?: number;
+  /** 사용자가 테이블 용어 "연결 해제"한 표식 (true이면 논리명 자동 연결을 하지 않음) */
+  tableTermUnlinked?: boolean;
   /** 헤더 색상 프리셋 (Feature 4a: 테이블 색상) */
   headerColor?: TableHeaderColor;
   /** 테이블 단위 핸들 레이아웃 */
   handleLayout?: TableHandleLayout;
   /** 테이블 컬럼 목록 */
   columns: Column[];
+}
+
+/**
+ * 읽기 시점 투영을 거친 화면용 테이블 데이터. 문서(Y.Doc)에 쓰면 안 된다.
+ */
+export interface ProjectedTableData extends TableNodeData {
+  /** 테이블 용어 연결 해석 결과 */
+  tableLink: DictionaryLinkKind;
+  /** 테이블 용어가 폐기 용어 동결값인지 */
+  tableRetired: boolean;
+  /** 투영된 컬럼 목록 */
+  columns: ProjectedColumn[];
 }
 
 /**

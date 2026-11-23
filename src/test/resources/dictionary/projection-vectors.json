@@ -1,0 +1,3210 @@
+{
+  "schema": 1,
+  "description": "Read-time dictionary projection vectors shared by client (dictionary-projection-shared-vectors.test.ts) and server (P4). Expected objects are partial: only listed fields are compared; null means absent.",
+  "cases": [
+    {
+      "name": "explicit link follows term physical name and domain type change",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt",
+                "type": "VARCHAR(20)",
+                "logicalName": "등록 일시",
+                "termId": 20,
+                "domainId": 99,
+                "nullable": false
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt_v2",
+                "type": "TIMESTAMP",
+                "logicalName": "등록 일시",
+                "termId": 20,
+                "domainId": 11,
+                "link": "explicit",
+                "retired": false,
+                "nullable": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "explicit link follows term logical name rename",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt",
+                "type": "TIMESTAMP",
+                "logicalName": "등록 시각",
+                "termId": 20,
+                "domainId": 11
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt_v2",
+                "logicalName": "등록 일시",
+                "termId": 20,
+                "link": "explicit"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "term without domain keeps the stored type and owns domain as none",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "member_name",
+                "type": "VARCHAR(80)",
+                "logicalName": "회원 이름",
+                "termId": 22,
+                "domainId": 13
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "mbr_nm",
+                "type": "VARCHAR(80)",
+                "termId": 22,
+                "domainId": null,
+                "link": "explicit",
+                "retired": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "term owns the domain even when the column stored another domain",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "mbr_no",
+                "type": "VARCHAR(10)",
+                "logicalName": "회원 번호",
+                "termId": 21,
+                "domainId": 13
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "mbr_no",
+                "type": "BIGINT",
+                "domainId": 12,
+                "link": "explicit"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "retired term resolves to frozen values and is marked retired",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "deleted_at",
+                "type": "VARCHAR(255)",
+                "logicalName": "삭제일",
+                "termId": 40
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "del_dt",
+                "type": "TIMESTAMP",
+                "logicalName": "삭제 일시",
+                "termId": 40,
+                "domainId": 11,
+                "link": "retired",
+                "retired": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "retired term without frozen domain keeps the stored type",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "name_old",
+                "type": "CHAR(3)",
+                "logicalName": "옛 이름",
+                "termId": 41,
+                "domainId": 13
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "old_nm",
+                "type": "CHAR(3)",
+                "logicalName": "구 이름",
+                "termId": 41,
+                "domainId": null,
+                "link": "retired",
+                "retired": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing termId falls back to stored values without a link",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "legacy_col",
+                "type": "INT",
+                "logicalName": "옛 컬럼",
+                "termId": 999,
+                "domainId": 12
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "legacy_col",
+                "type": "BIGINT",
+                "logicalName": "옛 컬럼",
+                "termId": null,
+                "domainId": 12,
+                "link": "none",
+                "retired": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing termId whose logical name matches a term is inferred",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_date",
+                "type": "DATE",
+                "logicalName": "등록 일시",
+                "termId": 998
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt_v2",
+                "type": "TIMESTAMP",
+                "termId": 20,
+                "domainId": 11,
+                "link": "inferred"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "unlinked column whose logical name is a registered term is inferred (view only)",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_date",
+                "type": "DATE",
+                "logicalName": "등록 일시"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt_v2",
+                "type": "TIMESTAMP",
+                "logicalName": "등록 일시",
+                "termId": 20,
+                "domainId": 11,
+                "link": "inferred",
+                "retired": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "unlink marker suppresses inference and keeps stored values",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_date",
+                "type": "DATE",
+                "logicalName": "등록 일시",
+                "termUnlinked": true
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_date",
+                "type": "DATE",
+                "termId": null,
+                "domainId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "no inference target keeps stored values",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "memo",
+                "type": "TEXT",
+                "logicalName": "비고"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "memo",
+                "type": "TEXT",
+                "logicalName": "비고",
+                "termId": null,
+                "domainId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "word composition only match does not overwrite the physical name",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "member_reg",
+                "type": "VARCHAR(30)",
+                "logicalName": "회원 등록"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "member_reg",
+                "type": "VARCHAR(30)",
+                "termId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "single-word term is inferred",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "member",
+                "type": "VARCHAR(30)",
+                "logicalName": "회원"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "mbr",
+                "termId": 30,
+                "link": "inferred"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "unlinked column with explicit domain takes the domain type only",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "cust_no",
+                "type": "VARCHAR(10)",
+                "logicalName": "고객 번호",
+                "domainId": 12
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "cust_no",
+                "type": "BIGINT",
+                "logicalName": "고객 번호",
+                "termId": null,
+                "domainId": 12,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "explicit domain missing from the snapshot keeps the stored type",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "cust_no",
+                "type": "VARCHAR(10)",
+                "logicalName": "고객 번호",
+                "domainId": 77
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "type": "VARCHAR(10)",
+                "domainId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "leading and trailing NBSP are trimmed before inference",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "x",
+                "type": "DATE",
+                "logicalName": "\u00a0등록 일시\u00a0"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt_v2",
+                "logicalName": "등록 일시",
+                "termId": 20,
+                "link": "inferred"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ideographic space and BOM are trimmed before inference",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "x",
+                "type": "DATE",
+                "logicalName": "\u3000등록 일시\ufeff"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt_v2",
+                "termId": 20,
+                "link": "inferred"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "inner NBSP is not the term logical name",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "x",
+                "type": "DATE",
+                "logicalName": "등록\u00a0일시"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "x",
+                "type": "DATE",
+                "termId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "U+0085 is not whitespace for trimming",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "x",
+                "type": "DATE",
+                "logicalName": "등록 일시\u0085"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "x",
+                "termId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "table explicit link follows term",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "old_member",
+            "logicalTableName": "회원",
+            "tableTermId": 30,
+            "columns": []
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "mbr",
+            "logicalTableName": "회원",
+            "tableTermId": 30,
+            "link": "explicit",
+            "retired": false,
+            "columns": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "table logical name inference",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "member_tbl",
+            "logicalTableName": "회원",
+            "columns": []
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "mbr",
+            "logicalTableName": "회원",
+            "tableTermId": 30,
+            "link": "inferred",
+            "retired": false,
+            "columns": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "table unlink marker suppresses inference",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "member_tbl",
+            "logicalTableName": "회원",
+            "tableTermUnlinked": true,
+            "columns": []
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "member_tbl",
+            "logicalTableName": "회원",
+            "tableTermId": null,
+            "link": "none",
+            "columns": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "table retired term uses frozen values",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "x",
+            "logicalTableName": "y",
+            "tableTermId": 41,
+            "columns": []
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "old_nm",
+            "logicalTableName": "구 이름",
+            "tableTermId": 41,
+            "link": "retired",
+            "retired": true,
+            "columns": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "table word-only match keeps stored label",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "member_reg_tbl",
+            "logicalTableName": "회원 등록",
+            "columns": []
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "member_reg_tbl",
+            "tableTermId": null,
+            "link": "none",
+            "columns": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "non-dictionary column fields are preserved and order is kept",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t9",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c2",
+                "name": "b",
+                "type": "INT",
+                "pk": true,
+                "fk": true,
+                "autoIncrement": true,
+                "nullable": false
+              },
+              {
+                "id": "c1",
+                "name": "a",
+                "type": "INT",
+                "logicalName": "회원 번호",
+                "termId": 21
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "label": "t_two",
+            "columns": [
+              {
+                "id": "c3",
+                "name": "c",
+                "type": "INT"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t9",
+            "columns": [
+              {
+                "id": "c2",
+                "name": "b",
+                "pk": true,
+                "fk": true,
+                "autoIncrement": true,
+                "nullable": false,
+                "link": "none"
+              },
+              {
+                "id": "c1",
+                "name": "mbr_no",
+                "type": "BIGINT",
+                "link": "explicit"
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "label": "t_two",
+            "columns": [
+              {
+                "id": "c3",
+                "name": "c",
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty snapshot leaves stored values (no link)",
+      "snapshot": {
+        "setId": 7,
+        "version": 0,
+        "terms": [],
+        "domains": [],
+        "words": [],
+        "retiredTerms": []
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt",
+                "type": "TIMESTAMP",
+                "logicalName": "등록 일시",
+                "termId": 20,
+                "domainId": 11
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "reg_dt",
+                "type": "TIMESTAMP",
+                "termId": null,
+                "domainId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "registered term whose words do not compose is not inferred (strict policy)",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          },
+          {
+            "id": 23,
+            "logicalName": "가입 경로",
+            "physicalName": "join_path",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "t_member",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "route",
+                "type": "VARCHAR(20)",
+                "logicalName": "가입 경로"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "route",
+                "termId": null,
+                "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import {
   type LogicalNameResolution,
 } from '@/lib/logical-name-resolution';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
+import { indexByLogicalName } from '@/lib/dictionary-projection';
 import type { DictionarySnapshotState, Domain, RetiredTerm, Term, Word } from '@/types/dictionary';
 import type { Column } from '@/types/erd';
 
@@ -124,14 +125,9 @@ export function buildErdDictionaryView(
   for (const term of terms) {
     termMap.set(term.id, term);
   }
-  const termByNameMap = new Map<string, Term>();
-  for (const term of terms) {
-    termByNameMap.set(term.logicalName, term);
-  }
-  const domainByNameMap = new Map<string, Domain>();
-  for (const domain of domains) {
-    domainByNameMap.set(domain.logicalName, domain);
-  }
+  // 같은 논리명이 둘 이상이면 ID가 가장 작은 항목 (목록 순서와 무관 — 투영 결정성)
+  const termByNameMap = indexByLogicalName(terms);
+  const domainByNameMap = indexByLogicalName(domains);
   const wordMap = new Map<number, Word>();
   for (const word of words) {
     wordMap.set(word.id, word);
