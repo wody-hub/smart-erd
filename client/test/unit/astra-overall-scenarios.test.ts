@@ -174,7 +174,7 @@ test('§4-1: 사전 개명 후 FK 생성 → DDL·Excel 본문·검증 패널·D
   const { nodes, edges } = read(doc);
   const projected = projectNodesForOutput(nodes, project);
   // DDL
-  assert.deepEqual(findDdlNameCollisions(projected), []);
+  assert.deepEqual(findDdlNameCollisions(projected, 'postgresql'), []);
   const ddl = generateDdl(projected, edges, 'postgresql');
   assert.match(ddl, /CREATE TABLE "member"/);
   assert.match(ddl, /"member_id" BIGINT NOT NULL/, '부모 PK');

@@ -359,12 +359,25 @@ export function generateDdl(nodes: TableNode[], edges: ERDEdge[], dbms: DbmsType
   return statements.join('\n').trimEnd() + '\n';
 }
 
-/** DDL 물리명 충돌 (대소문자 무시) */
+/**
+ * 생성 DDL에서 두 식별자가 같은 객체를 가리키는지 비교하는 키.
+ * PostgreSQL·Oracle·ANSI는 생성기가 큰따옴표로 감싸므로 대소문자를 구분한다. MySQL(테이블 이름은 OS 설정에
+ * 따르므로 보수적으로)·SQL Server(기본 정렬)는 대소문자를 구분하지 않는다.
+ *
+ * @param name 식별자
+ * @param dbms 대상 DBMS
+ * @returns 비교 키
+ */
+export function ddlIdentifierKey(name: string, dbms: DbmsType): string {
+  return dbms === 'mysql' || dbms === 'sqlserver' ? name.toLowerCase() : name;
+}
+
+/** DDL 물리명 충돌 (방언의 식별자 비교 규칙) */
 export type DdlNameCollision =
   | {
       /** 테이블 물리명 충돌 */
       kind: 'table';
-      /** 충돌한 물리명 (소문자) */
+      /** 충돌한 물리명 (비교 키) */
       name: string;
       /** 충돌한 테이블 노드 ID (출현 순서) */
       nodeIds: string[];
@@ -372,7 +385,7 @@ export type DdlNameCollision =
   | {
       /** 같은 테이블 안 컬럼 물리명 충돌 */
       kind: 'column';
-      /** 충돌한 물리명 (소문자) */
+      /** 충돌한 물리명 (비교 키) */
       name: string;
       /** 테이블 노드 ID */
       nodeIds: string[];
@@ -386,12 +399,16 @@ export type DdlNameCollision =
  * 이름별 항목을 묶어 2개 이상인 묶음만 출현 순서대로 돌려준다.
  *
  * @param items 이름과 ID
- * @returns 소문자 이름과 ID 목록
+ * @param dbms  대상 DBMS (식별자 비교 규칙)
+ * @returns 비교 키와 ID 목록
  */
-function groupDuplicates(items: { name: string; id: string }[]): [string, string[]][] {
+function groupDuplicates(
+  items: { name: string; id: string }[],
+  dbms: DbmsType,
+): [string, string[]][] {
   const groups = new Map<string, string[]>();
   for (const { name, id } of items) {
-    const key = name.toLowerCase();
+    const key = ddlIdentifierKey(name, dbms);
     groups.set(key, [...(groups.get(key) ?? []), id]);
   }
   return [...groups].filter(([, ids]) => ids.length > 1);
@@ -402,14 +419,22 @@ function groupDuplicates(items: { name: string; id: string }[]): [string, string
  * 충돌이 있으면 화면과 같은 DDL을 만들 수 없으므로 내려받기 전에 대상을 보여 주고 막는다.
  *
  * @param nodes 출력용(투영) 테이블 노드
+ * @param dbms  대상 DBMS (식별자 비교 규칙)
  * @returns 충돌 목록 (없으면 빈 배열)
  */
-export function findDdlNameCollisions(nodes: readonly TableNode[]): DdlNameCollision[] {
-  const tables = groupDuplicates(nodes.map((node) => ({ name: node.data.label, id: node.id }))).map(
-    ([name, nodeIds]): DdlNameCollision => ({ kind: 'table', name, nodeIds }),
-  );
+export function findDdlNameCollisions(
+  nodes: readonly TableNode[],
+  dbms: DbmsType,
+): DdlNameCollision[] {
+  const tables = groupDuplicates(
+    nodes.map((node) => ({ name: node.data.label, id: node.id })),
+    dbms,
+  ).map(([name, nodeIds]): DdlNameCollision => ({ kind: 'table', name, nodeIds }));
   const columns = nodes.flatMap((node) =>
-    groupDuplicates(node.data.columns.map((column) => ({ name: column.name, id: column.id }))).map(
+    groupDuplicates(
+      node.data.columns.map((column) => ({ name: column.name, id: column.id })),
+      dbms,
+    ).map(
       ([name, columnIds]): DdlNameCollision => ({
         kind: 'column',
         name,

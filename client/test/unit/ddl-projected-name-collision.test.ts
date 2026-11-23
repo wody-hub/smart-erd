@@ -63,7 +63,7 @@ test('C1: 투영 물리명이 같은 두 테이블도 DDL에서 빠지지 않는
 
 test('C1: 투영 물리명 충돌 대상(테이블·컬럼)을 보고한다', () => {
   const projected = projectNodesForOutput(NODES, project);
-  assert.deepEqual(findDdlNameCollisions(projected), [
+  assert.deepEqual(findDdlNameCollisions(projected, 'mysql'), [
     { kind: 'table', name: 'member', nodeIds: ['n-old', 'n-member'] },
   ]);
   const withColumnClash: TableNode[] = [
@@ -78,16 +78,35 @@ test('C1: 투영 물리명 충돌 대상(테이블·컬럼)을 보고한다', ()
       },
     },
   ];
-  assert.deepEqual(findDdlNameCollisions(withColumnClash), [
+  assert.deepEqual(findDdlNameCollisions(withColumnClash, 'mysql'), [
     { kind: 'column', name: 'code', nodeIds: ['n-member'], table: 'member', columnIds: ['x', 'y'] },
   ]);
-  assert.deepEqual(findDdlNameCollisions([NODES[1]]), []);
+  assert.deepEqual(findDdlNameCollisions([NODES[1]], 'mysql'), []);
 });
 
 test('C1: DDL 내보내기 대화상자는 충돌이 있으면 대상을 표시하고 다운로드·복사를 막는다', async () => {
   const { readFileSync } = await import('node:fs');
   const source = readFileSync('src/components/erd/DdlExportDialog.tsx', 'utf8');
-  assert.match(source, /findDdlNameCollisions\(/);
+  assert.match(source, /findDdlNameCollisions\(nodes, dbms\)/);
   assert.match(source, /disabled=\{hasCollisions\}/);
   assert.match(source, /erd\.ddlExport\.nameCollision/);
+});
+
+test('C1 방언: 따옴표 식별자가 대소문자를 구분하는 방언(PostgreSQL 등)은 "Foo"·"foo"를 충돌로 보지 않는다', () => {
+  const caseNodes: TableNode[] = [
+    { id: 'u', type: 'table', position: { x: 0, y: 0 }, data: { label: 'Foo', columns: [] } },
+    { id: 'l', type: 'table', position: { x: 0, y: 0 }, data: { label: 'foo', columns: [] } },
+  ];
+  for (const dbms of ['postgresql', 'oracle', 'ansi'] as const) {
+    assert.deepEqual(findDdlNameCollisions(caseNodes, dbms), [], dbms);
+  }
+  // 대소문자를 구분하지 않는 기본 설정(MySQL 테이블·SQL Server 기본 정렬)은 충돌이다
+  for (const dbms of ['mysql', 'sqlserver'] as const) {
+    assert.equal(findDdlNameCollisions(caseNodes, dbms).length, 1, dbms);
+  }
+  // 완전히 같은 이름은 모든 방언에서 충돌이다
+  assert.equal(
+    findDdlNameCollisions(projectNodesForOutput(NODES, project), 'postgresql').length,
+    1,
+  );
 });

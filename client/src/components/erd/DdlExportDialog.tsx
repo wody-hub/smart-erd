@@ -65,7 +65,7 @@ export default function DdlExportDialog({ open, onOpenChange, diagramName }: Ddl
 
   const ddl = generateDdl(nodes, edges, dbms);
   /** 화면(투영) 물리명 충돌: DDL로 같은 스키마를 표현할 수 없어 복사·다운로드를 막는다 (C1·I4) */
-  const collisions = useMemo(() => findDdlNameCollisions(nodes), [nodes]);
+  const collisions = useMemo(() => findDdlNameCollisions(nodes, dbms), [dbms, nodes]);
   const hasCollisions = collisions.length > 0;
   /** 충돌 대상 표시 문자열 (테이블: 물리명, 컬럼: 테이블.컬럼) */
   const collisionTargets = collisions
