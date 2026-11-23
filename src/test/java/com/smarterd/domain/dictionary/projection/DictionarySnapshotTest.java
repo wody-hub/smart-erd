@@ -93,7 +93,9 @@ class DictionarySnapshotTest extends DictionaryIntegrationTestSupport {
             .andExpect(header().string(HttpHeaders.ETAG, current))
             .andExpect(content().string(""));
         mockMvc
-            .perform(as(seed.memberLogin(), get(snapshotPath(seed))).header(HttpHeaders.IF_NONE_MATCH, "W/" + current))
+            .perform(
+                as(seed.memberLogin(), get(snapshotPath(seed))).header(HttpHeaders.IF_NONE_MATCH, current.substring(2))
+            )
             .andExpect(status().isNotModified());
 
         wordService.updateWord(
@@ -205,14 +207,14 @@ class DictionarySnapshotTest extends DictionaryIntegrationTestSupport {
     }
 
     /**
-     * 기대 ETag.
+     * 기대 약한 ETag.
      *
      * @param setId   세트 ID
      * @param version 세트 버전
      * @return ETag (따옴표 포함)
      */
     private String etag(Long setId, Long version) {
-        return "\"" + setId + ":" + version + ":1\"";
+        return "W/\"" + setId + ":" + version + ":1\"";
     }
 
     /**

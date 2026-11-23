@@ -28,15 +28,18 @@ public record DictionarySnapshot(
     List<RetiredTermResult> retiredTerms
 ) {
     /**
-     * 조건부 조회용 ETag 값을 만든다 (따옴표 포함).
+     * 조건부 조회용 약한 ETag 값을 만든다 ({@code W/"setId:version:schema"}).
+     *
+     * <p>약한 ETag를 쓰는 이유: Tomcat은 강한 ETag가 있는 응답의 gzip 압축을 건너뛴다(압축하면 바이트가 달라지므로).
+     * 같은 버전이면 의미상 같은 스냅샷이라 약한 비교로 충분하다.</p>
      *
      * @param setId            사전 세트 ID
      * @param version          세트 내용 버전
      * @param projectionSchema 투영 스키마 버전
-     * @return ETag
+     * @return 약한 ETag
      */
     public static String etag(Long setId, long version, int projectionSchema) {
-        return "\"" + setId + ":" + version + ":" + projectionSchema + "\"";
+        return "W/\"" + setId + ":" + version + ":" + projectionSchema + "\"";
     }
 
     /**

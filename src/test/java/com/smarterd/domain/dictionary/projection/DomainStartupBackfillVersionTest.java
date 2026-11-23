@@ -59,7 +59,7 @@ class DomainStartupBackfillVersionTest extends DictionaryIntegrationTestSupport 
                     .header(HttpHeaders.IF_NONE_MATCH, oldEtag)
             )
             .andExpect(status().isOk())
-            .andExpect(header().string(HttpHeaders.ETAG, "\"" + seed.setId() + ":" + (before + 1) + ":1\""))
+            .andExpect(header().string(HttpHeaders.ETAG, "W/\"" + seed.setId() + ":" + (before + 1) + ":1\""))
             .andExpect(jsonPath("$.domains[0].dataType").value("VARCHAR"));
     }
 

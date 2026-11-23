@@ -51,7 +51,7 @@ public class DictionarySnapshotController {
     @Operation(
         summary = "사전 세트 스냅샷 조회",
         description = "세트 버전과 용어·도메인·단어·폐기 용어 전체를 한 DB 시점으로 반환한다. 페이지 없음. " +
-            "ETag \"{setId}:{version}:{projectionSchema}\", If-None-Match 일치 시 304. 팀 멤버만 가능."
+            "약한 ETag W/\"{setId}:{version}:{projectionSchema}\", If-None-Match 약한 비교 일치 시 304. 팀 멤버만 가능."
     )
     @ApiResponse(responseCode = "200", description = "조회 성공")
     @ApiResponse(responseCode = "304", description = "변경 없음 (If-None-Match 일치)", content = @Content)
@@ -89,22 +89,30 @@ public class DictionarySnapshotController {
     }
 
     /**
-     * If-None-Match 값 중 하나가 현재 ETag와 같은지 확인한다 (약한 비교).
+     * If-None-Match 값 중 하나가 현재 ETag와 약한 비교로 같은지 확인한다(RFC 9110: {@code W/} 접두사를 무시하고 비교).
      *
      * @param ifNoneMatch 요청 헤더 값
-     * @param current     현재 ETag
+     * @param current     현재 ETag (약한 ETag)
      * @return 일치하면 true
      */
     private static boolean matches(String ifNoneMatch, String current) {
+        final var currentOpaque = stripWeakPrefix(current);
         for (final var candidate : ifNoneMatch.split(",")) {
-            var tag = candidate.trim();
-            if (tag.startsWith(WEAK_ETAG_PREFIX)) {
-                tag = tag.substring(WEAK_ETAG_PREFIX.length());
-            }
-            if (ANY_ETAG.equals(tag) || current.equals(tag)) {
+            final var tag = stripWeakPrefix(candidate.trim());
+            if (ANY_ETAG.equals(tag) || currentOpaque.equals(tag)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 약한 ETag 접두사를 뗀다.
+     *
+     * @param tag ETag
+     * @return 따옴표 포함 opaque-tag
+     */
+    private static String stripWeakPrefix(String tag) {
+        return tag.startsWith(WEAK_ETAG_PREFIX) ? tag.substring(WEAK_ETAG_PREFIX.length()) : tag;
     }
 }
