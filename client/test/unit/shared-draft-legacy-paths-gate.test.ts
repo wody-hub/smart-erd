@@ -9,10 +9,12 @@ import * as Y from 'yjs';
 import {
   buildSharedDraftInputKey,
   decideSharedDraftWrite,
+  resolveRestoredTextKey,
 } from '../../src/lib/shared-draft-write-key.js';
 import {
   clearCodeModeSharedDraft,
   readCodeModeSharedDraftSnapshot,
+  readCodeModeSharedDraftText,
   writeCodeModeSharedDraftTextSnapshot,
 } from '../../src/lib/code-mode-shared-draft.js';
 import {
@@ -159,9 +161,12 @@ test('C2 잔여: 패널의 원문 재기록·레거시 승격이 사용자 입�
       promotion.indexOf('writeSharedSchemaDraftSnapshot('),
   );
   assert.equal(
-    (panel.match(/lastSharedDraftTextKeyRef\.current = lastSharedDraftWriteKeyRef\.current/g) ?? [])
-      .length,
-    3,
+    (
+      panel.match(
+        /lastSharedDraftTextKeyRef\.current = lastSharedDraftWriteKeyRef\.current|consumeRestoredTextKey\((legacySharedDraft\.text|nextText), lastSharedDraftWriteKeyRef\.current\)/g,
+      ) ?? []
+    ).length,
+    4,
     '공유 초안 복원 세 경로 모두 원문 예약도 소모한다',
   );
 });
@@ -213,4 +218,63 @@ test('규칙 D [R]: 패널은 승격으로 원문을 지운 뒤 원문 쓰기 �
     panel,
     /clearCodeModeSharedDraft\(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN\);\s*\/\/[^\n]*\n(\s*\/\/[^\n]*\n)*\s*lastSharedDraftTextKeyRef\.current = null;/,
   );
+});
+
+for (const order of ['promotion-first', 'restore-first'] as const) {
+  test(`리뷰 4 항목 1 (${order}): 늦게 받은 원문(구조 없음)이 승격돼도 저장 직전 콜백이 주석이 담긴 원문을 다시 기록한다`, () => {
+    const doc = new Y.Doc();
+    const withComment = `${TEXT}\n// 메모`;
+    writeCodeModeSharedDraftTextSnapshot(doc, withComment, 'r1', false, false, 'remote');
+    const key = buildSharedDraftInputKey(withComment, {
+      baselineRevision: 'r1',
+      positions: {},
+      confirmedBlank: false,
+    });
+    const state: GateState = { text: null, promotion: null };
+    const promote = () => {
+      const migrated = buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(
+        readCodeModeSharedDraftSnapshot(doc),
+        AFTER,
+      )!;
+      writeSharedSchemaDraftSnapshot(doc, migrated, 'draft');
+      clearCodeModeSharedDraft(doc, 'draft');
+      state.text = null; // 승격이 원문을 비우면 예약을 되살린다
+    };
+    /** 늦은 복원: 공유 원문이 지금 복원 원문과 같을 때만 저장됨으로 본다 */
+    const lateRestore = () => {
+      state.text = resolveRestoredTextKey(readCodeModeSharedDraftText(doc), withComment, key);
+    };
+    if (order === 'promotion-first') {
+      promote();
+      lateRestore();
+    } else {
+      lateRestore();
+      promote();
+    }
+    // 저장 직전 콜백
+    const gate = decideSharedDraftWrite({
+      inputKey: key,
+      lastConsumedInputKey: state.text,
+      parsePending: false,
+      snapshotReady: true,
+    });
+    if (gate.decision === 'write') {
+      writeCodeModeSharedDraftTextSnapshot(doc, withComment, 'r1', false, false, 'draft');
+    }
+    assert.equal(readCodeModeSharedDraftText(doc), withComment);
+    doc.destroy();
+  });
+}
+
+test('리뷰 4 항목 1·2: 패널은 원문 복원 키를 공유 원문 기준으로 정하고, 같은 원문이어도 최신 좌표는 전달한다', () => {
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  assert.equal(
+    (panel.match(/consumeRestoredTextKey\((legacySharedDraft\.text|nextText), /g) ?? []).length,
+    2,
+  );
+  assert.match(panel, /resolveRestoredTextKey\(readCodeModeSharedDraftText\(ydoc\), text, key\)/);
+  const late = panel.slice(panel.indexOf('늦게 도착한 공유 초안 (규칙 D'));
+  const branchStart = late.indexOf('if (currentText === nextText) {');
+  const equalBranch = late.slice(branchStart, late.indexOf('return;', branchStart));
+  assert.match(equalBranch, /onPreviewPositionOverridesChange\?\.\(restore\.positions\)/);
 });

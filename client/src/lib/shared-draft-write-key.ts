@@ -91,3 +91,20 @@ export function buildSharedDraftInputKey(
     isConfirmedBlank: blank && fields.confirmedBlank,
   });
 }
+
+/**
+ * 공유 초안 복원 뒤 원문의 "저장됨" 키를 정한다. 공유 원문(Y.Text)이 지금 복원한 원문과 같을 때만 저장된 것으로
+ * 본다. 승격이 원문을 이미 비웠다면(복원·승격 순서 무관) null을 돌려 다음 저장이 원문을 다시 기록하게 한다(주석 보존).
+ *
+ * @param liveText     지금 공유 원문
+ * @param restoredText 복원한 원문
+ * @param key          복원 입력 키
+ * @returns 소모할 원문 키 (다시 기록해야 하면 null)
+ */
+export function resolveRestoredTextKey(
+  liveText: string,
+  restoredText: string,
+  key: string | null,
+): string | null {
+  return liveText === restoredText ? key : null;
+}

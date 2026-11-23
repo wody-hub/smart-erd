@@ -39,7 +39,11 @@ import { projectNodesForOutput } from '@/lib/dictionary-projection';
 import { planParsedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
-import { buildSharedDraftInputKey, decideSharedDraftWrite } from '@/lib/shared-draft-write-key';
+import {
+  buildSharedDraftInputKey,
+  decideSharedDraftWrite,
+  resolveRestoredTextKey,
+} from '@/lib/shared-draft-write-key';
 import { generateDslFromSharedSchemaDraftSnapshot } from '@/lib/shared-draft-dsl-restore';
 import { resolveSharedDraftRestore } from '@/lib/shared-draft-restore-source';
 import {
@@ -61,6 +65,7 @@ import {
   clearCodeModeSharedDraft,
   getCodeModeSharedDraftMap,
   readCodeModeSharedDraftSnapshot,
+  readCodeModeSharedDraftText,
   writeCodeModeSharedDraftTextSnapshot,
   type CodeModeSharedDraftSnapshot,
 } from '@/lib/code-mode-shared-draft';
@@ -826,6 +831,22 @@ export default function DslCodeEditorPanel({
     previewPositionOverrides,
     readCurrentDslText,
   ]);
+
+  /**
+   * 복원한 원문의 "저장됨" 키를 기록한다. 공유 원문(Y.Text)이 지금 그 원문과 같을 때만 저장된 것으로 본다.
+   * 승격이 원문을 이미 비웠다면(복원·승격 순서 무관) 예약을 남겨 다음 저장이 원문을 다시 기록한다 — 주석 보존(dev).
+   *
+   * @param text 복원한 원문
+   * @param key  복원 입력 키
+   */
+  const consumeRestoredTextKey = useCallback(
+    (text: string, key: string | null) => {
+      lastSharedDraftTextKeyRef.current = ydoc
+        ? resolveRestoredTextKey(readCodeModeSharedDraftText(ydoc), text, key)
+        : null;
+    },
+    [ydoc],
+  );
 
   /**
    * 현재 편집기 입력의 사용자 입력 키를 만든다 (공유 초안 쓰기 예약 판정용, C2).
@@ -1705,7 +1726,7 @@ export default function DslCodeEditorPanel({
         positions: restorePositions,
         confirmedBlank: confirmedBlankDraftRef.current,
       });
-      lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
+      consumeRestoredTextKey(legacySharedDraft.text, lastSharedDraftWriteKeyRef.current);
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1774,6 +1795,7 @@ export default function DslCodeEditorPanel({
     setDraftHydrated(true);
   }, [
     buildCurrentPersistedRevisionHash,
+    consumeRestoredTextKey,
     draftHydrated,
     draftScope,
     draftFallbackHydrationReady,
@@ -1917,6 +1939,13 @@ export default function DslCodeEditorPanel({
     const nextText =
       restore.source === 'text' ? restore.text : generateDslFromSharedSchemaDraft(restore.snapshot);
     if (currentText === nextText) {
+      // 원문 판정과 좌표 복원을 분리한다: 원문이 지금 텍스트와 같아도 좌표는 dev처럼 최신 초안 기준으로 전달한다.
+      draftHydrationSourceRef.current = 'shared';
+      generatedFallbackTextRef.current = null;
+      structureHydratedTextRef.current = null;
+      if (Object.keys(restore.positions).length > 0) {
+        onPreviewPositionOverridesChange?.(restore.positions);
+      }
       return;
     }
     const baselineRevision =
@@ -1955,10 +1984,15 @@ export default function DslCodeEditorPanel({
       positions: restore.positions,
       confirmedBlank: confirmedBlankDraftRef.current,
     });
-    lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
+    if (restore.source === 'text') {
+      consumeRestoredTextKey(nextText, lastSharedDraftWriteKeyRef.current);
+    } else {
+      lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
+    }
     syncCodeChange(nextText);
   }, [
     codeModeSharedDraftBootstrap,
+    consumeRestoredTextKey,
     draftHydrated,
     onPreviewPositionOverridesChange,
     persistDraft,
