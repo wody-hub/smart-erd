@@ -10,6 +10,7 @@ import type {
   ProjectedBrand,
   ProjectedColumn,
   ProjectedTableData,
+  ReadableColumn,
   TableNodeData,
 } from '../types/erd.js';
 
@@ -387,4 +388,18 @@ export function projectNodesForOutput<TNode extends { data: TableNodeData }>(
  */
 function withoutUndefined<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
+}
+
+/**
+ * 읽기 전용 컬럼에 표시할 사전 연결 배지를 결정한다. 캔버스와 미리보기가 같은 규칙을 사용한다.
+ *
+ * @param column 저장 또는 투영 컬럼
+ * @returns 자동 연결 또는 폐기 배지 종류
+ */
+export function getColumnDictionaryLinkBadge(
+  column: ReadableColumn,
+): 'retired' | 'inferred' | undefined {
+  if (!('link' in column)) return undefined;
+  if (column.link === 'retired' || column.link === 'inferred') return column.link;
+  return undefined;
 }

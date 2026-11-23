@@ -209,7 +209,7 @@ function createApplyHarness(isDictionaryComplete: boolean | undefined) {
 /** 적용 경로의 비동기 처리를 끝까지 흘려보낸다. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-test('대조군: 용어 조회만 실패한 사전으로 파싱한 DSL을 적용하면 termId는 보존되지만 domainId·타입이 바뀐다', async () => {
+test('대조군: 적용 게이트를 우회해도 DSL에 명시하지 않은 도메인·타입은 저장값을 보존한다', async () => {
   const { doc, calls, result, parsed } = createApplyHarness(true);
   // 단어로 물리명은 같게 나오지만 용어 연결은 사라진 파싱 결과다.
   assert.equal(parsed.result.tables[0]?.columns[0]?.name, 'user_id');
@@ -218,8 +218,8 @@ test('대조군: 용어 조회만 실패한 사전으로 파싱한 DSL을 적용
   assert.equal(calls.diff, 1);
   const column = userIdColumn(doc);
   assert.equal(column.get('termId'), 3, '저장 참조는 적용 직전 조정이 잇는다(I2)');
-  assert.equal(column.get('domainId'), undefined, '비연결로 보인 컬럼의 도메인은 텍스트 값');
-  assert.notEqual(column.get('type'), 'BIGINT');
+  assert.equal(column.get('domainId'), 9, '미명시 도메인은 저장값 유지');
+  assert.equal(column.get('type'), 'BIGINT', '파서 기본 타입은 저장하지 않는다');
 });
 
 test('사전이 불완전하면 수동 적용 버튼이 비활성화되고 실행해도 문서를 바꾸지 않는다', async () => {

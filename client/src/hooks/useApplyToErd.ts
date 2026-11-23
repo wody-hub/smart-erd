@@ -1,7 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import {
   reconcileParsedDictionaryState,
-  type DictionaryReconcileOptions,
   type ProjectTableFn,
 } from '@/lib/dsl-dictionary-ownership';
 import { useTranslation } from 'react-i18next';
@@ -65,8 +64,6 @@ interface UseApplyToErdOptions {
   dictionaryProjection: {
     /** 현재 사전으로 저장 테이블을 투영하는 함수 */
     projectTable: ProjectTableFn;
-    /** 타입 덮어쓰기 처리 (기본 reject; SQL DDL은 ignore) */
-    typeOverrides?: DictionaryReconcileOptions['typeOverrides'];
   };
   /** 수동 ERD 적용 직전 실행할 사전 검증 */
   beforeManualApply?: () => boolean;
@@ -401,12 +398,35 @@ export function useApplyToErd({
   /** Apply 버튼 활성화 여부 */
   const canApply = canEdit && hasApplicableParseResult && !parsing && isDictionaryComplete;
   /** 교체 확인 다이얼로그 설명 문구 */
-  const confirmDescription = isLargeDiagram
-    ? t('erd.codeEditor.confirmDescriptionLarge', {
-        count: projectedNodeCount,
-        threshold: syncPolicy.largeDiagramThreshold,
-      })
-    : t('erd.codeEditor.confirmDescription');
+  const confirmDescription = useMemo(() => {
+    const description = isLargeDiagram
+      ? t('erd.codeEditor.confirmDescriptionLarge', {
+          count: projectedNodeCount,
+          threshold: syncPolicy.largeDiagramThreshold,
+        })
+      : t('erd.codeEditor.confirmDescription');
+
+    if (!confirmOpen || !parseResult) return description;
+    const { lostState } = reconcileParsedDictionaryState(
+      parseResult,
+      diagramErdApplyRuntime.currentNodes,
+      dictionaryProjection.projectTable,
+    );
+    return [
+      description,
+      t('erd.codeEditor.confirmLostDictionaryState', { ...lostState }),
+      t('erd.codeEditor.confirmMatchByOrder'),
+    ].join(' ');
+  }, [
+    confirmOpen,
+    diagramErdApplyRuntime.currentNodes,
+    dictionaryProjection.projectTable,
+    isLargeDiagram,
+    parseResult,
+    projectedNodeCount,
+    syncPolicy.largeDiagramThreshold,
+    t,
+  ]);
 
   /**
    * 파싱 결과를 ERD에 반영한다.
@@ -444,16 +464,19 @@ export function useApplyToErd({
         parseResult,
         beforeNodes,
         dictionaryProjection.projectTable,
-        { typeOverrides: dictionaryProjection.typeOverrides },
       );
       if (violation) {
         if (source === 'manual') {
-          const args = { table: violation.table, column: violation.column ?? '' };
-          toast.error(
-            violation.reason === 'duplicate-name'
-              ? t('erd.codeEditor.duplicatePhysicalNameApply', args)
-              : t('erd.codeEditor.termOwnsDomainApply', args),
-          );
+          const { table, column } = violation;
+          if (violation.reason === 'duplicate-name') {
+            toast.error(
+              column
+                ? t('erd.codeEditor.duplicatePhysicalNameApply', { table, column })
+                : t('erd.codeEditor.duplicateTablePhysicalNameApply', { table }),
+            );
+          } else {
+            toast.error(t('erd.codeEditor.dictionaryFieldLockedApply', { table, column }));
+          }
         }
         return false;
       }

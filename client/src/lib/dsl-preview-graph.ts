@@ -407,10 +407,12 @@ function resolvePreviewLayoutSourceByNames(
  *
  * @param tableName 테이블 물리명
  * @param columnName 컬럼 물리명
+ * @param ordinal 같은 물리명 내 출현 순번 (0부터)
  * @returns stable preview 컬럼 ID
  */
-function buildPreviewColumnId(tableName: string, columnName: string): string {
-  return `preview-col:${encodeURIComponent(tableName)}:${encodeURIComponent(columnName)}`;
+function buildPreviewColumnId(tableName: string, columnName: string, ordinal: number): string {
+  const base = `preview-col:${encodeURIComponent(tableName)}:${encodeURIComponent(columnName)}`;
+  return ordinal === 0 ? base : `${base}:${ordinal}`;
 }
 
 /**
@@ -447,6 +449,7 @@ function buildPreviewNodes(
   return tables.map((table) => {
     const layoutSource = resolvePreviewLayoutSource(table, sourceMaps);
     const nodeHeight = calculatePreviewNodeHeight(table.columns.length);
+    const columnOrdinals = new Map<string, number>();
 
     return {
       id: buildPreviewTableNodeId(table.name),
@@ -458,20 +461,26 @@ function buildPreviewNodes(
         label: table.name,
         logicalTableName: table.logicalTableName || table.comment,
         tableTermId: table.tableTermId,
+        tableTermUnlinked: table.tableTermUnlinked,
         headerColor: layoutSource?.headerColor,
         handleLayout: layoutSource?.handleLayout ?? 'split',
-        columns: table.columns.map((column) => ({
-          id: buildPreviewColumnId(table.name, column.name),
-          name: column.name,
-          type: column.type,
-          pk: column.pk || undefined,
-          fk: fkColumnIndex.get(table.name)?.has(column.name) || undefined,
-          autoIncrement: column.autoIncrement || undefined,
-          nullable: column.nullable,
-          logicalName: column.logicalName || column.comment,
-          termId: column.termId,
-          domainId: column.domainId,
-        })),
+        columns: table.columns.map((column) => {
+          const ordinal = columnOrdinals.get(column.name) ?? 0;
+          columnOrdinals.set(column.name, ordinal + 1);
+          return {
+            id: buildPreviewColumnId(table.name, column.name, ordinal),
+            name: column.name,
+            type: column.type,
+            pk: column.pk || undefined,
+            fk: fkColumnIndex.get(table.name)?.has(column.name) || undefined,
+            autoIncrement: column.autoIncrement || undefined,
+            nullable: column.nullable,
+            logicalName: column.logicalName || column.comment,
+            termId: column.termId,
+            termUnlinked: column.termUnlinked,
+            domainId: column.domainId,
+          };
+        }),
       },
     };
   });

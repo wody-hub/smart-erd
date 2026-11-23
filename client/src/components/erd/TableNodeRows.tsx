@@ -1,5 +1,5 @@
 import { CSS } from '@dnd-kit/utilities';
-import type { DictionaryLinkBadgeKind } from './DictionaryLinkBadge';
+import { getColumnDictionaryLinkBadge } from '@/lib/dictionary-projection';
 import { DndContext, closestCenter, type DragEndEvent, type SensorDescriptor } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { GripVertical } from 'lucide-react';
@@ -112,18 +112,6 @@ interface TableNodeEditableRowsProps {
   onPinColumn: (colId: string) => 'applied' | 'rejected' | void;
   /** ERD 카드 변형 (`ie`이면 PK 블록을 구분해 표시) */
   variant?: ErdCardVariant;
-}
-
-/**
- * 화면용 컬럼의 사전 연결 배지 종류를 고른다.
- *
- * @param column 화면 컬럼 (투영값이면 link를 가진다)
- * @returns 배지 종류 (없으면 undefined)
- */
-function linkBadgeOf(column: ReadableColumn): DictionaryLinkBadgeKind | undefined {
-  if (!('link' in column)) return undefined;
-  if (column.link === 'retired') return 'retired';
-  return column.link === 'inferred' ? 'inferred' : undefined;
 }
 
 export function TableNodeEditableRows({
@@ -260,7 +248,7 @@ export function TableNodeStaticRows({
           <StaticColumnRow
             key={column.id}
             col={column}
-            linkBadge={linkBadgeOf(column)}
+            linkBadge={getColumnDictionaryLinkBadge(column)}
             nodeId={nodeId}
             showTargetHandles={handleState.target}
             showSourceHandles={handleState.source}

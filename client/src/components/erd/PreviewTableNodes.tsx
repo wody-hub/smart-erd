@@ -3,13 +3,17 @@ import { type NodeProps, type NodeTypes } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useErdDictionary } from './ErdDictionaryContext';
 import { useDictionaryProjection } from './useDictionaryProjection';
-import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { getColumnDictionaryLinkBadge } from '@/lib/dictionary-projection';
 import type { DslPreviewNode } from '@/lib/dsl-preview-graph';
 import { type WarningValidationStatus } from '@/hooks/useColumnValidation';
 import TableNodeHeader from './TableNodeHeader';
 import StaticColumnRow from './StaticColumnRow';
 import { useDiagramCodeNavigation } from './DiagramCodeNavigationContext';
-import type { TableNode as PersistedTableNode } from '@/types/erd';
+import type {
+  ProjectedTableData,
+  ReadableColumn,
+  TableNode as PersistedTableNode,
+} from '@/types/erd';
 import { getColumnHandlePlacements } from './columnHandleLayout';
 import { useConnectedColumnDirections } from './ConnectedColumnIdsContext';
 import {
@@ -21,6 +25,11 @@ import { useTableColumnRenderModel } from './useTableColumnRenderModel';
 import { useErdCardVariant } from '@/hooks/useErdCardVariant';
 import { TABLE_COLORS, normalizeTableHeaderColor } from '@/lib/table-colors';
 import { cn } from '@/lib/utils';
+
+/** 읽기 전용 렌더링에서 쓰는 저장·투영 미리보기 노드 */
+type PreviewRenderNode = Omit<DslPreviewNode, 'data'> & {
+  data: DslPreviewNode['data'] | ProjectedTableData;
+};
 
 /**
  * preview 테이블 외곽을 렌더한다.
@@ -35,7 +44,7 @@ function PreviewTableNodeFrame({
   children,
   ghost = false,
 }: {
-  node: DslPreviewNode;
+  node: PreviewRenderNode;
   children: ReactNode;
   ghost?: boolean;
 }) {
@@ -81,6 +90,8 @@ function PreviewTableNodeFrame({
         label={node.data.label}
         logicalTableName={node.data.logicalTableName}
         tableTermId={node.data.tableTermId}
+        retired={node.data.tableRetired === true}
+        inferred={node.data.tableLink === 'inferred'}
         headerColor={node.data.headerColor}
         handleLayout={node.data.handleLayout}
         isEditing={false}
@@ -112,7 +123,7 @@ function PreviewTableRows({
   compactModeOverride,
   ghost = false,
 }: {
-  node: DslPreviewNode;
+  node: PreviewRenderNode;
   compactModeOverride?: CompactTableRenderingMode;
   ghost?: boolean;
 }) {
@@ -140,7 +151,7 @@ function PreviewTableRows({
     validationWarningTextByStatus,
     visibleColumns,
     hiddenUnconnectedColumnCount,
-  } = useTableColumnRenderModel({
+  } = useTableColumnRenderModel<ReadableColumn>({
     columns: node.data.columns,
     t,
     resolveLogicalName,
@@ -160,6 +171,7 @@ function PreviewTableRows({
           <StaticColumnRow
             key={column.id}
             col={column}
+            linkBadge={getColumnDictionaryLinkBadge(column)}
             nodeId={node.id}
             showSourceHandles={connectedColumnDirections.get(column.id)?.source ?? false}
             showTargetHandles={connectedColumnDirections.get(column.id)?.target ?? false}
@@ -221,10 +233,7 @@ function PreviewTableRows({
 function PreviewTableNode(props: NodeProps<DslPreviewNode>) {
   // 미리보기도 캔버스·DDL·Excel과 같은 사전 투영값으로 그린다 (I4).
   const { projectTable } = useDictionaryProjection();
-  const data = useMemo(
-    () => projectNodesForOutput([{ data: props.data }], projectTable)[0].data,
-    [props.data, projectTable],
-  );
+  const data = useMemo(() => projectTable(props.data), [props.data, projectTable]);
   const node = {
     id: props.id,
     type: 'previewTable' as const,
@@ -270,25 +279,7 @@ function PreviewGhostTableNode(props: NodeProps<DslPreviewNode>) {
  * @returns preview-safe fallback 노드
  */
 function PreviewPersistedTableFallbackNode(props: NodeProps<PersistedTableNode>) {
-  const node: DslPreviewNode = {
-    id: props.id,
-    type: 'previewTable',
-    position: { x: props.positionAbsoluteX, y: props.positionAbsoluteY },
-    data: {
-      label: props.data.label,
-      logicalTableName: props.data.logicalTableName,
-      tableTermId: props.data.tableTermId,
-      headerColor: props.data.headerColor,
-      handleLayout: props.data.handleLayout,
-      columns: props.data.columns,
-    },
-  };
-
-  return (
-    <PreviewTableNodeFrame node={node}>
-      <PreviewTableRows node={node} />
-    </PreviewTableNodeFrame>
-  );
+  return <PreviewTableNode {...props} type="previewTable" />;
 }
 
 /** persisted/preview canvas 공통 preview node types */
