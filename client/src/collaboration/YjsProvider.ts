@@ -1142,4 +1142,13 @@ export class YjsProvider {
   isSynced(): boolean {
     return this.synced;
   }
+
+  /**
+   * 소켓이 실제로 열려 있는지 (CLOSING 포함 종료 중이면 false). 명령 직전 준비 판정에 쓴다.
+   *
+   * @returns OPEN이면 true
+   */
+  isSocketOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
 }

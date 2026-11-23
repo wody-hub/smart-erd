@@ -20,10 +20,16 @@ export function isDiagramDocumentReady(state: {
   hydrated: boolean;
   synced: boolean;
   connectionStatus: string;
+  /** 실제 소켓이 OPEN인지 (CLOSING~onclose 사이 명령 차단; 모르면 생략) */
+  socketOpen?: boolean;
 }): boolean {
   return (
     state.canEdit &&
-    (state.localOnly || (state.hydrated && state.synced && state.connectionStatus === 'connected'))
+    (state.localOnly ||
+      (state.hydrated &&
+        state.synced &&
+        state.connectionStatus === 'connected' &&
+        state.socketOpen !== false))
   );
 }
 

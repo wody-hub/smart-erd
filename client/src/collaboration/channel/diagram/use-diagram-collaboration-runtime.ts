@@ -81,6 +81,8 @@ export function useDiagramCollaborationRuntime(
   const previewRef = useRef<boolean | null>(null);
   const permissionRef = useRef(canEdit);
   permissionRef.current = canEdit;
+  /** 현재 provider (소켓 OPEN 판정용 — CLOSING~onclose 사이 명령을 막는다) */
+  const activeProviderRef = useRef<{ isSocketOpen?: () => boolean } | null>(null);
   const isCommandReady = () =>
     isDiagramDocumentReady({
       localOnly: false,
@@ -88,6 +90,7 @@ export function useDiagramCollaborationRuntime(
       hydrated: !(previewRef.current ?? previewEnabled),
       synced: initializationRef.current.complete,
       connectionStatus: useCollaborationStore.getState().connectionStatus,
+      socketOpen: activeProviderRef.current?.isSocketOpen?.(),
     });
   const initYDoc = useCanvasStore((s) => s.initYDoc);
   const destroyYDoc = useCanvasStore((s) => s.destroyYDoc);
@@ -253,11 +256,13 @@ export function useDiagramCollaborationRuntime(
             if (providerGenerationRef.current !== providerGeneration) return;
             initializationRef.current.complete = false;
             previewRef.current = previewEnabled;
+            activeProviderRef.current = provider as { isSocketOpen?: () => boolean };
             setInitializationComplete(false);
             onProviderReady(provider);
           },
           onProviderDisposed: () => {
             if (providerGenerationRef.current !== providerGeneration) return;
+            activeProviderRef.current = null;
             initializationRef.current.complete = false;
             previewRef.current = true;
             setInitializationComplete(false);
