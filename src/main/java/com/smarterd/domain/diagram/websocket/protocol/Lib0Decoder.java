@@ -21,8 +21,6 @@ final class Lib0Decoder {
 
     private final byte[] bytes;
     private int position;
-    private boolean lastStringStartsWithReplacement;
-    private boolean lastStringEndsWithReplacement;
 
     /**
      * @param bytes 읽을 바이트
@@ -112,37 +110,6 @@ final class Lib0Decoder {
         } catch (CharacterCodingException e) {
             throw new MalformedYjsUpdateException("invalid UTF-8 string");
         }
-    }
-
-    /**
-     * ContentString을 읽어 UTF-16 코드 유닛 수(Yjs의 {@code string.length}, 즉 struct 길이)를 돌려준다.
-     * 경계가 U+FFFD인지도 기록한다({@link #lastStringStartsWithReplacement()}, {@link #lastStringEndsWithReplacement()}).
-     *
-     * @return UTF-16 코드 유닛 수
-     */
-    int readVarStringUtf16Length() {
-        final var text = readVarString();
-        lastStringStartsWithReplacement = !text.isEmpty() && text.charAt(0) == REPLACEMENT_CHARACTER;
-        lastStringEndsWithReplacement = !text.isEmpty() && text.charAt(text.length() - 1) == REPLACEMENT_CHARACTER;
-        return text.length();
-    }
-
-    /**
-     * 마지막으로 읽은 ContentString이 U+FFFD로 시작하는지.
-     *
-     * @return 시작하면 true
-     */
-    boolean lastStringStartsWithReplacement() {
-        return lastStringStartsWithReplacement;
-    }
-
-    /**
-     * 마지막으로 읽은 ContentString이 U+FFFD로 끝나는지.
-     *
-     * @return 끝나면 true
-     */
-    boolean lastStringEndsWithReplacement() {
-        return lastStringEndsWithReplacement;
     }
 
     /**

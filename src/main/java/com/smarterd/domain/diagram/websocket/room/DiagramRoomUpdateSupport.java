@@ -112,6 +112,20 @@ final class DiagramRoomUpdateSupport {
     }
 
     /**
+     * 전체 상태가 덮는 누적 update를 제거하고 전체 상태를 맨 앞에 넣는다 (flush 락 아래).
+     *
+     * @param diagramId 다이어그램 ID
+     * @param fullStateUpdate 영속된 전체 상태 update
+     * @param covered 덮는 update 판정
+     * @return 제거한 update 수
+     */
+    int supersedeUpdates(Long diagramId, byte[] fullStateUpdate, Predicate<byte[]> covered) {
+        synchronized (getFlushLock(diagramId)) {
+            return updateBuffer.supersedeUpdates(diagramId, fullStateUpdate, covered);
+        }
+    }
+
+    /**
      * 조건에 맞는 누적 update를 flush 락 아래에서 제거한다.
      *
      * @param diagramId 다이어그램 ID

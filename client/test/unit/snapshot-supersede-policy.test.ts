@@ -20,6 +20,8 @@ interface Scenario {
   fullState: string;
   /** 서버가 보존해야 하는 프레임 인덱스 */
   expectedKept: number[];
+  /** 서버가 전체 상태를 뒤에 붙이는지 (보존 프레임에 같은 바이트가 있으면 false) */
+  appendsFullState?: boolean;
   /** 저장 뒤 도착하는 update (base64) */
   later: string[];
   /** 비교할 루트 Map 이름 */
@@ -92,18 +94,21 @@ for (const scenario of fixture.scenarios) {
     const S = bytes(scenario.fullState);
     const later = scenario.later.map(bytes);
     const kept = scenario.expectedKept.map((i) => frames[i]);
+    const stored = scenario.appendsFullState === false ? kept : [...kept, S];
 
     const full = reopen([...frames, S, ...later]);
-    const reduced = reopen([...kept, S, ...later]);
+    const reduced = reopen([...stored, ...later]);
     assertSameDocument(full, reduced, scenario.roots);
+    // 실제 handoff처럼 mergeUpdates로 합쳐 재오픈해도 같다 (서로게이트 분할본은 순서에 민감)
+    assertSameDocument(full, reopen([Y.mergeUpdates([...stored, ...later])]), scenario.roots);
 
     if (scenario.expectedKept.length > 0) {
-      // 보존 프레임을 빼고 전체 상태로 통째 교체(이전 동작)하면 다른 문서가 된다
+      // 보존 프레임을 빼고 전체 상태로 통째 교체(이전 동작)하면 다른 문서가 된다 (state vector·삭제 집합 또는 내용)
       const replaced = reopen([S, ...later]);
-      assert.ok(
-        !Y.equalSnapshots(Y.snapshot(full), Y.snapshot(replaced)),
-        '통째 교체는 정보를 잃는다',
-      );
+      const differs =
+        !Y.equalSnapshots(Y.snapshot(full), Y.snapshot(replaced)) ||
+        roots(replaced, scenario.roots).join() !== roots(full, scenario.roots).join();
+      assert.ok(differs, '통째 교체는 정보를 잃는다');
     }
   });
 }

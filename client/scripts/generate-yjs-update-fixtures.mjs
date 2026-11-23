@@ -71,14 +71,51 @@ export function coverage(update) {
   const { structs, ds } = Y.decodeUpdate(update);
   const items = new Map();
   const skips = new Map();
+  /** @type {Record<string, Array<[number, string]>>} client → [startClock, ContentString] */
+  const strings = {};
   for (const s of structs) {
     addRange(s instanceof Y.Skip ? skips : items, s.id.client, s.id.clock, s.id.clock + s.length);
+    if (s instanceof Y.Item && s.content instanceof Y.ContentString) {
+      (strings[String(s.id.client)] ??= []).push([s.id.clock, s.content.str]);
+    }
   }
   const deletes = new Map();
   ds.clients.forEach((list, client) => {
     for (const d of list) addRange(deletes, client, d.clock, d.clock + d.len);
   });
-  return { structs: mergeAll(items), skips: mergeAll(skips), deletes: mergeAll(deletes) };
+  return { structs: mergeAll(items), skips: mergeAll(skips), deletes: mergeAll(deletes), strings };
+}
+
+/**
+ * F의 문자열에 있는 서로게이트 쌍이 S의 같은 (client, clock)에서도 온전한지 확인한다 (서버 규칙과 동일).
+ * Yjs가 서로게이트 쌍 사이에서 Item을 쪼개면 짝 잃은 서로게이트가 U+FFFD로 인코딩되어 내용이 달라진다(리뷰 23).
+ * @param {ReturnType<typeof coverage>} S
+ * @param {ReturnType<typeof coverage>} F
+ */
+function keepsSurrogatePairs(S, F) {
+  for (const [client, items] of Object.entries(F.strings)) {
+    const mine = (S.strings[client] ?? []).slice().sort((a, b) => a[0] - b[0]);
+    if (mine.length === 0) continue;
+    for (const [start, text] of items) {
+      for (let i = 0; i + 1 < text.length; i++) {
+        const hi = text.charCodeAt(i);
+        const lo = text.charCodeAt(i + 1);
+        if (hi < 0xd800 || hi > 0xdbff || lo < 0xdc00 || lo > 0xdfff) continue;
+        const clock = start + i;
+        let item = null;
+        for (const candidate of mine) if (candidate[0] <= clock) item = candidate;
+        if (!item || clock >= item[0] + item[1].length) continue;
+        const offset = clock - item[0];
+        if (
+          offset + 1 >= item[1].length ||
+          item[1].charCodeAt(offset) !== hi ||
+          item[1].charCodeAt(offset + 1) !== lo
+        )
+          return false;
+      }
+    }
+  }
+  return true;
 }
 
 /**
@@ -101,7 +138,7 @@ export function covers(S, F) {
   for (const [client, ranges] of Object.entries(F.deletes)) {
     if (!ranges.every((r) => contains(S.deletes, client, r))) return false;
   }
-  return true;
+  return keepsSurrogatePairs(S, F);
 }
 
 /**
@@ -111,8 +148,23 @@ export function covers(S, F) {
  */
 function keptIndices(frames, fullState) {
   const S = coverage(fullState);
-  return frames.map((f, i) => (covers(S, coverage(f)) ? -1 : i)).filter((i) => i >= 0);
+  const seen = new Set();
+  const same = (f) => Buffer.from(f).equals(Buffer.from(fullState));
+  return frames
+    .map((f, i) => {
+      const key = Buffer.from(f).toString('base64');
+      if (seen.has(key)) return -1; // 뒤쪽 중복
+      seen.add(key);
+      // 전체 상태와 같은 바이트는 첫 등장 자리를 지킨다(서버 규칙)
+      return same(f) || !covers(S, coverage(f)) ? i : -1;
+    })
+    .filter((i) => i >= 0);
 }
+
+/** 전체 상태와 같은 바이트의 프레임이 보존 목록에 있으면 서버는 전체 상태를 뒤에 다시 붙이지 않는다
+ * @param {Uint8Array[]} frames @param {Uint8Array} fullState @param {number[]} kept */
+const appendsFullState = (frames, fullState, kept) =>
+  !kept.some((i) => Buffer.from(frames[i]).equals(Buffer.from(fullState)));
 
 /** @param {number} clientID @param {boolean} [gc] */
 function newDoc(clientID, gc = true) {
@@ -326,13 +378,13 @@ function addCase(name, update, expectUnparsable = false) {
   addCase('deep-nested-any-600', update);
 }
 {
-  // 서로게이트 쌍 사이에서 format → Item이 쪼개져 각 조각이 U+FFFD로 인코딩된다. 구간은 같아도 내용이 다르므로
-  // 서버는 이 전체 상태를 해석 불가로 보고 원본 프레임을 보존해야 한다(리뷰 21 [E])
+  // 서로게이트 쌍 사이에서 format → Item이 쪼개져 U+FFFD로 인코딩된다. 서버는 이를 해석하되 덮음 판정에서
+  // 내용을 대조해 원본 프레임을 보존한다(리뷰 23). 해석 자체는 가능해야 한다.
   const doc = newDoc(14);
   const text = doc.getMap('m').set('t', new Y.Text());
   text.insert(0, '🐶');
   text.format(1, 1, { bold: true });
-  addCase('split-surrogate-format', Y.encodeStateAsUpdate(doc), true);
+  addCase('split-surrogate-format', Y.encodeStateAsUpdate(doc));
 }
 {
   // U+FFFD 자체는 정상 문자: 본문이 U+FFFD로 시작·끝나는 문서는 해석 가능해야 한다(리뷰 22)
@@ -363,14 +415,16 @@ const scenarios = [];
  * @param {Uint8Array} fullState
  * @param {Uint8Array[]} later
  */
-function addScenario(name, frames, fullState, later = []) {
+function addScenario(name, frames, fullState, later = [], roots = ['tables', 'draft']) {
+  const expectedKept = keptIndices(frames, fullState);
   scenarios.push({
     name,
     frames: frames.map(b64),
     fullState: b64(fullState),
-    expectedKept: keptIndices(frames, fullState),
+    expectedKept,
+    appendsFullState: appendsFullState(frames, fullState, expectedKept),
     later: later.map(b64),
-    roots: ['tables', 'draft'],
+    roots,
   });
 }
 
@@ -463,6 +517,38 @@ function addScenario(name, frames, fullState, later = []) {
   addScenario('compaction-with-late-buffer-update', persisted, compacted);
 }
 
+{
+  // 리뷰 23: 🐶에 format(1,1,{}) → Yjs가 서로게이트 쌍 사이에서 Item을 쪼개 ContentString("��")이 된다.
+  // 분할본 전체 상태는 clock·길이가 같아도 원본을 덮지 못한다(내용 대조). 원본을 보존해야 재오픈이 🐶다.
+  const doc = newDoc(108);
+  /** @type {Uint8Array[]} */
+  const updates = [];
+  doc.on('update', (u) => updates.push(u));
+  const text = doc.getMap('m').set('t', new Y.Text());
+  text.insert(0, '🐶');
+  const original = Y.mergeUpdates(updates);
+  updates.length = 0;
+  text.format(1, 1, {});
+  addScenario(
+    'split-surrogate-state-keeps-original',
+    [original],
+    Y.encodeStateAsUpdate(doc),
+    [],
+    ['m'],
+  );
+
+  // 분할본에 같은 클라이언트의 Map 편집 하나를 더한 뒤 [원본, 분할본]에 원본을 재저장: 원본은 첫 자리 유지, 분할본은 보존
+  doc.getMap('m').set('k', 1);
+  const splitPlusEdit = Y.encodeStateAsUpdate(doc);
+  addScenario(
+    'resave-original-keeps-first-position',
+    [original, splitPlusEdit],
+    original,
+    [],
+    ['m'],
+  );
+}
+
 // 반복 저장 수렴: 매 라운드 B가 편집(A 수신) → A 전체 저장. 라운드마다 보존 프레임이 0이어야 한다.
 /** @type {{rounds: Array<{frames: string[], fullState: string, expectedKept: number[]}>, roots: string[]}} */
 const convergence = { rounds: [], roots: ['tables', 'draft'] };
@@ -492,7 +578,6 @@ const convergence = { rounds: [], roots: ['tables', 'draft'] };
 }
 
 // 반복 저장 수렴 2: U+FFFD로 시작하는 Y.Text 본문(Markdown 유사)에 한 글자씩 추가하며 저장. 보존 프레임 0이어야 한다.
-// (같은 클라이언트가 U+FFFD를 연속 입력하면 서로게이트 분할과 바이트가 같아 해석 불가로 보존된다 — 알려진 한계)
 /** @type {{rounds: Array<{frames: string[], fullState: string, expectedKept: number[]}>, roots: string[]}} */
 const convergenceReplacementChar = { rounds: [], roots: ['m'] };
 {

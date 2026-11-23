@@ -201,6 +201,45 @@ final class DiagramUpdateBuffer {
     }
 
     /**
+     * 전체 상태가 덮는 누적 update를 제거하고 그 전체 상태를 버퍼 맨 앞에 넣는다.
+     *
+     * <p>{@link #replaceWithSingleUpdate}의 무손실 상위집합: 버퍼 = [전체 상태] + 전체 상태가 덮지 못한 update.
+     * 영속된 전체 상태를 방에도 두므로, 커밋과 이 호출 사이에 다른 저장이 DB를 비워도 방은 그 정보를 잃지 않고
+     * 다음 flush가 되살린다. 덮인 update가 버퍼 상한을 채우는 일도 없다(리뷰 21·23).</p>
+     *
+     * @param diagramId 다이어그램 ID
+     * @param fullStateUpdate 영속된 전체 상태 update
+     * @param covered 전체 상태가 덮는 update 판정
+     * @return 제거한 update 수
+     */
+    int supersedeUpdates(Long diagramId, byte[] fullStateUpdate, Predicate<byte[]> covered) {
+        final var updates = accumulatedUpdates.computeIfAbsent(diagramId, (k) ->
+            Collections.synchronizedList(new ArrayList<>())
+        );
+        final var sizeCounter = accumulatedSizes.computeIfAbsent(diagramId, (k) -> new AtomicLong(0));
+        var removedCount = 0;
+        synchronized (updates) {
+            var delta = 0L;
+            final var iterator = updates.iterator();
+            while (iterator.hasNext()) {
+                final var update = iterator.next();
+                if (covered.test(update)) {
+                    iterator.remove();
+                    delta -= update.length;
+                    removedCount++;
+                }
+            }
+            updates.add(0, fullStateUpdate);
+            delta += fullStateUpdate.length;
+            sizeCounter.addAndGet(delta);
+        }
+        synchronized (dirtyLock) {
+            dirtyDiagramIds.add(diagramId);
+        }
+        return removedCount;
+    }
+
+    /**
      * 조건에 맞는 누적 update를 제거하고 크기 카운터를 줄인다.
      *
      * <p>클라이언트 전체 상태가 이미 영속된 뒤, 그 상태가 덮는 버퍼 프레임을 비워 버퍼 상한이 정상 편집을 거부하지

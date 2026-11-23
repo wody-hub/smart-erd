@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.TreeMap;
 
 /**
  * Yjs update v1 바이트에서 {@link YjsUpdateCoverage}를 읽는다 (서버에 Yjs 엔진 없이 헤더·content 길이만 해석).
@@ -58,13 +60,18 @@ public final class YjsUpdateV1Reader {
         }
         try {
             final var in = new Lib0Decoder(update);
-            final var structs = readStructs(in);
+            final var strings = new HashMap<Long, NavigableMap<Long, String>>();
+            final var structs = readStructs(in, strings);
             final var deletes = readDeleteSet(in);
             if (in.hasRemaining()) {
                 return Optional.empty();
             }
             return Optional.of(
-                new YjsUpdateCoverage(YjsUpdateCoverage.merge(structs), YjsUpdateCoverage.merge(deletes))
+                new YjsUpdateCoverage(
+                    YjsUpdateCoverage.merge(structs),
+                    YjsUpdateCoverage.merge(deletes),
+                    Map.copyOf(strings)
+                )
             );
         } catch (MalformedYjsUpdateException e) {
             return Optional.empty();
@@ -75,9 +82,13 @@ public final class YjsUpdateV1Reader {
      * 클라이언트별 struct 블록을 읽어 Skip을 제외한 구간을 모은다.
      *
      * @param in 디코더
+     * @param strings ContentString 내용을 모을 맵 (클라이언트 ID → 시작 clock → 문자열)
      * @return 클라이언트 ID → 구간
      */
-    private static Map<Long, List<ClockRange>> readStructs(Lib0Decoder in) {
+    private static Map<Long, List<ClockRange>> readStructs(
+        Lib0Decoder in,
+        Map<Long, NavigableMap<Long, String>> strings
+    ) {
         final var structs = new HashMap<Long, List<ClockRange>>();
         final var numClients = in.readLength();
         for (var i = 0; i < numClients; i++) {
@@ -85,24 +96,19 @@ public final class YjsUpdateV1Reader {
             final var client = in.readVarUint();
             var clock = in.readVarUint();
             final var ranges = structs.computeIfAbsent(client, (k) -> new ArrayList<>());
-            var previousStringEndsWithReplacement = false;
             for (var j = 0; j < numStructs; j++) {
                 final var info = in.readUint8();
                 final var kind = info & STRUCT_TYPE_MASK;
                 final long length;
                 if (kind == STRUCT_GC || kind == STRUCT_SKIP) {
                     length = in.readVarUint();
+                } else if (kind == CONTENT_STRING) {
+                    final var text = readItemString(in, info);
+                    strings.computeIfAbsent(client, (k) -> new TreeMap<>()).put(clock, text);
+                    length = text.length();
                 } else {
                     length = readItem(in, info);
                 }
-                // Yjs가 서로게이트 쌍 사이에서 Item을 쪼개면 연속 clock의 두 ContentString이 각각 U+FFFD로 끝나고
-                // 시작한다(짝 잃은 서로게이트의 UTF-8 인코딩). clock·길이는 원본과 같아도 내용이 달라 덮음 판정을 할 수
-                // 없으므로 해석 불가로 본다. U+FFFD 자체는 정상 문자이므로 이 인접 쌍만 본다(리뷰 22).
-                final var isString = kind == CONTENT_STRING;
-                if (isString && previousStringEndsWithReplacement && in.lastStringStartsWithReplacement()) {
-                    throw new MalformedYjsUpdateException("surrogate pair split across items");
-                }
-                previousStringEndsWithReplacement = isString && in.lastStringEndsWithReplacement();
                 if (kind != STRUCT_SKIP) {
                     ranges.add(new ClockRange(clock, clock + length));
                 }
@@ -120,6 +126,29 @@ public final class YjsUpdateV1Reader {
      * @return struct 길이 (clock 증가량)
      */
     private static long readItem(Lib0Decoder in, int info) {
+        readItemHeader(in, info);
+        return readContentLength(in, info & STRUCT_TYPE_MASK);
+    }
+
+    /**
+     * ContentString Item의 헤더와 문자열을 소비하고 문자열을 돌려준다 (struct 길이는 UTF-16 코드 유닛 수).
+     *
+     * @param in 디코더
+     * @param info struct info 바이트
+     * @return 문자열
+     */
+    private static String readItemString(Lib0Decoder in, int info) {
+        readItemHeader(in, info);
+        return in.readVarString();
+    }
+
+    /**
+     * Item struct의 헤더(origin·rightOrigin·parent·parentSub)를 소비한다.
+     *
+     * @param in 디코더
+     * @param info struct info 바이트
+     */
+    private static void readItemHeader(Lib0Decoder in, int info) {
         final var hasOrigin = (info & HAS_ORIGIN) != 0;
         final var hasRightOrigin = (info & HAS_RIGHT_ORIGIN) != 0;
         if (hasOrigin) {
@@ -138,7 +167,6 @@ public final class YjsUpdateV1Reader {
                 in.skipVarString();
             }
         }
-        return readContentLength(in, info & STRUCT_TYPE_MASK);
     }
 
     /**
@@ -165,7 +193,7 @@ public final class YjsUpdateV1Reader {
                 in.skipVarUint8Array();
                 yield 1L;
             }
-            case 4 -> in.readVarStringUtf16Length();
+            case 4 -> in.readVarString().length();
             case 5 -> {
                 requireJson(in.readVarString());
                 yield 1L;

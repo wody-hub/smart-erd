@@ -1,10 +1,10 @@
 package com.smarterd.domain.diagram.service;
 
-import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateCoverage;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateV1Reader;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Predicate;
@@ -30,7 +30,7 @@ final class DiagramSnapshotFrameReducer {
      *
      * @param frames 저장할 프레임 (보존 프레임 원래 순서, 전체 상태는 이미 같은 바이트가 없을 때만 마지막에)
      * @param superseded 전체 상태가 덮어 제거한 프레임 수
-     * @param retained 전체 상태가 덮지 못해 보존한 프레임 수
+     * @param retained 전체 상태가 덮지 못해(또는 전체 상태와 같은 바이트라 제자리에) 보존한 프레임 수
      * @param unparsed 해석할 수 없어 보존한 프레임 수
      * @param duplicates 앞에 같은 바이트가 있어 제거한 프레임 수
      */
@@ -57,6 +57,14 @@ final class DiagramSnapshotFrameReducer {
                 duplicates++;
                 continue;
             }
+            if (Arrays.equals(frame, fullStateUpdate)) {
+                // 전체 상태와 같은 바이트는 첫 등장 자리를 지킨다(뒤에 다시 붙이지 않는다). 덮음 판정으로 빼고 뒤에 붙이면
+                // 그 사이의 보존 프레임(예: 서로게이트 분할본)이 앞으로 가 재오픈 결과가 달라진다(리뷰 23).
+                retained++;
+                kept.add(frame);
+                keptBytes.add(ByteBuffer.wrap(frame));
+                continue;
+            }
             final var coverage = YjsUpdateV1Reader.read(frame);
             if (coverage.isEmpty()) {
                 unparsed++;
@@ -78,43 +86,35 @@ final class DiagramSnapshotFrameReducer {
     }
 
     /**
-     * 현재 영속된 프레임 집합이 덮는(또는 바이트가 같은) update를 판정하는 조건을 만든다.
+     * 전체 상태가 덮는(또는 바이트가 같은) update를 판정하는 조건을 만든다.
      *
-     * @param persistedFrames 현재 DB에 영속된 프레임
-     * @return 어느 한 영속 프레임이 덮거나 바이트가 같으면 true인 조건
+     * @param fullStateUpdate 클라이언트 전체 상태 update
+     * @return 덮이면 true인 조건. 전체 상태를 해석할 수 없으면 같은 바이트만 true
      */
-    static Predicate<byte[]> coveredByAny(List<byte[]> persistedFrames) {
-        final var persistedBytes = new HashSet<ByteBuffer>();
-        final var coverages = new ArrayList<YjsUpdateCoverage>();
-        for (final var frame : persistedFrames) {
-            persistedBytes.add(ByteBuffer.wrap(frame));
-            YjsUpdateV1Reader.read(frame).ifPresent(coverages::add);
-        }
-        return (update) -> {
-            if (persistedBytes.contains(ByteBuffer.wrap(update))) {
-                return true;
-            }
-            final var coverage = YjsUpdateV1Reader.read(update);
-            return coverage.isPresent() && coverages.stream().anyMatch((c) -> c.covers(coverage.get()));
-        };
+    static Predicate<byte[]> coveredBy(byte[] fullStateUpdate) {
+        final var fullState = YjsUpdateV1Reader.read(fullStateUpdate);
+        return (update) ->
+            Arrays.equals(update, fullStateUpdate) ||
+            (fullState.isPresent() && YjsUpdateV1Reader.read(update).map(fullState.get()::covers).orElse(false));
     }
 
     /**
-     * 현재 영속된 프레임이 덮는 room 버퍼 update를 제거한다 (커밋 후, flush 락 아래에서 호출).
+     * 영속된 전체 상태로 room 버퍼를 정렬한다 (커밋 후, flush 락 아래에서 호출): 덮는 update만 제거하고 전체 상태를
+     * 맨 앞에 넣는다.
      *
-     * <p>판정 기준은 저장에 쓴 전체 상태가 아니라 호출 시점에 DB에 실제로 있는 프레임이다. 커밋과 콜백 사이에
-     * 다른 저장이 DB를 비우거나 바꿨으면 그 뒤의 DB에 없는 정보는 버퍼에서도 지우지 않는다(리뷰 22).
-     * 통째로 교체하면 덮지 못하는 update가 사라지고(QA r23), 그대로 두면 덮인 update가 버퍼 상한을 채운다(리뷰 21).</p>
+     * <p>버퍼를 통째로 교체하면 덮지 못하는 update가 사라지고(QA r23), 그대로 두면 덮인 update가 버퍼 상한을
+     * 채운다(리뷰 21). 전체 상태를 방에도 두므로 커밋과 콜백 사이에 다른 저장이 DB를 비워도 방은 그 정보를 잃지
+     * 않는다(리뷰 23). 판정은 저장에 쓴 전체 상태만 기준으로 하며 DB를 다시 읽지 않는다.</p>
      *
      * @param roomManager 방 관리자
      * @param diagramId 다이어그램 ID
-     * @param persistedFrames 현재 DB에 영속된 프레임
+     * @param fullStateUpdate 영속된 클라이언트 전체 상태
      * @return 제거한 update 수
      */
-    static int pruneRoomBuffer(DiagramRoomManager roomManager, Long diagramId, List<byte[]> persistedFrames) {
-        if (persistedFrames.isEmpty()) {
+    static int supersedeRoomBuffer(DiagramRoomManager roomManager, Long diagramId, byte[] fullStateUpdate) {
+        if (fullStateUpdate == null || fullStateUpdate.length == 0) {
             return 0;
         }
-        return roomManager.removeUpdates(diagramId, coveredByAny(persistedFrames));
+        return roomManager.supersedeUpdates(diagramId, fullStateUpdate, coveredBy(fullStateUpdate));
     }
 }

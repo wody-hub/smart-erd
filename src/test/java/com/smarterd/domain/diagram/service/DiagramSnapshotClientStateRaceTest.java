@@ -124,7 +124,9 @@ class DiagramSnapshotClientStateRaceTest {
 
         assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", scenario.fullState(), false)).isTrue();
 
+        // 버퍼 = [전체 상태] + 덮지 못한 프레임 (dev 교체의 무손실 상위집합)
         assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            scenario.fullState(),
             scenario.frames().get(2)
         );
     }
@@ -145,24 +147,28 @@ class DiagramSnapshotClientStateRaceTest {
 
         assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
 
-        assertThat(roomManager.hasUpdates(DIAGRAM_ID)).isFalse();
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(fullState);
         assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).isTrue();
-        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(nextEdit);
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            fullState,
+            nextEdit
+        );
     }
 
     @Test
     @DisplayName(
-        "리뷰 22: 커밋과 콜백 사이에 다른 저장이 DB를 비웠으면 콜백은 DB에 없는 프레임을 버퍼에서 지우지 않는다"
+        "리뷰 23: 콜백 지연 중 락 밖 저장이 DB를 비워도 방은 전체 상태를 가져 X를 잃지 않고, 다음 flush가 DB를 되살린다"
     )
-    void delayedCallback_prunesOnlyFramesPersistedAtCallbackTime() {
+    void delayedCallback_withDbEmptiedOutsideLock_roomKeepsFullStateAndFlushRestoresDb() {
         final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
         final var covered = scenario.frames().get(0);
         TransactionSynchronizationManager.initSynchronization();
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
             assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", scenario.fullState(), false)).isTrue();
-            // 콜백이 지연된 사이: 전체 상태가 덮는 X가 방에 도착하고, 다른 저장(snapshot 없는 authoritative 저장)이 DB를 비운다
+            // 콜백이 지연된 사이: 전체 상태가 덮는 X가 방에 도착하고, 락 밖의 다른 저장(snapshot 없는 authoritative 저장)이 DB를 비운다
             roomManager.appendUpdate(DIAGRAM_ID, covered);
+            roomManager.appendUpdate(DIAGRAM_ID, scenario.frames().get(2));
             stored.set(new byte[0]);
             TransactionSynchronizationUtils.triggerAfterCommit();
         } finally {
@@ -170,27 +176,12 @@ class DiagramSnapshotClientStateRaceTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
 
-        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(covered);
-    }
-
-    @Test
-    @DisplayName("리뷰 22: 콜백 시점 DB에 그 정보가 남아 있으면(지연 중 다른 저장 없음) 덮인 프레임은 제거된다")
-    void delayedCallback_prunesFramesStillPersisted() {
-        final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
-        TransactionSynchronizationManager.initSynchronization();
-        TransactionSynchronizationManager.setActualTransactionActive(true);
-        try {
-            assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", scenario.fullState(), false)).isTrue();
-            roomManager.appendUpdate(DIAGRAM_ID, scenario.frames().get(0));
-            roomManager.appendUpdate(DIAGRAM_ID, scenario.frames().get(2));
-            TransactionSynchronizationUtils.triggerAfterCommit();
-        } finally {
-            TransactionSynchronizationManager.setActualTransactionActive(false);
-            TransactionSynchronizationManager.clearSynchronization();
-        }
-
+        // 방: X는 전체 상태 안에 있고(덮임), 덮지 못한 프레임은 그대로. DB가 0B여도 방이 정보를 보유한다.
         assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            scenario.fullState(),
             scenario.frames().get(2)
         );
+        assertThat(service.flushDiagramSnapshotNow(DIAGRAM_ID)).isTrue();
+        assertThat(storedFrames()).containsExactly(scenario.fullState(), scenario.frames().get(2));
     }
 }

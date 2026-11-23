@@ -134,7 +134,7 @@ class DiagramClientStateSnapshotSupersedeIntegrationTest {
         saveClientState(scenario.fullState());
 
         assertThat(storedFrames()).containsExactlyElementsOf(scenario.expectedFrames());
-        assertThat(storedFrames()).hasSize(scenario.expectedKept().size() + 1);
+        assertThat(storedFrames()).hasSize(scenario.expectedFrames().size());
     }
 
     @Test
@@ -160,7 +160,8 @@ class DiagramClientStateSnapshotSupersedeIntegrationTest {
         for (final var round : rounds) {
             // 라운드 프레임 = 이전 저장 결과 + 그 사이 서버에 도착해 flush된 update
             receiveAndFlush(round.frames().subList(persistedCount, round.frames().size()));
-            assertThat(storedFrames()).containsExactlyElementsOf(round.frames());
+            // 직전 저장이 전체 상태를 방 버퍼 맨 앞에도 두므로 flush가 그 복사본을 한 번 더 붙인다(멱등, 다음 저장에서 제거)
+            assertThat(storedFrames()).containsAll(round.frames());
 
             assertThat(
                 snapshotService.replaceSnapshotWithClientState(diagramId, sameRevision, round.fullState(), false)

@@ -12,7 +12,8 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "nested-types-text-format-embed-binary",
@@ -27,7 +28,27 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {
+   "2": [
+    [
+     8,
+     "한"
+    ],
+    [
+     9,
+     "글"
+    ],
+    [
+     10,
+     "😀abc"
+    ],
+    [
+     21,
+     "zz"
+    ]
+   ]
+  }
  },
  {
   "name": "xml-element-text-hook",
@@ -42,7 +63,19 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {
+   "3": [
+    [
+     2,
+     "hi"
+    ],
+    [
+     7,
+     "inner"
+    ]
+   ]
+  }
  },
  {
   "name": "subdoc",
@@ -57,7 +90,8 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "deleted-content-and-gc",
@@ -79,7 +113,8 @@
      5
     ]
    ]
-  }
+  },
+  "strings": {}
  },
  {
   "name": "deleted-content-no-gc",
@@ -101,7 +136,8 @@
      5
     ]
    ]
-  }
+  },
+  "strings": {}
  },
  {
   "name": "delete-only",
@@ -116,7 +152,8 @@
      1
     ]
    ]
-  }
+  },
+  "strings": {}
  },
  {
   "name": "skip-merged-gap",
@@ -142,7 +179,8 @@
     ]
    ]
   },
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "full-state-with-pending-skip",
@@ -168,7 +206,8 @@
     ]
    ]
   },
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "multi-client-full-state",
@@ -189,7 +228,8 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "multi-client-merge",
@@ -210,7 +250,8 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "content-json-legacy",
@@ -225,7 +266,8 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "erd-200-tables",
@@ -240,7 +282,8 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "deep-nested-any-600",
@@ -255,12 +298,13 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {}
  },
  {
   "name": "split-surrogate-format",
   "update": "AQUOACcBAW0BdAIEAA4AA++/vYQOAQPvv73GDgEOAgRib2xkBHRydWWGDgIEYm9sZARudWxsAA==",
-  "expectUnparsable": true,
+  "expectUnparsable": false,
   "structs": {
    "14": [
     [
@@ -270,7 +314,19 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {
+   "14": [
+    [
+     1,
+     "�"
+    ],
+    [
+     2,
+     "�"
+    ]
+   ]
+  }
  },
  {
   "name": "replacement-char-body",
@@ -285,6 +341,22 @@
    ]
   },
   "skips": {},
-  "deletes": {}
+  "deletes": {},
+  "strings": {
+   "15": [
+    [
+     1,
+     "�회"
+    ],
+    [
+     3,
+     "의록�"
+    ],
+    [
+     6,
+     "x"
+    ]
+   ]
+  }
  }
 ]

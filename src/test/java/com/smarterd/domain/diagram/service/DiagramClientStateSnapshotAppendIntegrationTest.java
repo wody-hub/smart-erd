@@ -162,7 +162,8 @@ class DiagramClientStateSnapshotAppendIntegrationTest {
             flushed,
             client
         );
+        // 저장된 클라이언트 상태는 방 버퍼 맨 앞에도 놓인다(dev 교체의 무손실 상위집합) → handoff에 한 번 더 실린다(멱등)
         final var warm = snapshotService.buildWarmHandoffSnapshot(diagramId, roomManager.peekMergedUpdates(diagramId));
-        assertThat(YjsUpdateFormat.decode(warm)).containsExactly(SEED, flushed, client, buffered);
+        assertThat(YjsUpdateFormat.decode(warm)).containsExactly(SEED, flushed, client, client, buffered);
     }
 }

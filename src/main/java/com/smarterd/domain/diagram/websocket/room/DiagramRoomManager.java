@@ -173,6 +173,11 @@ public class DiagramRoomManager {
         return sessionRegistry.getSession(sessionId);
     }
 
+    /** @param diagramId 다이어그램 ID @param fullStateUpdate 영속된 전체 상태 @param covered 덮는 update 판정 @return 제거 수 */
+    public int supersedeUpdates(Long diagramId, byte[] fullStateUpdate, Predicate<byte[]> covered) {
+        return updateSupport.supersedeUpdates(diagramId, fullStateUpdate, covered);
+    }
+
     /** @param diagramId 다이어그램 ID @param shouldRemove 제거할 update 판정 @return 제거한 update 수 */
     public int removeUpdates(Long diagramId, Predicate<byte[]> shouldRemove) {
         return updateSupport.removeUpdates(diagramId, shouldRemove);

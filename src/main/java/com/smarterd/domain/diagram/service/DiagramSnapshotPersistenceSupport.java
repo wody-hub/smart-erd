@@ -112,19 +112,19 @@ final class DiagramSnapshotPersistenceSupport {
         // 캐시는 덮어쓰지 않고 비운다. 커밋과 이 콜백 사이에 flush가 (클라이언트 상태 + 기존 버퍼 update)를
         // DB·캐시에 기록했다면, 클라이언트 상태만으로 캐시를 덮어쓰면 캐시가 DB보다 과거로 돌아간다.
         // 비우면 다음 조회가 커밋된 DB를 읽는다.
-        // room 버퍼는 교체하지 않는다: 클라이언트가 상태를 인코딩한 뒤 서버가 받은 다른 클라이언트의 update가
-        // 버퍼에 있을 수 있다. 대신 영속된 전체 상태가 덮는 버퍼 update만 지워 버퍼 상한이 다음 편집을 거부하지
-        // 않게 한다(리뷰 21). 덮지 못하는 update는 다음 flush가 DB 뒤에 이어 붙인다. flush와 같은 락 아래에서 수행한다.
-        // 제거 판정은 커밋에 쓴 전체 상태가 아니라 콜백 시점에 DB에 실제로 있는 프레임으로 한다. 커밋과 콜백 사이에
-        // 다른 저장(authoritative 교체 등)이 DB를 바꿨으면 DB에 없는 정보는 버퍼에서도 지우지 않는다(리뷰 22).
+        // room 버퍼는 통째로 교체하지 않는다: 클라이언트가 상태를 인코딩한 뒤 서버가 받은 다른 클라이언트의 update가
+        // 버퍼에 있을 수 있다. 영속된 전체 상태가 덮는 버퍼 update만 지우고(버퍼 상한 보호, 리뷰 21) 전체 상태를 맨 앞에 둔다.
+        // 버퍼 = [전체 상태] + 전체 상태가 덮지 못한 update (dev의 버퍼 교체의 무손실 상위집합). 전체 상태를 방에도 두므로
+        // 커밋과 콜백 사이에 락 밖의 다른 저장이 DB를 비워도 방은 그 정보를 잃지 않고 다음 flush가 되살린다(리뷰 23).
         DiagramAfterCommit.run(() -> {
             synchronized (roomManager.getFlushLock(diagramId)) {
                 cacheSupport.removeSnapshot(diagramId);
-                final var persisted = YjsUpdateFormat.decode(
-                    diagramRepository.findYdocSnapshotById(diagramId).orElse(new byte[0])
+                final var pruned = DiagramSnapshotFrameReducer.supersedeRoomBuffer(
+                    roomManager,
+                    diagramId,
+                    fullStateUpdate
                 );
-                final var pruned = DiagramSnapshotFrameReducer.pruneRoomBuffer(roomManager, diagramId, persisted);
-                log.debug("클라이언트 snapshot 저장 후 버퍼 정리: diagramId={}, pruned={}", diagramId, pruned);
+                log.debug("클라이언트 snapshot 저장 후 버퍼 정렬: diagramId={}, pruned={}", diagramId, pruned);
             }
         });
         log.info(

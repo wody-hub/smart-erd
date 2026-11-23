@@ -31,7 +31,6 @@ class YjsUpdateV1ReaderTest {
         final var coverage = YjsUpdateV1Reader.read(fixture.update());
 
         if (fixture.expectUnparsable()) {
-            // 서로게이트 쌍이 쪼개진 전체 상태: 구간은 같아도 내용이 원본과 다르므로 보수적으로 해석 불가(보존)
             assertThat(coverage).isEmpty();
             return;
         }
@@ -41,14 +40,24 @@ class YjsUpdateV1ReaderTest {
     }
 
     @Test
-    @DisplayName(
-        "리뷰 22: U+FFFD 자체는 정상 문자 — U+FFFD로 시작·끝나는 본문은 해석되고, 서로게이트 분할 인접 쌍만 해석 불가"
-    )
-    void replacementCharacterAloneIsParsable() {
+    @DisplayName("리뷰 23: U+FFFD·서로게이트 분할 상태 모두 해석되며, 분할 상태는 원본 문자열을 덮지 못한다(내용 대조)")
+    void splitSurrogateStateDoesNotCoverOriginal() {
         assertThat(
             YjsUpdateV1Reader.read(YjsUpdateFixtures.coverageCase("replacement-char-body").update())
         ).isPresent();
-        assertThat(YjsUpdateV1Reader.read(YjsUpdateFixtures.coverageCase("split-surrogate-format").update())).isEmpty();
+        assertThat(
+            YjsUpdateV1Reader.read(YjsUpdateFixtures.coverageCase("split-surrogate-format").update())
+        ).isPresent();
+        final var scenario = YjsUpdateFixtures.scenario("split-surrogate-state-keeps-original");
+        final var original = YjsUpdateV1Reader.read(scenario.frames().getFirst()).orElseThrow();
+        final var splitState = YjsUpdateV1Reader.read(scenario.fullState()).orElseThrow();
+
+        assertThat(splitState.structs())
+            .as("구간만 보면 덮는다")
+            .containsExactlyInAnyOrderEntriesOf(new YjsUpdateCoverage(splitState.structs(), Map.of()).structs());
+        assertThat(splitState.covers(original)).as("🐶가 ��로 바뀌어 덮지 않음").isFalse();
+        assertThat(original.covers(original)).isTrue();
+        assertThat(original.covers(splitState)).as("분할본에는 서로게이트 쌍이 없어 내용 대조 대상 없음").isTrue();
     }
 
     @Test

@@ -53,6 +53,7 @@ public final class YjsUpdateFixtures {
      * @param frames 영속 프레임 (도착 순)
      * @param fullState 클라이언트 전체 상태
      * @param expectedKept 보존해야 하는 프레임 인덱스
+     * @param appendsFullState 전체 상태를 뒤에 붙이는지 (보존 프레임에 같은 바이트가 있으면 false)
      * @param later 저장 뒤 도착하는 update
      */
     public record Scenario(
@@ -60,6 +61,7 @@ public final class YjsUpdateFixtures {
         List<byte[]> frames,
         byte[] fullState,
         List<Integer> expectedKept,
+        boolean appendsFullState,
         List<byte[]> later
     ) {
         @Override
@@ -77,7 +79,9 @@ public final class YjsUpdateFixtures {
             for (final var index : expectedKept) {
                 out.add(frames.get(index));
             }
-            out.add(fullState);
+            if (appendsFullState) {
+                out.add(fullState);
+            }
             return out;
         }
     }
@@ -176,6 +180,7 @@ public final class YjsUpdateFixtures {
             byteList(node.get("frames")),
             bytes(node.get("fullState")),
             kept,
+            node.path("appendsFullState").asBoolean(true),
             byteList(node.get("later"))
         );
     }

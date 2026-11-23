@@ -121,19 +121,34 @@ class DiagramSnapshotFrameReducerTest {
     }
 
     @Test
-    @DisplayName(
-        "coveredByAny: 영속 프레임 중 하나가 덮거나 바이트가 같으면 true, 아니면 false (영속 프레임이 없으면 모두 false)"
-    )
-    void coveredByAnyPredicate() {
+    @DisplayName("coveredBy: 전체 상태가 덮는 프레임과 같은 바이트는 true, 덮지 못하는 프레임·해석 불가 프레임은 false")
+    void coveredByPredicate() {
         final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
-        final var covered = DiagramSnapshotFrameReducer.coveredByAny(List.of(scenario.fullState()));
+        final var covered = DiagramSnapshotFrameReducer.coveredBy(scenario.fullState());
 
         assertThat(covered.test(scenario.frames().get(0))).isTrue();
         assertThat(covered.test(scenario.frames().get(2))).isFalse();
         assertThat(covered.test(scenario.fullState().clone())).isTrue();
         assertThat(covered.test(new byte[] { 1, 1, 1 })).isFalse();
-        assertThat(DiagramSnapshotFrameReducer.coveredByAny(List.of()).test(scenario.frames().get(0))).isFalse();
-        final var opaqueOnly = DiagramSnapshotFrameReducer.coveredByAny(List.of(new byte[] { 1, 1, 1 }));
-        assertThat(opaqueOnly.test(scenario.frames().get(0))).isFalse();
+        assertThat(
+            DiagramSnapshotFrameReducer.coveredBy(new byte[] { 1, 1, 1 }).test(scenario.frames().get(0))
+        ).isFalse();
+    }
+
+    @Test
+    @DisplayName(
+        "리뷰 23: 서로게이트 분할 상태는 원본을 덮지 못하고, 원본 재저장은 첫 자리를 지켜 [원본, 분할본] 순서를 유지한다"
+    )
+    void splitSurrogateStateKeepsOriginalAndOrder() {
+        final var split = YjsUpdateFixtures.scenario("split-surrogate-state-keeps-original");
+        assertThat(DiagramSnapshotFrameReducer.reduce(split.frames(), split.fullState()).frames()).containsExactly(
+            split.frames().getFirst(),
+            split.fullState()
+        );
+
+        final var resave = YjsUpdateFixtures.scenario("resave-original-keeps-first-position");
+        final var result = DiagramSnapshotFrameReducer.reduce(resave.frames(), resave.fullState());
+        assertThat(result.frames()).containsExactlyElementsOf(resave.frames());
+        assertThat(resave.appendsFullState()).isFalse();
     }
 }

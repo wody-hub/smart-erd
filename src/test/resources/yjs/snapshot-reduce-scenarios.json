@@ -11,6 +11,7 @@
    "expectedKept": [
     2
    ],
+   "appendsFullState": true,
    "later": [
     "AQNkA6jIAQEBfQMoAQZ0YWJsZXMCbjEBdwhjdXN0X3RibCgBBnRhYmxlcwJuMgF3BnQyX3RibALIAQEBAWQBAAI="
    ],
@@ -31,6 +32,7 @@
    ],
    "fullState": "AgHJAQAoAQZ0YWJsZXMCdDIBdwF5AmUAIQEGdGFibGVzAnQxASgBBWRyYWZ0AWsBfQEBZQEAAQ==",
    "expectedKept": [],
+   "appendsFullState": true,
    "later": [],
    "roots": [
     "tables",
@@ -49,6 +51,7 @@
    "expectedKept": [
     3
    ],
+   "appendsFullState": true,
    "later": [],
    "roots": [
     "tables",
@@ -64,9 +67,11 @@
    ],
    "fullState": "AQFnACgBBnRhYmxlcwJ0MQF3AXgA",
    "expectedKept": [
+    0,
     1,
     2
    ],
+   "appendsFullState": false,
    "later": [],
    "roots": [
     "tables",
@@ -82,6 +87,7 @@
    ],
    "fullState": "AQNoACEBBnRhYmxlcwJ0MQEAAygBBnRhYmxlcwJ0MgF3AXkBaAEABA==",
    "expectedKept": [],
+   "appendsFullState": true,
    "later": [],
    "roots": [
     "tables",
@@ -99,10 +105,43 @@
    "expectedKept": [
     2
    ],
+   "appendsFullState": true,
    "later": [],
    "roots": [
     "tables",
     "draft"
+   ]
+  },
+  {
+   "name": "split-surrogate-state-keeps-original",
+   "frames": [
+    "AQJsACcBAW0BdAIEAGwABPCfkLYA"
+   ],
+   "fullState": "AQJsACcBAW0BdAIEAGwABu+/ve+/vQA=",
+   "expectedKept": [
+    0
+   ],
+   "appendsFullState": true,
+   "later": [],
+   "roots": [
+    "m"
+   ]
+  },
+  {
+   "name": "resave-original-keeps-first-position",
+   "frames": [
+    "AQJsACcBAW0BdAIEAGwABPCfkLYA",
+    "AQNsACcBAW0BdAIEAGwABu+/ve+/vSgBAW0BawF9AQA="
+   ],
+   "fullState": "AQJsACcBAW0BdAIEAGwABPCfkLYA",
+   "expectedKept": [
+    0,
+    1
+   ],
+   "appendsFullState": false,
+   "later": [],
+   "roots": [
+    "m"
    ]
   }
  ],
