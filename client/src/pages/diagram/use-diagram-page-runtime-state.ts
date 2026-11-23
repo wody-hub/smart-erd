@@ -21,7 +21,11 @@ import {
 import { resolveDiagramWorkModeRuntimeState } from '@/lib/diagram-work-mode';
 import type { DiagramWorkModeCapabilities } from '@/lib/diagram-work-mode';
 import { buildPreviewDraftOverlayGraph } from '@/lib/preview-draft-merge';
-import { buildParseResultFromSharedSchemaDraft } from '@/lib/shared-schema-draft';
+import {
+  buildParseResultFromSharedSchemaDraft,
+  deriveSharedSchemaDraftStructure,
+} from '@/lib/shared-schema-draft';
+import type { DslDictionary } from '@/lib/dsl-parser';
 import type { ERDEdge, TableNode } from '@/types/erd';
 
 /**
@@ -60,6 +64,8 @@ type UseDiagramPageRuntimeStateParams = {
   collaborationSetupErrorKind: string | null;
   /** 사용자에게 보이는 연결 문제 (강등 등 — 헤더 문구를 잠금 상태와 맞춘다) */
   connectionIssue?: string | null;
+  /** 공유 초안 원문을 구조로 파생할 DSL 사전 (없으면 구형 구조 필드만 쓴다) */
+  draftDictionary?: DslDictionary | null;
   diagram: DiagramSummary | undefined;
   diagramId: string | undefined;
   groups: GroupSummary[];
@@ -117,6 +123,7 @@ export function useDiagramPageRuntimeState({
   documentCommandReady,
   collaborationSetupErrorKind,
   connectionIssue = null,
+  draftDictionary = null,
   diagram,
   diagramId,
   groups,
@@ -194,8 +201,12 @@ export function useDiagramPageRuntimeState({
       return null;
     }
 
+    // 구조는 저장하지 않고 원문에서 현재 사전으로 파생한다(투영 원칙).
+    const structure = draftDictionary
+      ? deriveSharedSchemaDraftStructure(sharedSchemaDraft, draftDictionary)
+      : sharedSchemaDraft;
     const previewGraph = buildPreviewGraphFromDslParsedSchema(
-      buildParseResultFromSharedSchemaDraft(sharedSchemaDraft),
+      buildParseResultFromSharedSchemaDraft({ ...sharedSchemaDraft, ...structure }),
       buildPreviewLayoutSourceEntries(persistedNodes),
       buildPreviewEdgePresentationEntries(persistedNodes, persistedEdges),
       sharedSchemaDraft.positions,
@@ -203,6 +214,7 @@ export function useDiagramPageRuntimeState({
     return buildPreviewDraftOverlayGraph(previewGraph, persistedNodes, persistedEdges);
   }, [
     activeGroupId,
+    draftDictionary,
     persistedEdges,
     persistedNodes,
     sharedSchemaDraft,

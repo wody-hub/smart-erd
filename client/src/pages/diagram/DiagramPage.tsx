@@ -30,6 +30,8 @@ import CanvasLoadingOverlay from '@/components/erd/CanvasLoadingOverlay';
 import DiagramSidebar from '@/components/erd/DiagramSidebar';
 import DiagramSyncStatusBanner from '@/components/erd/DiagramSyncStatusBanner';
 import ValidationPanel from '@/components/erd/ValidationPanel';
+import { useErdDictionaryData } from '@/components/erd/erdDictionaryData';
+import type { DslDictionary } from '@/lib/dsl-parser';
 import { ErdDictionaryProvider } from '@/components/erd/ErdDictionaryContext';
 import { ErdPermissionProvider } from '@/components/erd/ErdPermissionContext';
 import { DiagramWorkModeProvider } from '@/components/erd/DiagramWorkModeContext';
@@ -237,6 +239,23 @@ export default function DiagramPage() {
 
   const { sharedSchemaDraft, writePreviewPositionOverrides } =
     useDiagramSharedSchemaDraft(documentMutationSession);
+  /** 공유 초안 원문을 구조로 파생하기 위한 페이지 수준 사전 (ERD 컨텍스트와 같은 스냅샷 쿼리) */
+  const pageDictionary = useErdDictionaryData(
+    teamId,
+    diagram?.dictionarySetId != null ? String(diagram.dictionarySetId) : undefined,
+  );
+  const draftDictionary = useMemo<DslDictionary | null>(
+    () =>
+      pageDictionary.isDictionaryReady
+        ? {
+            termByName: pageDictionary.termByNameMap,
+            domainByName: pageDictionary.domainByNameMap,
+            domainById: pageDictionary.domainMap,
+            wordMatchIndex: pageDictionary.wordMatchIndex,
+          }
+        : null,
+    [pageDictionary],
+  );
   const {
     activeGroupId,
     activeGroup,
@@ -275,6 +294,7 @@ export default function DiagramPage() {
     documentCommandReady: documentMutationSession?.ready ?? false,
     collaborationSetupErrorKind,
     connectionIssue,
+    draftDictionary,
     diagram,
     diagramId,
     groups,
