@@ -19,6 +19,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class DomainStartupBackfillServiceTest {
 
     @Mock
+    private DictionaryChangeRecorder dictionaryChangeRecorder;
+
+    @Mock
     private DomainRepository domainRepository;
 
     @Mock
@@ -39,7 +42,12 @@ class DomainStartupBackfillServiceTest {
         when(dictionarySetRepository.findByNameOrderByIdAsc("GH 도급")).thenReturn(List.of(dictionarySet));
         when(domainRepository.findByDictionarySetOrderByIdAsc(dictionarySet)).thenReturn(List.of(legacyDomain));
 
-        final var service = new DomainStartupBackfillService(domainRepository, dictionarySetRepository);
+        final var service = new DomainStartupBackfillService(
+            domainRepository,
+            dictionarySetRepository,
+            dictionaryChangeRecorder,
+            null
+        );
         final var summary = service.backfillMetadataIfNeeded();
 
         assertThat(summary.structuredTypeUpdates()).isEqualTo(1);
@@ -72,7 +80,12 @@ class DomainStartupBackfillServiceTest {
         when(dictionarySetRepository.findByNameOrderByIdAsc("GH 도급")).thenReturn(List.of(dictionarySet));
         when(domainRepository.findByDictionarySetOrderByIdAsc(dictionarySet)).thenReturn(List.of(normalizedDomain));
 
-        final var service = new DomainStartupBackfillService(domainRepository, dictionarySetRepository);
+        final var service = new DomainStartupBackfillService(
+            domainRepository,
+            dictionarySetRepository,
+            dictionaryChangeRecorder,
+            null
+        );
         final var summary = service.backfillMetadataIfNeeded();
 
         assertThat(summary.structuredTypeUpdates()).isZero();
