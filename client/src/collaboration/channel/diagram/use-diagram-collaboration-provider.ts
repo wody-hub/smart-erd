@@ -53,6 +53,8 @@ export function useDiagramCollaborationProvider({
   setupAttempt,
 }: UseDiagramCollaborationProviderOptions): UseDiagramCollaborationProviderReturn {
   const providerRef = useRef<YjsProvider | null>(null);
+  /** 직전 세션의 미송신 편집 (다시 연결·강등 종결에서 다음 세션으로 넘긴다) */
+  const recoveredLocalStateRef = useRef<Uint8Array | null>(null);
   const beforeDestroyYDocRef = useRef<(() => void) | null>(beforeDestroyYDoc ?? null);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [setupErrorKind, setSetupErrorKind] = useState<DiagramCollaborationSetupErrorKind>(null);
@@ -80,6 +82,14 @@ export function useDiagramCollaborationProvider({
       resetCollaboration,
       resetRuntimeState,
       beforeDestroyYDoc: () => beforeDestroyYDocRef.current?.(),
+      takeRecoveredLocalState: () => {
+        const recovered = recoveredLocalStateRef.current;
+        recoveredLocalStateRef.current = null;
+        return recovered;
+      },
+      onUnsentLocalState: (update) => {
+        recoveredLocalStateRef.current = update;
+      },
       createProviderLifecycle,
       updatePreviewMode: setIsPreviewMode,
       onProviderReady: (provider) => {

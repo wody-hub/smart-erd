@@ -561,6 +561,8 @@ export class YjsProvider {
         break;
       }
       case WS_MSG_TYPE.EMPTY_DOCUMENT_INITIALIZED: {
+        // 협상이 확정되지 않은 연결(capability 없음·강등)의 빈 문서 확인으로는 편집을 열지 않는다.
+        if (!this.canSendDocument()) break;
         if (!this.synced && !this.emptyDocumentInitialized) {
           this.emptyDocumentInitialized = true;
           this.clearSyncRetryTimer();
@@ -738,11 +740,21 @@ export class YjsProvider {
    * 한 번 전송하는 편이 초기 연결/재연결 경계에서 더 안전하다.
    */
   private flushPendingLocalState(): void {
-    if (!this.hasPendingLocalStatePush) {
+    if (!this.hasPendingLocalStatePush || !this.canSendDocument()) {
       return;
     }
     this.hasPendingLocalStatePush = false;
     this.sendMessage(WS_MSG_TYPE.YJS_UPDATE, Y.encodeStateAsUpdate(this.doc));
+  }
+
+  /**
+   * 아직 서버에 보내지 못한 로컬 편집이 있는지 (연결 전·협상 전·강등 종결 후 대기분).
+   * 세션이 문서를 폐기하기 전에 이 값을 보고 대기 편집을 보존한다.
+   *
+   * @returns 미송신 편집이 있으면 true
+   */
+  hasUnsentLocalChanges(): boolean {
+    return this.hasPendingLocalStatePush;
   }
 
   /**

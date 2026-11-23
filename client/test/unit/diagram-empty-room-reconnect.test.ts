@@ -136,6 +136,8 @@ for (const room of ['empty', 'snapshot-null-content', 'populated']) {
     provider.connect();
     await new Promise<void>((resolve) => setImmediate(resolve));
     sockets[0].open();
+    // 요청 4 세션은 서버 capability로 협상이 확정돼야 빈 문서 확인을 받아들인다.
+    sockets[0].receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
     assert.equal(ready(), false, '첫 연결도 서버 확인 전에는 편집할 수 없다');
     clock.advance(5_000);
     assert.equal(ready(), false, '5초 동안 확인이 없으면 계속 편집을 차단한다');
@@ -510,4 +512,121 @@ test('Astra ⑤ 규칙: 4→1 강등은 종결 — 소켓을 닫고 이후 0x02/
   assert.equal(provider.isSynced(), false);
   provider.destroy();
   doc.destroy();
+});
+
+test('E (Sol ⑤): 오프라인 변경은 onopen에서도 capability 확정 전엔 보내지 않고, capability 없는 0x0F로 편집을 열지 않는다', async () => {
+  const doc = new Y.Doc();
+  const clock = testClock();
+  class Socket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    static current: Socket;
+    readyState = 0;
+    sent: Uint8Array[] = [];
+    onopen = () => {};
+    onmessage = (_event: { data: ArrayBuffer }) => {};
+    constructor() {
+      Socket.current = this;
+    }
+    send(bytes: Uint8Array) {
+      this.sent.push(bytes);
+    }
+    close() {
+      this.readyState = 3;
+    }
+    receive(bytes: Uint8Array) {
+      this.onmessage({ data: bytes.buffer as ArrayBuffer });
+    }
+  }
+  const h = sourceHookHarness(
+    'src/collaboration/YjsProvider.ts',
+    {
+      yjs: Y,
+      'collaboration-protocol': { ...protocolConstants, collaborationProtocolGate: new ClientProtocolGate(), isProtocolTooOldError },
+      ws,
+      platform: { getWsBaseUrl: () => 'ws://local' },
+    },
+    { WebSocket: Socket, TextEncoder, ArrayBuffer, ...clock.globals },
+  );
+  const Provider = h.exports.YjsProvider as new (...args: unknown[]) => {
+    connect: () => void;
+    destroy: () => void;
+    isSynced: () => boolean;
+    hasUnsentLocalChanges: () => boolean;
+    onEmptyDocumentInitialized: (() => void) | null;
+  };
+  const provider = new Provider(doc, { diagramId: 'd', getTicket: async () => ({ ticket: '' }) });
+  let emptyConfirmed = 0;
+  provider.onEmptyDocumentInitialized = () => emptyConfirmed++;
+  // 오프라인(소켓 전) 편집
+  doc.getMap('tables').set('offline', 'edit');
+  assert.equal(provider.hasUnsentLocalChanges(), true);
+  provider.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const socket = Socket.current;
+  socket.readyState = 1;
+  socket.onopen();
+  const updates = () => socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.YJS_UPDATE).length;
+  assert.equal(updates(), 0, 'onopen의 대기 flush도 협상 전엔 보내지 않는다');
+  socket.receive(new Uint8Array([0x0f]));
+  assert.equal(emptyConfirmed, 0, 'capability 없는 빈 문서 확인은 편집을 열지 않는다');
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+  assert.equal(updates(), 1, '협상 확정 후 오프라인 편집을 보낸다');
+  assert.equal(provider.hasUnsentLocalChanges(), false);
+  socket.receive(new Uint8Array([0x0f]));
+  assert.equal(emptyConfirmed, 1);
+  provider.destroy();
+  doc.destroy();
+});
+
+test('E: 강등 종결·다시 연결에서 미송신 편집은 세션이 보존해 다음 문서에 되살리고 협상 뒤 보낸다', async () => {
+  const { DiagramCollaborationProviderSession } = await import(
+    '../../src/collaboration/channel/diagram/diagram-collaboration-provider-session.js'
+  );
+  const first = new Y.Doc();
+  first.getMap('tables').set('unsent', 'edit');
+  let recovered: Uint8Array | null = null;
+  const fakeProvider = { hasUnsentLocalChanges: () => true };
+  const makeSession = (doc: Y.Doc) =>
+    new DiagramCollaborationProviderSession({
+      collaborationBootstrap: { content: null, hasYdocSnapshot: false, contentRevision: '1' },
+      sharedDocumentEngine: { getDocument: () => doc } as never,
+      snapshotCodec: {} as never,
+      diagramId: 'd',
+      teamId: 't',
+      projectId: 'p',
+      initYDoc: () => {},
+      destroyYDoc: () => {},
+      resetCollaboration: () => {},
+      resetRuntimeState: () => {},
+      createProviderLifecycle: ((options: { onProviderReady: (p: unknown) => void }) => ({
+        setup: async () => options.onProviderReady(fakeProvider),
+        dispose: () => {},
+      })) as never,
+      updatePreviewMode: () => {},
+      onProviderReady: () => {},
+      onProviderDisposed: () => {},
+      takeRecoveredLocalState: () => {
+        const value = recovered;
+        recovered = null;
+        return value;
+      },
+      onUnsentLocalState: (update: Uint8Array) => {
+        recovered = update;
+      },
+    });
+  const session1 = makeSession(first);
+  await session1.setup();
+  session1.dispose();
+  assert.ok(recovered, '미송신 편집을 보존했다');
+  const second = new Y.Doc();
+  const sent: unknown[] = [];
+  second.on('update', (_u: Uint8Array, origin: unknown) => sent.push(origin));
+  const session2 = makeSession(second);
+  await session2.setup();
+  assert.equal(second.getMap('tables').get('unsent'), 'edit', '새 문서에 되살렸다');
+  assert.deepEqual(sent, ['recovered-local'], '로컬 origin이라 provider가 협상 뒤 보낸다');
+  session2.dispose();
+  first.destroy();
+  second.destroy();
 });
