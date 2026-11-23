@@ -36,6 +36,7 @@ import QuickTermDialog from './QuickTermDialog';
 import QuickDomainDialog from './QuickDomainDialog';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
 import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
+import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
 import { generateDsl } from '@/lib/dsl-generator';
 import {
   buildParsedSchemaHash,
@@ -577,10 +578,9 @@ export default function DslCodeEditorPanel({
       : null;
 
   /**
-   * ERD 적용 직전에 사용할 canonical DSL 문자열을 계산한다.
+   * ERD 적용 직전·포맷 동작에 사용할 정리된 DSL 문자열을 계산한다.
    *
-   * 현재 파싱 결과를 기준으로만 재생성하므로, 의미를 바꾸지 않고
-   * 공백/정렬만 정리한 DSL 텍스트를 반환한다.
+   * 사용자의 원문을 기준으로 공백·들여쓰기만 정리하며 토큰(타입·도메인·FK·옵션)은 그대로 둔다.
    *
    * @returns 적용 직전 사용할 formatted DSL. 포맷 불가 시 null
    */
@@ -588,32 +588,10 @@ export default function DslCodeEditorPanel({
     if (!parseResult?.result || errorCount > 0) {
       return null;
     }
-
-    const graphForFormat =
-      previewGraph ??
-      buildPreviewGraphFromDslParsedSchema(
-        parseResult.result,
-        previewLayoutSourceEntries,
-        previewEdgePresentationEntries,
-      );
-
-    return generateDsl(
-      normalizePreviewNodesForDslGeneration(graphForFormat.nodes),
-      graphForFormat.edges,
-      {
-        findTermById,
-        findDomainById,
-      },
-    );
-  }, [
-    errorCount,
-    findDomainById,
-    findTermById,
-    parseResult?.result,
-    previewEdgePresentationEntries,
-    previewGraph,
-    previewLayoutSourceEntries,
-  ]);
+    // 원문 보존 원칙: 미리보기 그래프를 DSL로 재직렬화하지 않는다(원문에 없던 `::타입`·`:도메인`이 생겨
+    // 자동 연결 컬럼의 재적용이 type-override로 거절된다). 공백·들여쓰기만 정리한다.
+    return formatDslPreservingSource(readCurrentDslText(), parseResult.result.tableRanges);
+  }, [errorCount, parseResult?.result, readCurrentDslText]);
 
   /**
    * 현재 persisted ERD 상태의 리비전 해시를 계산한다.
