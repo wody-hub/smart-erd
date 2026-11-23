@@ -45,7 +45,10 @@ import {
   resolveRestoredTextKey,
 } from '@/lib/shared-draft-write-key';
 import { generateDslFromSharedSchemaDraftSnapshot } from '@/lib/shared-draft-dsl-restore';
-import { resolveSharedDraftRestore } from '@/lib/shared-draft-restore-source';
+import {
+  decideLateDraftRestore,
+  resolveSharedDraftRestore,
+} from '@/lib/shared-draft-restore-source';
 import {
   buildParsedSchemaHash,
   buildPersistedDiagramSchemaHash,
@@ -310,8 +313,8 @@ export default function DslCodeEditorPanel({
   const draftHydrationSourceRef = useRef<
     'shared' | 'shared-structure' | 'local' | 'generated' | null
   >(null);
-  /** 원문 없는 구조 초안에서 재생성해 보인 텍스트 (나중에 원문이 오면 원문으로 바꾼다, 규칙 D) */
-  const structureHydratedTextRef = useRef<string | null>(null);
+  /** 공유 초안에서 복원(원문 또는 구조 재생성)해 보인 텍스트 — 편집 전이면 후속 초안으로 바꾼다(규칙 D) */
+  const restoredTextRef = useRef<string | null>(null);
   const userStartedLocalEditRef = useRef(false);
   const finalizeRequestedRef = useRef(false);
   const finalizeExecutionArmedRef = useRef(false);
@@ -1727,6 +1730,7 @@ export default function DslCodeEditorPanel({
         confirmedBlank: confirmedBlankDraftRef.current,
       });
       consumeRestoredTextKey(legacySharedDraft.text, lastSharedDraftWriteKeyRef.current);
+      restoredTextRef.current = legacySharedDraft.text;
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1737,7 +1741,7 @@ export default function DslCodeEditorPanel({
       pendingHydratedTextRef.current = sharedSchemaDraftBootstrapText;
       generatedFallbackTextRef.current = null;
       draftHydrationSourceRef.current = 'shared-structure';
-      structureHydratedTextRef.current = sharedSchemaDraftBootstrapText;
+      restoredTextRef.current = sharedSchemaDraftBootstrapText;
       lastPersistedDraftRecordRef.current = JSON.stringify({
         text: sharedSchemaDraftBootstrapText,
         baselineRevision: draftBaselineRevisionRef.current,
@@ -1915,35 +1919,34 @@ export default function DslCodeEditorPanel({
     // 늦게 도착한 공유 초안 (규칙 D, 도착 순서 무관): 원문이 있으면 항상 원문, 원문이 없을 때만 구조 재생성.
     // 기본(생성) 텍스트나 구조 재생성 텍스트를 보이는 중이고 사용자가 아직 편집하지 않았을 때만 바꾼다.
     const source = draftHydrationSourceRef.current;
-    if (
-      !persistDraft ||
-      !draftHydrated ||
-      userStartedLocalEditRef.current ||
-      (source !== 'generated' && source !== 'shared-structure')
-    ) {
+    if (!persistDraft || !draftHydrated) {
       return;
     }
     const restore = resolveSharedDraftRestore(
       codeModeSharedDraftBootstrap,
       sharedSchemaDraftBootstrap,
     );
-    if (restore.source === null || (source === 'shared-structure' && restore.source !== 'text')) {
+    if (restore.source === null) {
       return;
     }
-    const shownText =
-      source === 'generated' ? generatedFallbackTextRef.current : structureHydratedTextRef.current;
     const currentText = readCurrentDslText();
-    if (shownText == null || currentText !== shownText) {
-      return;
-    }
     const nextText =
       restore.source === 'text' ? restore.text : generateDslFromSharedSchemaDraft(restore.snapshot);
-    if (currentText === nextText) {
-      // 원문 판정과 좌표 복원을 분리한다: 원문이 지금 텍스트와 같아도 좌표는 dev처럼 최신 초안 기준으로 전달한다.
-      // 구조에서 같은 텍스트가 나왔다면 아직 원문이 아니다: 편집 전이면 뒤이어 오는 원문으로 바꿀 수 있게 둔다.
-      draftHydrationSourceRef.current = restore.source === 'text' ? 'shared' : 'shared-structure';
-      generatedFallbackTextRef.current = null;
-      structureHydratedTextRef.current = restore.source === 'text' ? null : currentText;
+    const action = decideLateDraftRestore({
+      hydratedFrom: source,
+      restoreSource: restore.source,
+      userEdited: userStartedLocalEditRef.current,
+      currentText,
+      shownText:
+        source === 'generated' ? generatedFallbackTextRef.current : restoredTextRef.current,
+      nextText,
+    });
+    if (action === 'skip') {
+      return;
+    }
+    if (action === 'positions-only') {
+      // 원문 판정과 좌표 복원을 분리한다: 텍스트가 같아도 좌표는 dev처럼 최신 초안 기준으로 전달한다.
+      // 복원 상태는 확정하지 않는다 — 편집 전이면 후속 초안(구조에 테이블 추가, 원문에 주석 추가)을 계속 반영한다.
       if (Object.keys(restore.positions).length > 0) {
         onPreviewPositionOverridesChange?.(restore.positions);
       }
@@ -1968,7 +1971,7 @@ export default function DslCodeEditorPanel({
     pendingHydratedTextRef.current = nextText;
     generatedFallbackTextRef.current = null;
     draftHydrationSourceRef.current = restore.source === 'text' ? 'shared' : 'shared-structure';
-    structureHydratedTextRef.current = restore.source === 'text' ? null : nextText;
+    restoredTextRef.current = nextText;
     lastPersistedDraftRecordRef.current = JSON.stringify({
       text: nextText,
       baselineRevision: draftBaselineRevisionRef.current,

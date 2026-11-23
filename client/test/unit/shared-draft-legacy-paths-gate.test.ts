@@ -274,7 +274,7 @@ test('리뷰 4 항목 1·2: 패널은 원문 복원 키를 공유 원문 기준�
   );
   assert.match(panel, /resolveRestoredTextKey\(readCodeModeSharedDraftText\(ydoc\), text, key\)/);
   const late = panel.slice(panel.indexOf('늦게 도착한 공유 초안 (규칙 D'));
-  const branchStart = late.indexOf('if (currentText === nextText) {');
+  const branchStart = late.indexOf("if (action === 'positions-only') {");
   const equalBranch = late.slice(branchStart, late.indexOf('return;', branchStart));
   assert.match(equalBranch, /onPreviewPositionOverridesChange\?\.\(restore\.positions\)/);
 });

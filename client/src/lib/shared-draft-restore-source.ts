@@ -78,3 +78,49 @@ export function resolveSharedDraftRestore(
   }
   return { source: null };
 }
+
+/** 늦게 도착한 공유 초안 처리 */
+export type LateDraftRestoreAction =
+  /** 편집기 텍스트를 초안으로 바꾼다 */
+  | 'apply'
+  /** 텍스트는 같다: 좌표만 전달하고 복원 상태는 확정하지 않는다(후속 초안을 계속 받는다, dev) */
+  | 'positions-only'
+  /** 처리하지 않는다 */
+  | 'skip';
+
+/**
+ * 늦게 도착한 공유 초안을 어떻게 처리할지 정한다 (규칙 D, 순수 함수).
+ * 사용자가 편집하기 전에는 초안이 도착할 때마다(원문·구조 무관) 다시 판정해 최신 초안을 반영한다.
+ * 지금 보이는 텍스트가 마지막으로 복원(또는 생성)한 텍스트일 때만 바꾸고, 원문으로 복원한 편집기를
+ * 구조 재생성으로 덮지는 않는다(승격이 원문을 비운 경우의 주석 보존).
+ *
+ * @param input.hydratedFrom  지금 편집기 텍스트의 출처
+ * @param input.restoreSource 이번 판정의 복원 방법
+ * @param input.userEdited    사용자가 편집을 시작했는지
+ * @param input.currentText   지금 편집기 텍스트
+ * @param input.shownText     마지막으로 복원·생성해 보인 텍스트
+ * @param input.nextText      초안에서 복원할 텍스트
+ * @returns 처리 방법
+ */
+export function decideLateDraftRestore(input: {
+  hydratedFrom: 'shared' | 'shared-structure' | 'local' | 'generated' | null;
+  restoreSource: SharedDraftRestore['source'];
+  userEdited: boolean;
+  currentText: string;
+  shownText: string | null;
+  nextText: string;
+}): LateDraftRestoreAction {
+  const { hydratedFrom, restoreSource, userEdited, currentText, shownText, nextText } = input;
+  if (
+    userEdited ||
+    restoreSource === null ||
+    (hydratedFrom !== 'generated' &&
+      hydratedFrom !== 'shared' &&
+      hydratedFrom !== 'shared-structure')
+  ) {
+    return 'skip';
+  }
+  if (hydratedFrom === 'shared' && restoreSource === 'structure') return 'skip';
+  if (shownText == null || currentText !== shownText) return 'skip';
+  return nextText === currentText ? 'positions-only' : 'apply';
+}
