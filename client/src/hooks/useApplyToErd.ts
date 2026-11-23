@@ -68,8 +68,8 @@ interface UseApplyToErdOptions {
    * null이면 현재 파싱 결과를 쓴다.
    */
   resolveParseResultForApply?: () => DdlParseResult | null;
-  /** 수동 ERD 적용 성공 직후 실행할 후처리 */
-  onManualApplySuccess?: () => void;
+  /** 수동 ERD 적용 성공 직후 실행할 후처리 (적용한 파싱 결과를 받는다) */
+  onManualApplySuccess?: (appliedParseResult: DdlParseResult) => void;
 }
 
 /** useApplyToErd 훅 반환 타입 */
@@ -566,7 +566,7 @@ export function useApplyToErd({
           );
         }
         if (source === 'manual') {
-          onManualApplySuccess?.();
+          onManualApplySuccess?.(parseResult);
           if (!layoutPhase.layoutRejected && !diffPhase.groupRestoreRejected) {
             toast.success(t('erd.codeEditor.success', { count: parseResult.tables.length }));
           }

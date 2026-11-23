@@ -32,6 +32,7 @@ import DslAssistPopup from './DslAssistPopup';
 import QuickTermDialog from './QuickTermDialog';
 import QuickDomainDialog from './QuickDomainDialog';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
+import type { DdlParseResult } from '@/lib/ddl-parser';
 import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
 import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
@@ -310,6 +311,10 @@ export default function DslCodeEditorPanel({
   const lastSharedDraftTextKeyRef = useRef<string | null>(null);
   /** 마지막으로 승격을 판정한 레거시 원문 키 — 사전 등록만으로 같은 원문을 다시 승격하지 않는다(C2) */
   const lastLegacyPromotionKeyRef = useRef<string | null>(null);
+  /** 동기화 훅의 수동 적용 알림 (훅이 아래에서 만들어지므로 ref로 잇는다) */
+  const markManualAppliedRef = useRef<((text: string, schemaHash: string | null) => void) | null>(
+    null,
+  );
   const draftHydrationSourceRef = useRef<
     'shared' | 'shared-structure' | 'local' | 'generated' | null
   >(null);
@@ -708,54 +713,62 @@ export default function DslCodeEditorPanel({
         handleScopedDslChange(formattedDsl);
       }
     }, [dslText, getFormattedDslTextForApply, handleScopedDslChange]),
-    onManualApplySuccess: useCallback(() => {
-      const previewPositionChanges = previewGraph
-        ? diagramPreviewPositionActions.syncPreviewPositionOverridesToPersisted(
-            previewGraph.nodes,
-            previewPositionOverrides,
-            diagramErdStructureSnapshot.readCurrentStructure().nodes,
-          )
-        : null;
+    onManualApplySuccess: useCallback(
+      (appliedParseResult: DdlParseResult) => {
+        // 수동 승인으로 적용한 텍스트·해시를 자동 반영 기준으로 삼는다(되돌리는 입력도 자동 반영, 리뷰 7).
+        markManualAppliedRef.current?.(
+          readCurrentDslText(),
+          buildParsedSchemaHash(appliedParseResult),
+        );
+        const previewPositionChanges = previewGraph
+          ? diagramPreviewPositionActions.syncPreviewPositionOverridesToPersisted(
+              previewGraph.nodes,
+              previewPositionOverrides,
+              diagramErdStructureSnapshot.readCurrentStructure().nodes,
+            )
+          : null;
 
-      const remainingPreviewPositions =
-        previewPositionChanges?.remainingPositionOverrides ?? previewPositionOverrides;
-      if (previewPositionChanges && previewPositionChanges.syncedPreviewNodeIds.length > 0) {
-        onPreviewPositionOverridesChange?.(remainingPreviewPositions);
-      }
+        const remainingPreviewPositions =
+          previewPositionChanges?.remainingPositionOverrides ?? previewPositionOverrides;
+        if (previewPositionChanges && previewPositionChanges.syncedPreviewNodeIds.length > 0) {
+          onPreviewPositionOverridesChange?.(remainingPreviewPositions);
+        }
 
-      setRequiresApplyBeforeFinalize(false);
-      setRequiresPublishedSave(true);
+        setRequiresApplyBeforeFinalize(false);
+        setRequiresPublishedSave(true);
 
-      if (!persistDraft || !draftHydrated) {
-        return;
-      }
+        if (!persistDraft || !draftHydrated) {
+          return;
+        }
 
-      const nextBaselineRevision = buildCurrentPersistedRevisionHash();
-      draftBaselineRevisionRef.current = nextBaselineRevision;
-      reconcileSharedDraftAfterPersistedApply(nextBaselineRevision, parsedSchemaHash);
-      persistDraftRecordImmediately({
-        text: dslText,
-        baselineRevision: nextBaselineRevision,
-        previewPositions: remainingPreviewPositions,
-        isIntentionalBlank: dslText.trim().length === 0,
-        isConfirmedBlank: dslText.trim().length === 0 && confirmedBlankDraftRef.current,
-      });
-    }, [
-      buildCurrentPersistedRevisionHash,
-      diagramErdStructureSnapshot,
-      diagramPreviewPositionActions,
-      draftHydrated,
-      dslText,
-      onPreviewPositionOverridesChange,
-      parsedSchemaHash,
-      previewGraph,
-      persistDraft,
-      persistDraftRecordImmediately,
-      previewPositionOverrides,
-      reconcileSharedDraftAfterPersistedApply,
-      setRequiresApplyBeforeFinalize,
-      setRequiresPublishedSave,
-    ]),
+        const nextBaselineRevision = buildCurrentPersistedRevisionHash();
+        draftBaselineRevisionRef.current = nextBaselineRevision;
+        reconcileSharedDraftAfterPersistedApply(nextBaselineRevision, parsedSchemaHash);
+        persistDraftRecordImmediately({
+          text: dslText,
+          baselineRevision: nextBaselineRevision,
+          previewPositions: remainingPreviewPositions,
+          isIntentionalBlank: dslText.trim().length === 0,
+          isConfirmedBlank: dslText.trim().length === 0 && confirmedBlankDraftRef.current,
+        });
+      },
+      [
+        buildCurrentPersistedRevisionHash,
+        diagramErdStructureSnapshot,
+        diagramPreviewPositionActions,
+        draftHydrated,
+        dslText,
+        onPreviewPositionOverridesChange,
+        parsedSchemaHash,
+        previewGraph,
+        persistDraft,
+        persistDraftRecordImmediately,
+        previewPositionOverrides,
+        reconcileSharedDraftAfterPersistedApply,
+        setRequiresApplyBeforeFinalize,
+        setRequiresPublishedSave,
+      ],
+    ),
   });
 
   // ERD→Code 동기화 시 커서/스크롤 보존 가드
@@ -999,6 +1012,7 @@ export default function DslCodeEditorPanel({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
+    markManualApplied,
     syncStatus,
     draftState,
   } = useBidirectionalCodeSync({
@@ -1018,6 +1032,7 @@ export default function DslCodeEditorPanel({
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
   });
+  markManualAppliedRef.current = markManualApplied;
 
   const isPersistedDraftStale = codeModeDraftPersistStatus === 'stale';
 

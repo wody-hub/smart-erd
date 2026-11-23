@@ -67,6 +67,11 @@ interface UseBidirectionalCodeSyncReturn {
   handleGeneratedCodeChange: (text: string) => void;
   /** queue timeout 보류 상태를 수동으로 해제한다. */
   clearQueueTimeoutHold: () => void;
+  /**
+   * 수동 적용(확인 승인) 성공을 알린다. 마지막 적용 텍스트·해시를 수동 적용한 값으로 바꿔, 이후 이전 텍스트로
+   * 되돌리는 입력도 자동 반영되게 한다(같은 텍스트·해시의 재반영 방지는 그대로).
+   */
+  markManualApplied: (text: string, schemaHash: string | null) => void;
   /** 동기화 상태 */
   syncStatus: SyncStatus;
   /** draft reconcile 상태 */
@@ -577,10 +582,17 @@ export function useBidirectionalCodeSync({
     syncStatus,
   ]);
 
+  const markManualApplied = useCallback((text: string, schemaHash: string | null) => {
+    lastAppliedCodeTextRef.current = text;
+    lastAppliedSchemaHashRef.current = schemaHash;
+    userEditingSessionRef.current = false;
+  }, []);
+
   return {
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
+    markManualApplied,
     syncStatus,
     draftState,
   };

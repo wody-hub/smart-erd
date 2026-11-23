@@ -412,6 +412,13 @@ function SqlDdlEditor({
   const { dbms, ddlText, parseResult, parsing, handleDdlChange, handleDbmsChange } = useDdlParse({
     persistDbms: true,
   });
+  /** 최신 편집기 텍스트 (수동 적용 성공 시 자동 반영 기준으로 알린다) */
+  const ddlTextRef = useRef(ddlText);
+  ddlTextRef.current = ddlText;
+  /** 동기화 훅의 수동 적용 알림 (훅이 아래에서 만들어지므로 ref로 잇는다) */
+  const markManualAppliedRef = useRef<((text: string, schemaHash: string | null) => void) | null>(
+    null,
+  );
   /** 현재 사전 투영 (DDL 생성과 적용 직전 사전 상태 조정이 같은 투영을 쓴다) */
   const { projectTable, verified: isDictionaryVerified } = useDictionaryProjection();
   const dictionaryProjection = useMemo(() => ({ projectTable }), [projectTable]);
@@ -433,6 +440,15 @@ function SqlDdlEditor({
     // SQL DDL 전체 적용도 쓰기용으로 확인된 사전에서만 한다(미확인 참조를 지우지 않도록).
     isDictionaryComplete: isDictionaryVerified,
     dictionaryProjection,
+    onManualApplySuccess: useCallback(
+      (appliedParseResult: DdlParseResult) =>
+        // 수동 승인으로 적용한 텍스트·해시를 자동 반영 기준으로 삼는다(되돌리는 입력도 자동 반영, 리뷰 7).
+        markManualAppliedRef.current?.(
+          ddlTextRef.current,
+          buildParsedSchemaHash(appliedParseResult),
+        ),
+      [],
+    ),
   });
 
   /** ERD → SQL DDL 생성 함수 (useCodeEditorRefresh에 전달) */
@@ -466,6 +482,7 @@ function SqlDdlEditor({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
+    markManualApplied,
     syncStatus,
     draftState,
   } = useBidirectionalCodeSync({
@@ -483,6 +500,7 @@ function SqlDdlEditor({
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
   });
+  markManualAppliedRef.current = markManualApplied;
 
   const handleApplyWithSyncReset = useCallback(() => {
     if (isCodeEditorApplyBlocked(draftState)) {
