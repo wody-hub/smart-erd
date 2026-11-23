@@ -189,7 +189,12 @@ function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
       useDiagramErdApplyRuntime: () => ({
         currentNodes: nodes(),
         getCurrentNodes: nodes,
-        captureBeforeState: () => ({ nodes: nodes(), edges: [], groups: [], layoutNodes: nodes() }),
+        captureBeforeState: () => ({
+          nodes: nodes(),
+          edges: (JSON.parse(yDocToJson(doc)) as { edges: unknown[] }).edges,
+          groups: [],
+          layoutNodes: nodes(),
+        }),
         getCurrentState: () => ({ nodes: [], edges: [] }),
         applyLayout: () => 'applied',
       }),
@@ -747,3 +752,166 @@ test('리뷰 12 (6): 테이블 단위 거절은 테이블 문구로 알린다 (�
   assert.match(apply.toasts[0], /^erd\.codeEditor\.dictionaryTableLockedApply /);
   doc.destroy();
 });
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`리뷰 13 (1) [R] (${path}): 사전 개명 뒤 무편집 승인 다음에도 같은 편집기의 후속 편집(일반 컬럼 추가·연결 줄 삭제)이 적용된다`, async () => {
+    const { doc, synced } = await seeded(explicitDoc(), PROJECT);
+    const renamed = renamedTerm21('new_no');
+    const apply = applyHarness(doc, path);
+    await apply.manual(synced.parsed, renamed, { ...synced, project: PROJECT });
+    assert.deepEqual(apply.toasts, []);
+    // 같은 편집기(같은 훅): 일반 컬럼 memo 추가
+    const withMemo = synced.text.replace('"id" BIGINT', '"id" BIGINT,\n  "memo" TEXT');
+    assert.notEqual(withMemo, synced.text);
+    await apply.manual(await parseDdl(withMemo, 'postgresql'), renamed);
+    assert.deepEqual(apply.toasts, []);
+    assert.ok(storedNodes(doc)[0].data.columns.some(({ name }) => name === 'memo'));
+    // 연결 컬럼 줄 삭제
+    const removed = withMemo
+      .replace(/,\s*"no" BIGINT/, '')
+      .replace(/COMMENT ON COLUMN "t"\."no"[^\n]*\n?/, '');
+    await apply.manual(await parseDdl(removed, 'postgresql'), renamed);
+    assert.deepEqual(apply.toasts, []);
+    assert.deepEqual(
+      storedNodes(doc)[0].data.columns.map(({ name }) => name),
+      ['id', 'memo'],
+    );
+    doc.destroy();
+  });
+
+  test(`리뷰 13 (2) (${path}): 사전에서 명시 연결 두 컬럼의 물리명을 맞바꾼 뒤 no의 NOT NULL을 빼면 21이 바뀐다 (기준선 ID 우선)`, async () => {
+    const nodes: TableNode[] = [
+      {
+        id: 't',
+        type: 'table',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 't',
+          columns: [
+            {
+              id: 'c21',
+              name: 'no',
+              type: 'BIGINT',
+              logicalName: '번호',
+              termId: 21,
+              nullable: false,
+            },
+            {
+              id: 'c22',
+              name: 'qty',
+              type: 'BIGINT',
+              logicalName: '수량',
+              termId: 22,
+              nullable: false,
+            },
+          ],
+        },
+      },
+    ];
+    const { doc, synced } = await seeded(nodes, PROJECT);
+    assert.match(synced.text, /"no" BIGINT NOT NULL/);
+    const swapped = dictionaryOf({
+      ...V1,
+      terms: V1.terms.map((item) =>
+        item.id === 21
+          ? { ...item, physicalName: 'qty' }
+          : item.id === 22
+            ? { ...item, physicalName: 'no' }
+            : item,
+      ),
+    }).project;
+    const edited = synced.text.replace('"no" BIGINT NOT NULL', '"no" BIGINT');
+    const apply = applyHarness(doc, path);
+    await apply.manual(await parseDdl(edited, 'postgresql'), swapped, {
+      ...synced,
+      project: PROJECT,
+    });
+    const byTerm = new Map(storedNodes(doc)[0].data.columns.map((c) => [c.termId, c.nullable]));
+    assert.equal(byTerm.get(21), true, '사용자가 고친 줄(기준선의 21)');
+    assert.equal(byTerm.get(22), false, '22는 그대로');
+    doc.destroy();
+  });
+
+  test(`리뷰 13 (3) (${path}): 저장 순서(자식→부모)와 생성 순서(부모→자식)가 달라도 무편집 승인은 쓰지 않는다 (테이블 ID·그룹 유지)`, async () => {
+    const nodes: TableNode[] = [
+      {
+        id: 'child',
+        type: 'table',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'child',
+          columns: [
+            { id: 'cid', name: 'id', type: 'BIGINT', pk: true, nullable: false },
+            { id: 'cfk', name: 'parent_id', type: 'BIGINT', nullable: true },
+          ],
+        },
+      },
+      {
+        id: 'parent',
+        type: 'table',
+        position: { x: 300, y: 0 },
+        data: {
+          label: 'parent',
+          columns: [{ id: 'pid', name: 'id', type: 'BIGINT', pk: true, nullable: false }],
+        },
+      },
+    ];
+    const edges = [
+      {
+        id: 'e-parent-pid-source-child-cfk-target',
+        source: 'parent',
+        target: 'child',
+        sourceHandle: 'parent-pid-source',
+        targetHandle: 'child-cfk-target',
+        type: 'relation',
+        data: { relationType: 'non-identifying' },
+      },
+    ];
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges }), 'test');
+    const text = generateDdl(projectNodesForOutput(nodes, PROJECT), edges as never, 'postgresql');
+    assert.ok(text.indexOf('"parent"') < text.indexOf('"child"'), '생성기는 부모→자식');
+    const parsed = await parseDdl(text, 'postgresql');
+    const stored = yDocToJson(doc);
+    let updates = 0;
+    doc.on('update', () => updates++);
+    const apply = applyHarness(doc, path);
+    await apply.manual(parsed, PROJECT, { text, parsed, project: PROJECT });
+    assert.deepEqual(apply.toasts, []);
+    assert.equal(updates, 0);
+    assert.equal(yDocToJson(doc), stored);
+    doc.destroy();
+  });
+
+  test(`리뷰 13 (4) (${path}): 추론 컬럼의 주석만 바꿔 이름 보정·해제 표식이 필요해도 편집하지 않은 저장 타입은 그대로`, async () => {
+    const nodes: TableNode[] = [
+      {
+        id: 't',
+        type: 'table',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 't',
+          columns: [{ id: 'c', name: 'number', type: 'TEXT', logicalName: '번호', domainId: 12 }],
+        },
+      },
+    ];
+    const shownBefore = PROJECT(nodes[0].data).columns[0];
+    assert.deepEqual(
+      [shownBefore.name, shownBefore.type, shownBefore.link],
+      ['no', 'BIGINT', 'inferred'],
+    );
+    const { doc, synced } = await seeded(nodes, PROJECT);
+    const edited = synced.text.replace("IS '번호'", "IS '수량'");
+    const apply = applyHarness(doc, path);
+    await apply.manual(await parseDdl(edited, 'postgresql'), PROJECT, {
+      ...synced,
+      project: PROJECT,
+    });
+    assert.deepEqual(apply.toasts, []);
+    const [column] = storedNodes(doc)[0].data.columns;
+    assert.equal(column.type, 'TEXT', '편집하지 않은 저장 타입 유지');
+    const [shown] = projectNodesForOutput(storedNodes(doc), PROJECT)[0].data.columns;
+    assert.deepEqual([shown.name, shown.type], ['no', 'BIGINT'], '사용자가 보던 값 유지');
+    doc.destroy();
+  });
+}

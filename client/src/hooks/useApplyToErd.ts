@@ -1,7 +1,9 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
 import {
+  annotateAppliedBaseline,
   annotateBaseline,
   buildApprovedDiffPlan,
+  isReorderedFromBaseline,
   planParsedSchemaWrite,
   type DictionaryWriteApproved,
   type ProjectTableFn,
@@ -636,16 +638,19 @@ export function useApplyToErd({
       try {
         unchanged =
           buildApprovedDiffPlan(applicableResult, beforeNodes, beforeEdges).summary
-            .totalOperations === 0 && hasSameOrder(applicableResult, beforeNodes);
+            .totalOperations === 0 &&
+          // 순서는 사용자가 기준선 대비 바꿨을 때만 변경이다(생성기 출력 순서와 저장 순서의 차이는 아님).
+          (isReorderedFromBaseline(parseResult, baselineRef.current) === false ||
+            hasSameOrder(applicableResult, beforeNodes));
       } catch {
         unchanged = false;
       }
       if (unchanged) {
         setBaseline(
-          annotateBaseline(
+          annotateAppliedBaseline(
             parseResult,
+            applicableResult,
             diagramErdApplyRuntime.getCurrentNodes(),
-            dictionaryProjection.projectTable,
           ),
         );
         if (source === 'manual') {
@@ -679,10 +684,10 @@ export function useApplyToErd({
         const replaceDurationMs = performance.now() - replaceStart;
         // 적용한 원문이 새 기준선이다(편집기 텍스트 = 문서).
         setBaseline(
-          annotateBaseline(
+          annotateAppliedBaseline(
             parseResult,
+            applicableResult,
             diagramErdApplyRuntime.getCurrentNodes(),
-            dictionaryProjection.projectTable,
           ),
         );
         if (source === 'manual') {

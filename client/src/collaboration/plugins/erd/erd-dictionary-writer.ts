@@ -832,7 +832,7 @@ function newDslColumn(column: ParsedColumn, view: ProjectedColumn): ParsedColumn
 }
 
 /**
- * 파싱 항목을 현재 항목에 대응시킨다 (R1). 먼저 투영 키(DDL 화면 물리명·DSL 논리명)+순번으로 맞추고,
+ * 파싱 항목을 현재 항목에 대응시킨다 (R1). 기준선 표시(문서 항목 ID)가 있으면 먼저 그것으로, 다음에 투영 키(DDL 화면 물리명·DSL 논리명)+순번으로 맞추고,
  * DDL에서 맞지 않은 항목 중 기준선과 같은 항목만 저장 물리명+순번으로 한 번 더 맞춘다 — 사전 변경으로 화면
  * 물리명만 바뀌고 텍스트가 그대로인 경우 같은 항목으로 본다(삭제+추가로 쓰지 않는다, I1). 한 현재 항목은 한 번만 쓴다.
  *
@@ -861,9 +861,20 @@ function matchKeys(
 ): (number | undefined)[] {
   const byKey = new Map(currentKeys.map((key, index) => [key, index]));
   const used = new Set<number>();
-  let matches = parsedKeys.map((key) => {
-    const index = byKey.get(key);
-    if (index !== undefined) used.add(index);
+  // 기준선이 가리키던 문서 항목이 먼저다(같은 텍스트 줄 = 같은 항목). 사전이 이름을 바꾸거나 맞바꿔도
+  // 현재 화면 이름으로 다른 항목에 잇지 않는다.
+  let matches = parsedKeys.map((_, position) => {
+    const id = identities?.parsed[position];
+    const index = id === undefined ? -1 : identities!.current.indexOf(id);
+    if (index < 0 || used.has(index)) return undefined;
+    used.add(index);
+    return index;
+  });
+  matches = matches.map((matched, position) => {
+    if (matched !== undefined) return matched;
+    const index = byKey.get(parsedKeys[position]);
+    if (index === undefined || used.has(index)) return undefined;
+    used.add(index);
     return index;
   });
   /**
@@ -881,16 +892,6 @@ function matchKeys(
       return fallback;
     });
   };
-  // 기준선이 가리키던 문서 항목(같은 텍스트 줄 = 같은 항목). 사전 개명으로 화면 키가 달라져도 잇는다.
-  if (identities) {
-    fill(
-      (position) => {
-        const id = identities.parsed[position];
-        return id === undefined ? -1 : identities.current.indexOf(id);
-      },
-      () => true,
-    );
-  }
   if (storedKeys) {
     const byStored = new Map(storedKeys.map((key, index) => [key, index]));
     fill(
@@ -1099,6 +1100,89 @@ export function annotateBaseline(
 }
 
 /**
+ * 적용 직후의 기준선을 표시한다. 적용한 원문의 각 줄은 작성기가 정한 저장 이름(승인 결과)으로 문서에 쓰였으므로
+ * 화면 이름이 아니라 저장 이름으로 문서 항목을 찾는다 — 사전 개명으로 화면 이름이 텍스트와 달라도 ID가 끊기지 않는다.
+ *
+ * @param parsed   적용한 원문의 파싱 결과
+ * @param approved 같은 위치의 승인 결과 (저장 이름)
+ * @param nodes    적용 직후 저장 노드
+ * @returns 표시한 기준선
+ */
+export function annotateAppliedBaseline(
+  parsed: DdlParseResult,
+  approved: DdlParseResult,
+  nodes: readonly TableNode[],
+): DdlParseResult {
+  const byLabel = new Map(
+    ordinalKeys(nodes.map(({ data }) => data.label)).map((key, index) => [key, nodes[index]]),
+  );
+  const tableKeys = ordinalKeys(approved.tables.map(({ name }) => name));
+  const tables = parsed.tables.map((table, tableIndex) => {
+    const copy = { ...table, columns: table.columns.map((column) => ({ ...column })) };
+    const node = byLabel.get(tableKeys[tableIndex]);
+    const written = approved.tables[tableIndex];
+    if (!node || !written) return copy;
+    baselineTableIds.set(copy, node.id);
+    const byName = new Map(
+      ordinalKeys(node.data.columns.map(({ name }) => name)).map((key, index) => [
+        key,
+        node.data.columns[index].id,
+      ]),
+    );
+    const columnKeys = ordinalKeys(written.columns.map(({ name }) => name));
+    copy.columns.forEach((column, index) => {
+      const id = byName.get(columnKeys[index]);
+      if (id !== undefined) baselineColumnIds.set(column, id);
+    });
+    return copy;
+  });
+  const annotated = { ...parsed, tables };
+  annotatedBaselines.add(annotated);
+  return annotated;
+}
+
+/**
+ * 사용자가 기준선 대비 테이블·컬럼 순서를 바꿨는지 판정한다. 생성기 출력 순서(FK 부모 먼저 등)와 저장 순서의
+ * 차이는 사용자 변경이 아니다. 둘 다에 있는 키의 상대 순서만 비교한다.
+ *
+ * @param parsed   적용할 원문의 파싱 결과
+ * @param baseline 기준선 (null이면 모름)
+ * @returns 바꿨으면 true, 아니면 false, 기준선을 모르면 null
+ */
+export function isReorderedFromBaseline(
+  parsed: DdlParseResult,
+  baseline: DdlParseResult | null,
+): boolean | null {
+  if (!baseline) return null;
+  const { dialect } = parsed;
+  /**
+   * 두 키 목록에서 공통 키의 상대 순서가 다른지 본다.
+   *
+   * @param next 새 키
+   * @param base 기준선 키
+   * @returns 순서가 다르면 true
+   */
+  const reordered = (next: readonly string[], base: readonly string[]) => {
+    const common = new Set(next.filter((key) => base.includes(key)));
+    const a = next.filter((key) => common.has(key));
+    const b = base.filter((key) => common.has(key));
+    return a.some((key, index) => key !== b[index]);
+  };
+  const nextKeys = ordinalKeys(parsed.tables.map((table) => textTableKey(table, dialect)));
+  const baseKeys = ordinalKeys(baseline.tables.map((table) => textTableKey(table, dialect)));
+  if (reordered(nextKeys, baseKeys)) return true;
+  const baseByKey = new Map(baseKeys.map((key, index) => [key, baseline.tables[index]]));
+  return parsed.tables.some((table, index) => {
+    const base = baseByKey.get(nextKeys[index]);
+    if (!base) return false;
+    return reordered(
+      ordinalKeys(table.columns.map((column) => textColumnKey(column, dialect))),
+      ordinalKeys(base.columns.map((column) => textColumnKey(column, dialect))),
+    );
+  });
+}
+
+/**
  * 파싱 결과에 현재 문서의 사전 상태를 되살리고 쓰기를 판정한다.
  * 이름과 순번이 같은 항목만 저장 상태를 승계한다(R1·R2). DDL은 투영 물리명을, DSL은 투영 논리명(없으면
  * 라벨)을 비교한다. 다른 키의 추가·삭제는 위치로 개명을 추정하지 않고 허용한다(R3·R4). 같은 논리 주석으로
@@ -1279,7 +1363,16 @@ export function planParsedSchemaWrite(
       ...(written.domainId !== undefined ? { domainId: written.domainId } : {}),
       ...(view.link === 'inferred' ? { termUnlinked: true, termId: undefined } : {}),
     };
-    if (!matchesWritten(candidate)) candidate = { ...candidate, name, type };
+    // 이름·타입은 각각 화면값이 다를 때만 쓴다(편집하지 않은 저장 타입을 이름 보정 때문에 덮지 않는다).
+    if (!matchesWritten(candidate) && shownOf(candidate).name !== name) {
+      candidate = { ...candidate, name };
+    }
+    if (
+      !matchesWritten(candidate) &&
+      typeKey(shownOf(candidate).type, dialect) !== typeKey(type, dialect)
+    ) {
+      candidate = { ...candidate, type };
+    }
     if (
       !matchesWritten(candidate) &&
       written.domainId === undefined &&
