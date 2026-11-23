@@ -1,4 +1,9 @@
 import { useState, useCallback, useMemo } from 'react';
+import {
+  findTermOwnedOverrides,
+  preserveUnlinkedDictionaryState,
+} from '@/lib/dsl-dictionary-ownership';
+import type { Term } from '@/types/dictionary';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { Edge, Node } from '@xyflow/react';
@@ -52,6 +57,14 @@ interface UseApplyToErdOptions {
    * false면 사전에서 못 찾은 용어·도메인이 "연결 없음"으로 파싱돼 기존 연결을 지우므로 적용을 막는다.
    */
   isDictionaryComplete?: boolean;
+  /**
+   * DSL 사전 소유권 규칙 (DSL 편집기만 전달). 주면 적용 직전에 문서의 연결 해제 의도를 되살리고,
+   * 용어 연결 컬럼에 용어와 다른 도메인·타입을 적은 결과는 적용을 거절한다(결정 ①·②).
+   */
+  dictionaryOwnership?: {
+    /** 활성 용어 조회 */
+    findTermById: (id: number) => Pick<Term, 'id' | 'domainId'> | undefined;
+  };
   /** 수동 ERD 적용 직전 실행할 사전 검증 */
   beforeManualApply?: () => boolean;
   /** 수동 ERD 적용을 실제 실행하기 직전 수행할 후처리 */
@@ -337,6 +350,7 @@ export function useApplyToErd({
   policyScope = {},
   hasBlockingStructureLocks = false,
   isDictionaryComplete = true,
+  dictionaryOwnership,
   beforeManualApply,
   beforeExecuteManualApply,
   onManualApplySuccess,
@@ -423,6 +437,26 @@ export function useApplyToErd({
         return false;
       }
 
+      let applicableResult = parseResult;
+      if (dictionaryOwnership) {
+        applicableResult = preserveUnlinkedDictionaryState(parseResult, beforeNodes);
+        const [violation] = findTermOwnedOverrides(
+          applicableResult,
+          dictionaryOwnership.findTermById,
+        );
+        if (violation) {
+          if (source === 'manual') {
+            toast.error(
+              t('erd.codeEditor.termOwnsDomainApply', {
+                table: violation.table,
+                column: violation.column,
+              }),
+            );
+          }
+          return false;
+        }
+      }
+
       if (source === 'manual' && beforeManualApply && !beforeManualApply()) {
         return false;
       }
@@ -455,7 +489,7 @@ export function useApplyToErd({
           beforeNodes,
           beforeEdges,
           beforeGroups,
-          parseResult,
+          parseResult: applicableResult,
           replaceFromDdl: replaceFromDdlThroughSession,
           applyDiffPlan: applyDiffPlanThroughSession,
           updateGroupTables: updateGroupTablesThroughSession,
@@ -532,6 +566,7 @@ export function useApplyToErd({
       syncPolicy,
       hasBlockingStructureLocks,
       isDictionaryComplete,
+      dictionaryOwnership,
       beforeManualApply,
       onManualApplySuccess,
       t,

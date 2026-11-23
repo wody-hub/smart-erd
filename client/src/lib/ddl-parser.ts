@@ -21,6 +21,8 @@ export interface ParsedColumn {
   termId?: number;
   /** DSL 파서에서 해석된 Domain ID */
   domainId?: number;
+  /** 문서에서 사용자가 연결 해제한 컬럼 (DSL 적용 시 보존) */
+  termUnlinked?: boolean;
 }
 
 /** DDL 파싱된 테이블 정보 */
@@ -33,6 +35,8 @@ export interface ParsedTable {
   logicalTableName?: string;
   /** DSL 파서에서 해석된 테이블 Term ID */
   tableTermId?: number;
+  /** 문서에서 사용자가 연결 해제한 테이블 (DSL 적용 시 보존) */
+  tableTermUnlinked?: boolean;
   /** 컬럼 목록 */
   columns: ParsedColumn[];
 }

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "Read-time dictionary projection vectors shared by client (dictionary-projection-shared-vectors.test.ts) and server (P4). Expected objects are partial: only listed fields are compared; null means absent.",
+  "description": "Read-time dictionary projection vectors shared by client (dictionary-projection-shared-vectors.test.ts) and server (P4). Expected objects are partial: only listed fields are compared; null means absent. Contract: the unlink marker wins over any termId; an explicit termId found in neither active nor retired terms counts as no reference (stored values, then logical-name inference is allowed).",
   "cases": [
     {
       "name": "explicit link follows term physical name and domain type change",
@@ -3200,6 +3200,138 @@
                 "name": "route",
                 "termId": null,
                 "link": "none"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "unlink marker wins over a termId left by a concurrent writer",
+      "snapshot": {
+        "setId": 7,
+        "version": 2,
+        "terms": [
+          {
+            "id": 20,
+            "logicalName": "등록 일시",
+            "physicalName": "reg_dt_v2",
+            "domainId": 11
+          },
+          {
+            "id": 21,
+            "logicalName": "회원 번호",
+            "physicalName": "mbr_no",
+            "domainId": 12
+          },
+          {
+            "id": 22,
+            "logicalName": "회원 이름",
+            "physicalName": "mbr_nm",
+            "domainId": null
+          },
+          {
+            "id": 30,
+            "logicalName": "회원",
+            "physicalName": "mbr",
+            "domainId": null
+          }
+        ],
+        "domains": [
+          {
+            "id": 11,
+            "logicalName": "일시",
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 12,
+            "logicalName": "번호",
+            "physicalType": "BIGINT"
+          },
+          {
+            "id": 13,
+            "logicalName": "이름",
+            "physicalType": "VARCHAR(100)"
+          }
+        ],
+        "words": [
+          {
+            "logicalName": "등록",
+            "physicalName": "reg"
+          },
+          {
+            "logicalName": "일시",
+            "physicalName": "dt"
+          },
+          {
+            "logicalName": "회원",
+            "physicalName": "mbr"
+          },
+          {
+            "logicalName": "번호",
+            "physicalName": "no"
+          },
+          {
+            "logicalName": "이름",
+            "physicalName": "nm"
+          }
+        ],
+        "retiredTerms": [
+          {
+            "id": 40,
+            "logicalName": "삭제 일시",
+            "physicalName": "del_dt",
+            "domainId": 11,
+            "physicalType": "TIMESTAMP"
+          },
+          {
+            "id": 41,
+            "logicalName": "구 이름",
+            "physicalName": "old_nm",
+            "domainId": null,
+            "physicalType": null
+          }
+        ]
+      },
+      "stored": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "my_tbl",
+            "logicalTableName": "회원",
+            "tableTermId": 30,
+            "tableTermUnlinked": true,
+            "columns": [
+              {
+                "id": "c1",
+                "name": "my_reg",
+                "type": "DATE",
+                "logicalName": "등록 일시",
+                "termId": 20,
+                "domainId": 11,
+                "termUnlinked": true
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "tables": [
+          {
+            "id": "t1",
+            "label": "my_tbl",
+            "logicalTableName": "회원",
+            "tableTermId": null,
+            "link": "none",
+            "columns": [
+              {
+                "id": "c1",
+                "name": "my_reg",
+                "type": "TIMESTAMP",
+                "termId": null,
+                "domainId": 11,
+                "link": "none",
+                "retired": false
               }
             ]
           }

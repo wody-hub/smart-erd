@@ -1893,7 +1893,8 @@
       "refreshConfirmDescription": "Current edits will be replaced with code generated from the ERD. Continue?",
       "refreshConfirmDescriptionRemotePending": "To reconcile remote changes, your local draft will be discarded and the code will be regenerated from the ERD. Continue?",
       "refreshConfirmDescriptionInvalidDraft": "Your current draft has syntax errors. It will be discarded and regenerated from the ERD. Continue?",
-      "refreshConfirmDescriptionStaleDraft": "Your stale shared draft will be discarded and the code will be reset to the saved ERD state. Continue?"
+      "refreshConfirmDescriptionStaleDraft": "Your stale shared draft will be discarded and the code will be reset to the saved ERD state. Continue?",
+      "termOwnsDomainApply": "{{table}}.{{column}} is linked to a dictionary term, so its domain and type come from the term. Remove the domain/type from the DSL or unlink the column on the canvas."
     },
     "lock": {
       "lockedBy": "{{name}} is editing",

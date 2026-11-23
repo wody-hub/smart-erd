@@ -195,6 +195,7 @@ export function populateFromDdl(
         logicalName: col.logicalName || col.comment || undefined,
         termId: col.termId,
         domainId: col.domainId,
+        ...(col.termUnlinked ? { termUnlinked: true } : {}),
       };
     });
 
@@ -217,6 +218,7 @@ export function populateFromDdl(
       columns,
       logicalTableName: table.logicalTableName || table.comment || undefined,
       tableTermId: table.tableTermId,
+      ...(table.tableTermUnlinked ? { tableTermUnlinked: true } : {}),
       headerColor: restoredTableMeta?.headerColor,
       handleLayout: restoredTableMeta?.handleLayout,
     };

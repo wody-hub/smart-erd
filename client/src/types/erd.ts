@@ -36,7 +36,7 @@ export interface Column {
   domainId?: number;
   /**
    * 사용자가 "연결 해제"한 컬럼 표식. true이면 논리명이 용어와 같아도 읽을 때 자동 연결하지 않는다.
-   * termId가 있으면 무시된다(명시 연결이 우선).
+   * termId보다 우선한다(동시 편집 병합에서 termId가 함께 남아도 해제로 본다). 명시 선택·연결 고정은 표식을 지운다.
    */
   termUnlinked?: boolean;
   /** 저장값 표식: 투영값은 이 타입에 대입할 수 없다 */

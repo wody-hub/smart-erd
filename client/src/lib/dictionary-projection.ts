@@ -164,8 +164,9 @@ interface LinkResolution {
 /**
  * 저장된 용어 참조와 논리명으로 연결을 해석한다.
  *
- * 순서: 명시 참조(활성 → 폐기 동결값) → 해제 표식이 없으면 논리명 자동 연결(엄격 조합 + 등록 용어).
- * 참조가 활성·폐기 어디에도 없으면 참조가 없는 것과 같다.
+ * 순서: 해제 표식이 있으면 연결 없음(표식이 ID보다 우선 — 동시 편집 병합에서 해제 의도가 이긴다)
+ * → 명시 참조(활성 → 폐기 동결값) → 논리명 자동 연결(엄격 조합 + 등록 용어).
+ * 참조가 활성·폐기 어디에도 없으면 참조가 없는 것과 같다(저장값, 이어서 논리명 자동 연결 허용).
  *
  * @param termId      저장된 용어 ID
  * @param logicalName 저장된 논리명
@@ -179,13 +180,16 @@ function resolveLink(
   unlinked: boolean | undefined,
   source: DictionaryProjectionSource,
 ): LinkResolution {
+  if (unlinked) {
+    return { link: 'none' };
+  }
   if (termId != null) {
     const term = source.findTermById(termId);
     if (term) return { link: 'explicit', derived: deriveFromTerm(term, source) };
     const retired = source.findRetiredTermById(termId);
     if (retired) return { link: 'retired', derived: deriveFromRetired(retired) };
   }
-  if (unlinked || !logicalName?.trim()) {
+  if (!logicalName?.trim()) {
     return { link: 'none' };
   }
   const resolution = source.resolveLogicalName(logicalName);
