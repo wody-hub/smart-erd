@@ -1,7 +1,4 @@
 import { useDocumentMutationSession } from '@/collaboration/core/session/document-mutation-session';
-import { projectNodesForOutput } from '@/lib/dictionary-projection';
-import { reconcileParsedDictionaryState } from '@/lib/dsl-dictionary-ownership';
-import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import type { DiagramDocumentMutationSession } from '@/collaboration/channel/diagram/diagram-document-mutation-session';
 import { memo, startTransition, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -36,8 +33,13 @@ import QuickTermDialog from './QuickTermDialog';
 import QuickDomainDialog from './QuickDomainDialog';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
 import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
-import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
+import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
+import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { reconcileParsedDictionaryState } from '@/lib/dsl-dictionary-ownership';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
+import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
+import { buildSharedDraftWriteKey } from '@/lib/shared-draft-write-key';
 import {
   buildParsedSchemaHash,
   buildPersistedDiagramSchemaHash,
@@ -47,21 +49,18 @@ import {
   buildParseResultFromSharedSchemaDraft,
   clearSharedSchemaDraft,
   getSharedSchemaDraftMap,
-  deriveSharedSchemaDraftStructure,
   hasSharedSchemaDraftContent,
   readSharedSchemaDraftSnapshot,
   SHARED_SCHEMA_DRAFT_ORIGIN,
   shouldClearSharedSchemaDraftAfterPersistedApply,
   writeSharedSchemaDraftSnapshot,
   type SharedSchemaDraftSnapshot,
-  type SharedSchemaDraftWriteInput,
 } from '@/lib/shared-schema-draft';
 import {
   clearCodeModeSharedDraft,
+  getCodeModeSharedDraftMap,
   readCodeModeSharedDraftSnapshot,
-  writeCodeModeSharedDraftTextMerged,
-  observeCodeModeSharedDraft,
-  readCodeModeSharedDraftText,
+  writeCodeModeSharedDraftTextSnapshot,
   type CodeModeSharedDraftSnapshot,
 } from '@/lib/code-mode-shared-draft';
 import {
@@ -312,8 +311,8 @@ export default function DslCodeEditorPanel({
   const lastPersistedDraftRecordRef = useRef<string | null>(null);
   const pendingHydratedTextRef = useRef<string | null>(null);
   const generatedFallbackTextRef = useRef<string | null>(null);
-  /** 마지막으로 공유 원문과 동기화한 텍스트 (3-way 병합 기준; null이면 아직 동기화 전) */
-  const lastSyncedSharedTextRef = useRef<string | null>(null);
+  /** 마지막으로 공유 초안에 쓴 원문·필드 키 (같으면 쓰지 않는다 — 사전 변경만으로는 초안 쓰기 0) */
+  const lastSharedDraftWriteKeyRef = useRef<string | null>(null);
   const draftHydrationSourceRef = useRef<'shared' | 'local' | 'generated' | null>(null);
   const userStartedLocalEditRef = useRef(false);
   const finalizeRequestedRef = useRef(false);
@@ -541,6 +540,7 @@ export default function DslCodeEditorPanel({
   const hasDictionary = isDictionaryReady;
 
   /** ERD → DSL 생성 함수 (useCodeEditorRefresh에 전달) */
+  /** 현재 사전 투영 (DSL 생성·적용 직전 조정·미리보기가 같은 투영을 쓴다) */
   const { projectTable } = useDictionaryProjection();
   const generate = useCallback(
     (nodes: TableNode[], edges: ERDEdge[]) =>
@@ -569,18 +569,20 @@ export default function DslCodeEditorPanel({
    */
   const isDictionaryApplySafe =
     isDictionaryComplete && (parsedDictionary === dictionary || !hasParsedTablesForApply);
-  /** DSL 적용 직전 사전 상태 조정 입력 (저장 참조·해제 표식 보존, 파서 ID 미기록, 타입 덮어쓰기 거절) */
-  const dictionaryProjection = useMemo(() => ({ projectTable }), [projectTable]);
   /** 사전 불완전으로 적용을 막은 사유 (조회 중에는 표시하지 않는다) */
   const dictionaryBlockedReason =
     canEdit && !isDictionaryComplete && !isDictionaryFetching
       ? t('erd.codeEditor.dictionaryIncompleteApply')
       : null;
 
+  /** DSL 적용 직전 사전 상태 조정 입력 (저장 참조·해제 표식 보존, 파서 ID 미기록, 타입 덮어쓰기 거절) */
+  const dictionaryProjection = useMemo(() => ({ projectTable }), [projectTable]);
+
   /**
    * ERD 적용 직전·포맷 동작에 사용할 정리된 DSL 문자열을 계산한다.
    *
-   * 사용자의 원문을 기준으로 공백·들여쓰기만 정리하며 토큰(타입·도메인·FK·옵션)은 그대로 둔다.
+   * 현재 파싱 결과를 기준으로만 재생성하므로, 의미를 바꾸지 않고
+   * 공백/정렬만 정리한 DSL 텍스트를 반환한다.
    *
    * @returns 적용 직전 사용할 formatted DSL. 포맷 불가 시 null
    */
@@ -658,6 +660,13 @@ export default function DslCodeEditorPanel({
     hasBlockingStructureLocks: remoteEditLocks.hasBlockingStructureLocks,
     isDictionaryComplete: isDictionaryApplySafe,
     dictionaryProjection,
+    // 포맷(공백 정리)된 원문을 다시 파싱한 결과로 확인 개수와 수동 적용을 진행한다.
+    resolveParseResultForApply: () => {
+      const formatted = getFormattedDslTextForApply();
+      if (!formatted) return null;
+      const reparsed = parseDsl(formatted, dictionary).result;
+      return reparsed.errors.length > 0 ? null : reparsed;
+    },
     beforeManualApply: useCallback(() => {
       if (!persistDraft) {
         return true;
@@ -718,11 +727,7 @@ export default function DslCodeEditorPanel({
 
       const nextBaselineRevision = buildCurrentPersistedRevisionHash();
       draftBaselineRevisionRef.current = nextBaselineRevision;
-      reconcileSharedDraftAfterPersistedApply(
-        nextBaselineRevision,
-        parsedSchemaHash,
-        parsedText ?? readCurrentDslText(),
-      );
+      reconcileSharedDraftAfterPersistedApply(nextBaselineRevision, parsedSchemaHash);
       persistDraftRecordImmediately({
         text: dslText,
         baselineRevision: nextBaselineRevision,
@@ -777,54 +782,53 @@ export default function DslCodeEditorPanel({
    *
    * @returns 저장할 shared schema draft snapshot. 반영 대상이 없으면 null
    */
-  const buildCurrentSharedSchemaDraftSnapshot =
-    useCallback((): SharedSchemaDraftWriteInput | null => {
-      const currentText = readCurrentDslText();
-      const isIntentionalBlank = currentText.trim().length === 0;
-      const isConfirmedBlank = isIntentionalBlank && confirmedBlankDraftRef.current;
+  const buildCurrentSharedSchemaDraftSnapshot = useCallback((): Omit<
+    SharedSchemaDraftSnapshot,
+    'updatedAt'
+  > | null => {
+    const currentText = readCurrentDslText();
+    const isIntentionalBlank = currentText.trim().length === 0;
+    const isConfirmedBlank = isIntentionalBlank && confirmedBlankDraftRef.current;
 
-      if (isConfirmedBlank) {
-        return {
-          mode: 'dsl',
-          baselineRevision: draftBaselineRevisionRef.current,
-          schemaHash: null,
-          tables: [],
-          relations: [],
-          positions: previewPositionOverrides,
-          isIntentionalBlank: true,
-          isConfirmedBlank: true,
-          sourceText: currentText,
-        };
-      }
-
-      if (parsedText !== currentText) {
-        return null;
-      }
-
-      if (!parseResult?.result || errorCount > 0 || !parsedSchemaHash) {
-        return null;
-      }
-
+    if (isConfirmedBlank) {
       return {
         mode: 'dsl',
         baselineRevision: draftBaselineRevisionRef.current,
-        schemaHash: parsedSchemaHash,
-        tables: parseResult.result.tables,
-        relations: parseResult.result.relations,
+        schemaHash: null,
+        tables: [],
+        relations: [],
         positions: previewPositionOverrides,
-        isIntentionalBlank: false,
-        isConfirmedBlank: false,
-        sourceText: currentText,
-        clearLegacyStructure: userStartedLocalEditRef.current,
+        isIntentionalBlank: true,
+        isConfirmedBlank: true,
       };
-    }, [
-      errorCount,
-      parsedText,
-      parseResult?.result,
-      parsedSchemaHash,
-      previewPositionOverrides,
-      readCurrentDslText,
-    ]);
+    }
+
+    if (parsedText !== currentText) {
+      return null;
+    }
+
+    if (!parseResult?.result || errorCount > 0 || !parsedSchemaHash) {
+      return null;
+    }
+
+    return {
+      mode: 'dsl',
+      baselineRevision: draftBaselineRevisionRef.current,
+      schemaHash: parsedSchemaHash,
+      tables: parseResult.result.tables,
+      relations: parseResult.result.relations,
+      positions: previewPositionOverrides,
+      isIntentionalBlank: false,
+      isConfirmedBlank: false,
+    };
+  }, [
+    errorCount,
+    parsedText,
+    parseResult?.result,
+    parsedSchemaHash,
+    previewPositionOverrides,
+    readCurrentDslText,
+  ]);
 
   /**
    * 현재 shared schema draft를 즉시 Y.Doc에 반영한다.
@@ -855,6 +859,14 @@ export default function DslCodeEditorPanel({
         return false;
       }
 
+      // I1 최소 장치: 쓰려는 원문과 dev가 함께 쓰는 필드(기준·위치·공백 플래그)가 마지막으로 쓴 값과
+      // 문자열 전체가 같으면 쓰지 않는다. 사전 변경으로 재파싱만 일어나면(파생 테이블만 달라짐) 쓰기 0.
+      const writeKey = buildSharedDraftWriteKey(readCurrentDslText(), nextSnapshot);
+      if (writeKey === lastSharedDraftWriteKeyRef.current) {
+        return false;
+      }
+      lastSharedDraftWriteKeyRef.current = writeKey;
+
       const changed = writeSharedSchemaDraftSnapshot(
         ydoc,
         nextSnapshot,
@@ -873,6 +885,7 @@ export default function DslCodeEditorPanel({
       persistDraft,
       shouldSkipGeneratedFallbackSharedDraftWrite,
       ydoc,
+      readCurrentDslText,
     ],
   );
 
@@ -885,10 +898,6 @@ export default function DslCodeEditorPanel({
   function generateDslFromSharedSchemaDraft(snapshot: SharedSchemaDraftSnapshot): string {
     if (snapshot.isIntentionalBlank && snapshot.isConfirmedBlank) {
       return '';
-    }
-    // 원문 텍스트가 있으면 그대로 쓴다(구조는 저장하지 않고 읽을 때 파생). 구형 구조 전용 초안만 텍스트를 생성한다.
-    if ((snapshot.text ?? '').trim().length > 0) {
-      return snapshot.text!;
     }
 
     const graphForGenerate = buildPreviewGraphFromDslParsedSchema(
@@ -926,17 +935,12 @@ export default function DslCodeEditorPanel({
   function reconcileSharedDraftAfterPersistedApply(
     nextBaselineRevision: string | null,
     appliedSchemaHash: string | null,
-    appliedText: string | null = null,
   ): void {
     if (!ydoc || !isCodeEditable()) {
       return;
     }
 
-    const storedSharedSchemaDraft = readSharedSchemaDraftSnapshot(ydoc);
-    const currentSharedSchemaDraft = {
-      ...storedSharedSchemaDraft,
-      ...deriveSharedSchemaDraftStructure(storedSharedSchemaDraft, dictionary),
-    };
+    const currentSharedSchemaDraft = readSharedSchemaDraftSnapshot(ydoc);
     const shouldClearSharedSchemaDraft = shouldClearSharedSchemaDraftAfterPersistedApply(
       currentSharedSchemaDraft,
       appliedSchemaHash,
@@ -944,10 +948,7 @@ export default function DslCodeEditorPanel({
 
     if (shouldClearSharedSchemaDraft) {
       clearSharedSchemaDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
-      // 상대가 그 사이 원문을 더 바꿨으면(주석 등) 원문은 지우지 않는다 — 적용한 원문과 같을 때만 정리한다.
-      if (appliedText === null || readCodeModeSharedDraftText(ydoc) === appliedText) {
-        clearCodeModeSharedDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
-      }
+      clearCodeModeSharedDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
       return;
     }
 
@@ -1704,7 +1705,6 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
-      lastSyncedSharedTextRef.current = legacySharedDraft.text;
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1725,8 +1725,6 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(sharedSchemaDraftBootstrap?.positions ?? {});
-      lastSyncedSharedTextRef.current = sharedSchemaDraftBootstrapText;
-      lastSyncedSharedTextRef.current = sharedSchemaDraftBootstrapText;
       syncCodeChange(sharedSchemaDraftBootstrapText);
     } else if (storedDraft != null) {
       draftBaselineRevisionRef.current = storedDraft.baselineRevision ?? currentBaselineRevision;
@@ -1796,10 +1794,8 @@ export default function DslCodeEditorPanel({
 
     syncSharedSchemaDraft();
     draftMap.observe(syncSharedSchemaDraft);
-    const unobserveText = observeCodeModeSharedDraft(ydoc, syncSharedSchemaDraft);
     return () => {
       draftMap.unobserve(syncSharedSchemaDraft);
-      unobserveText();
     };
   }, [persistDraft, ydoc]);
 
@@ -1809,6 +1805,7 @@ export default function DslCodeEditorPanel({
       return;
     }
 
+    const draftMap = getCodeModeSharedDraftMap(ydoc);
     const syncCodeModeSharedDraft = () => {
       const nextSnapshot = readCodeModeSharedDraftSnapshot(ydoc);
       setCodeModeSharedDraftBootstrap(
@@ -1817,32 +1814,11 @@ export default function DslCodeEditorPanel({
     };
 
     syncCodeModeSharedDraft();
-    const unobserve = observeCodeModeSharedDraft(ydoc, syncCodeModeSharedDraft);
+    draftMap.observe(syncCodeModeSharedDraft);
     return () => {
-      unobserve();
+      draftMap.unobserve(syncCodeModeSharedDraft);
     };
   }, [persistDraft, ydoc]);
-
-  // 상대의 원문 변경을 편집기에 반영한다. 내 편집기가 마지막 동기화 원문과 같을 때(보류 편집 없음)만
-  // 바꿔 끼우고, 보류 편집이 있으면 다음 flush의 3-way 병합이 합친다.
-  useEffect(() => {
-    if (!persistDraft || !draftHydrated || !codeModeSharedDraftBootstrap) {
-      return;
-    }
-    const remoteText = codeModeSharedDraftBootstrap.text;
-    const synced = lastSyncedSharedTextRef.current;
-    if (synced === null || remoteText === synced || readCurrentDslText() !== synced) {
-      return;
-    }
-    lastSyncedSharedTextRef.current = remoteText;
-    syncCodeChange(remoteText);
-  }, [
-    codeModeSharedDraftBootstrap,
-    draftHydrated,
-    persistDraft,
-    readCurrentDslText,
-    syncCodeChange,
-  ]);
 
   useEffect(() => {
     if (
@@ -1872,8 +1848,8 @@ export default function DslCodeEditorPanel({
       return;
     }
 
-    // 원문(코드 모드 초안 텍스트)이 초안의 정본이므로 지우지 않는다. 위치·기준만 schema 초안에 옮긴다.
     writeSharedSchemaDraftSnapshot(ydoc, migratedSnapshot, SHARED_SCHEMA_DRAFT_ORIGIN);
+    clearCodeModeSharedDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
   }, [
     codeModeSharedDraftBootstrap,
     dictionary,
@@ -1992,7 +1968,6 @@ export default function DslCodeEditorPanel({
     setRequiresApplyBeforeFinalize(true);
     setRequiresPublishedSave(true);
     onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
-    lastSyncedSharedTextRef.current = codeModeSharedDraftBootstrap.text;
     syncCodeChange(codeModeSharedDraftBootstrap.text);
   }, [
     codeModeSharedDraftBootstrap,
@@ -2035,21 +2010,14 @@ export default function DslCodeEditorPanel({
       };
       let textChanged = false;
       if (persistDraft && ydoc && isCodeEditable()) {
-        // 원문은 증분으로만 쓴다. 마지막 동기화 이후 상대가 바꾼 공유 원문은 3-way 병합으로 보존한다.
-        const written = writeCodeModeSharedDraftTextMerged(
+        textChanged = writeCodeModeSharedDraftTextSnapshot(
           ydoc,
           currentText,
-          lastSyncedSharedTextRef.current ?? undefined,
           draftBaselineRevisionRef.current,
           currentText.trim().length === 0,
           currentText.trim().length === 0 && confirmedBlankDraftRef.current,
           SHARED_SCHEMA_DRAFT_ORIGIN,
         );
-        textChanged = written.changed;
-        lastSyncedSharedTextRef.current = written.text;
-        if (written.text !== currentText) {
-          syncCodeChange(written.text);
-        }
       }
       persistDraftRecordImmediately(pendingDraftRecordRef.current);
       const schemaChanged = flushSharedSchemaDraftImmediately({ skipPersistSchedule: true });

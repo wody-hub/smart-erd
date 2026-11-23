@@ -65,9 +65,23 @@ test('writeSharedSchemaDraftSnapshot 는 schema draft 전체를 round-trip 한�
   const snapshot = readSharedSchemaDraftSnapshot(doc);
   assert.equal(snapshot.mode, 'dsl');
   assert.equal(snapshot.baselineRevision, 'rev-1');
-  // 구조(테이블·관계·해시)는 저장하지 않는다 — 원문 텍스트에서 읽을 때 파생한다(투영 원칙).
-  assert.equal(snapshot.schemaHash, null);
-  assert.deepEqual(snapshot.tables, []);
+  assert.equal(snapshot.schemaHash, 'schema-hash-1');
+  assert.deepEqual(snapshot.tables, [
+    {
+      name: 'user',
+      logicalTableName: '사용자',
+      columns: [
+        {
+          name: 'user_id',
+          logicalName: '사용자 번호',
+          type: 'BIGINT',
+          pk: true,
+          nullable: false,
+          autoIncrement: true,
+        },
+      ],
+    },
+  ]);
   assert.deepEqual(snapshot.relations, []);
   assert.deepEqual(snapshot.positions, {
     'preview-table:user': { x: 120, y: 240 },
@@ -121,7 +135,7 @@ test('writeSharedSchemaDraftPositions 는 위치 정보만 갱신한다', () => 
   );
 
   const snapshot = readSharedSchemaDraftSnapshot(doc);
-  assert.equal(snapshot.schemaHash, null);
+  assert.equal(snapshot.schemaHash, 'schema-hash-2');
   assert.deepEqual(snapshot.positions, {
     'preview-table:dept': { x: 10, y: 20 },
   });
@@ -230,9 +244,6 @@ test('clearSharedSchemaDraft 는 snapshot 전체를 제거한다', () => {
     isIntentionalBlank: false,
     isConfirmedBlank: false,
     updatedAt: readSharedSchemaDraftSnapshot(doc).updatedAt,
-    sourceTextHash: null,
-    text: '',
-    textUpdatedAt: null,
   });
 });
 

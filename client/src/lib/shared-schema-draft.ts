@@ -1,8 +1,4 @@
 import * as Y from 'yjs';
-import {
-  readCodeModeSharedDraftSnapshot,
-  readCodeModeSharedDraftText,
-} from './code-mode-shared-draft.js';
 import type { ParsedRelation, ParsedTable, DdlParseResult } from './ddl-parser.js';
 import type { DiagramPreviewPositionRecord } from './diagram-code-draft.js';
 import { buildParsedSchemaHash } from './code-sync-schema-hash.js';
@@ -31,8 +27,6 @@ const SHARED_SCHEMA_DRAFT_UPDATED_AT_KEY = 'updatedAt';
 const SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY = 'isIntentionalBlank';
 /** shared schema draft confirmed blank 키 */
 const SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY = 'isConfirmedBlank';
-/** 초안의 원문 텍스트 해시. 파생 테이블이 아니라 이 값이 "초안이 바뀌었는지"의 기준이다(I1). */
-const SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY = 'sourceTextHash';
 
 /** code 모드 shared schema draft snapshot */
 export interface SharedSchemaDraftSnapshot {
@@ -54,67 +48,7 @@ export interface SharedSchemaDraftSnapshot {
   isConfirmedBlank: boolean;
   /** 마지막 갱신 시각 (epoch ms) */
   updatedAt: number | null;
-  /** 초안 원문 텍스트 해시 (구 초안 호환; 더 이상 쓰지 않는다) */
-  sourceTextHash?: string | null;
-  /** 초안 원문 텍스트 (코드 모드 공유 초안 Y.Text). 구조는 이 텍스트에서 현재 사전으로 파생한다. */
-  text?: string;
-  /** 원문의 마지막 갱신 시각 (구형 구조와 공존할 때 우선순위 판정) */
-  textUpdatedAt?: number | null;
 }
-
-/** 원문에서 파생한 초안 구조 */
-export interface SharedSchemaDraftStructure {
-  /** 테이블 */
-  tables: ParsedTable[];
-  /** 관계 */
-  relations: ParsedRelation[];
-  /** 스키마 해시 */
-  schemaHash: string | null;
-}
-
-/**
- * 초안 구조를 원문 텍스트에서 현재 사전으로 파생한다 (투영 원칙: 구조는 저장하지 않는다).
- * 원문이 없는 구형 초안은 저장된 구조 필드를 그대로 쓴다(읽기 호환).
- *
- * @param snapshot   초안 스냅샷
- * @param dictionary DSL 파싱 사전 (현재 스냅샷)
- * @returns 파생 구조
- */
-export function deriveSharedSchemaDraftStructure(
-  snapshot: SharedSchemaDraftSnapshot,
-  dictionary: DslDictionary,
-): SharedSchemaDraftStructure {
-  const text = snapshot.text ?? '';
-  // 구형 구조가 원문보다 나중에 저장됐으면(원문이 더 오래됨) 구조가 우선한다.
-  const legacyIsNewer =
-    snapshot.tables.length > 0 &&
-    snapshot.updatedAt != null &&
-    (snapshot.textUpdatedAt == null || snapshot.updatedAt > snapshot.textUpdatedAt);
-  if (text.trim().length > 0 && !legacyIsNewer) {
-    const parsed = parseDsl(text, dictionary).result;
-    return {
-      tables: parsed.tables,
-      relations: parsed.relations,
-      schemaHash: buildParsedSchemaHash(parsed),
-    };
-  }
-  return {
-    tables: snapshot.tables,
-    relations: snapshot.relations,
-    schemaHash: snapshot.schemaHash,
-  };
-}
-
-/** 쓰기 입력: 저장 필드 + 원문 텍스트(해시로 저장) */
-export type SharedSchemaDraftWriteInput = Omit<
-  SharedSchemaDraftSnapshot,
-  'updatedAt' | 'sourceTextHash'
-> & {
-  /** 초안 원문 텍스트 (호환용 — 구조와 해시는 저장하지 않는다) */
-  sourceText?: string;
-  /** 사용자가 실제로 편집해 원문이 권위가 됐을 때 구형 구조 필드를 지운다 */
-  clearLegacyStructure?: boolean;
-};
 
 /**
  * legacy shared code draft graph에서 위치 정보만 추출한다.
@@ -234,12 +168,8 @@ export function readSharedSchemaDraftSnapshot(doc: Y.Doc): SharedSchemaDraftSnap
   const mode = draftMap.get(SHARED_SCHEMA_DRAFT_MODE_KEY);
   const baselineRevision = draftMap.get(SHARED_SCHEMA_DRAFT_BASELINE_KEY);
   const schemaHash = draftMap.get(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY);
-  const sourceTextHash = draftMap.get(SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY);
 
   return {
-    text: readCodeModeSharedDraftText(doc),
-    textUpdatedAt: readCodeModeSharedDraftSnapshot(doc).updatedAt,
-    sourceTextHash: typeof sourceTextHash === 'string' ? sourceTextHash : null,
     mode: mode === 'dsl' ? 'dsl' : 'dsl',
     baselineRevision: typeof baselineRevision === 'string' ? baselineRevision : null,
     schemaHash: typeof schemaHash === 'string' ? schemaHash : null,
@@ -264,7 +194,6 @@ export function hasSharedSchemaDraftContent(snapshot: SharedSchemaDraftSnapshot 
   }
 
   return (
-    (snapshot.text ?? '').trim().length > 0 ||
     snapshot.tables.length > 0 ||
     snapshot.relations.length > 0 ||
     (snapshot.isIntentionalBlank && snapshot.isConfirmedBlank)
@@ -311,24 +240,21 @@ export function shouldClearSharedSchemaDraftAfterPersistedApply(
  */
 export function writeSharedSchemaDraftSnapshot(
   doc: Y.Doc,
-  snapshot: SharedSchemaDraftWriteInput,
+  snapshot: Omit<SharedSchemaDraftSnapshot, 'updatedAt'>,
   origin: unknown,
 ): boolean {
   const draftMap = getSharedSchemaDraftMap(doc);
+  const nextTables = JSON.stringify(snapshot.tables);
+  const nextRelations = JSON.stringify(snapshot.relations);
   const nextPositions = JSON.stringify(snapshot.positions);
   const current = readSharedSchemaDraftSnapshot(doc);
-  // 구조(테이블·관계·해시)는 저장하지 않는다 — 원문 텍스트에서 읽을 때 파생한다(투영 원칙, I1).
-  // 사용자 입력(모드·기준·위치·공백 플래그)이 같으면 쓰지 않는다. 구형 구조 필드는 사용자가 실제로 쓸 때 지운다.
-  const hasLegacyStructure =
-    draftMap.has(SHARED_SCHEMA_DRAFT_TABLES_KEY) ||
-    draftMap.has(SHARED_SCHEMA_DRAFT_RELATIONS_KEY) ||
-    draftMap.has(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY) ||
-    draftMap.has(SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY);
-  const clearsLegacy = hasLegacyStructure && snapshot.clearLegacyStructure === true;
+
   if (
-    !clearsLegacy &&
     current.mode === snapshot.mode &&
     current.baselineRevision === snapshot.baselineRevision &&
+    current.schemaHash === snapshot.schemaHash &&
+    JSON.stringify(current.tables) === nextTables &&
+    JSON.stringify(current.relations) === nextRelations &&
     JSON.stringify(current.positions) === nextPositions &&
     current.isIntentionalBlank === snapshot.isIntentionalBlank &&
     current.isConfirmedBlank === snapshot.isConfirmedBlank
@@ -338,18 +264,20 @@ export function writeSharedSchemaDraftSnapshot(
 
   doc.transact(() => {
     draftMap.set(SHARED_SCHEMA_DRAFT_MODE_KEY, snapshot.mode);
-    if (clearsLegacy) {
-      draftMap.delete(SHARED_SCHEMA_DRAFT_TABLES_KEY);
-      draftMap.delete(SHARED_SCHEMA_DRAFT_RELATIONS_KEY);
-      draftMap.delete(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY);
-      draftMap.delete(SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY);
-    }
+    draftMap.set(SHARED_SCHEMA_DRAFT_TABLES_KEY, nextTables);
+    draftMap.set(SHARED_SCHEMA_DRAFT_RELATIONS_KEY, nextRelations);
     draftMap.set(SHARED_SCHEMA_DRAFT_POSITIONS_KEY, nextPositions);
 
     if (snapshot.baselineRevision) {
       draftMap.set(SHARED_SCHEMA_DRAFT_BASELINE_KEY, snapshot.baselineRevision);
     } else {
       draftMap.delete(SHARED_SCHEMA_DRAFT_BASELINE_KEY);
+    }
+
+    if (snapshot.schemaHash) {
+      draftMap.set(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY, snapshot.schemaHash);
+    } else {
+      draftMap.delete(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY);
     }
 
     if (snapshot.isIntentionalBlank) {
@@ -363,6 +291,7 @@ export function writeSharedSchemaDraftSnapshot(
     } else {
       draftMap.delete(SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY);
     }
+
     draftMap.set(SHARED_SCHEMA_DRAFT_UPDATED_AT_KEY, Date.now());
   }, origin);
   return true;
@@ -459,7 +388,7 @@ export function buildParseResultFromSharedSchemaDraft(
 export function buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(
   snapshot: CodeModeSharedDraftSnapshot,
   dictionary: DslDictionary,
-): SharedSchemaDraftWriteInput | null {
+): Omit<SharedSchemaDraftSnapshot, 'updatedAt'> | null {
   const positions = extractLegacyDraftPositions(snapshot);
 
   if (snapshot.isIntentionalBlank && snapshot.isConfirmedBlank) {

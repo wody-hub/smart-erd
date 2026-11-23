@@ -21,11 +21,11 @@ import {
 import { resolveDiagramWorkModeRuntimeState } from '@/lib/diagram-work-mode';
 import type { DiagramWorkModeCapabilities } from '@/lib/diagram-work-mode';
 import { buildPreviewDraftOverlayGraph } from '@/lib/preview-draft-merge';
+import { buildParseResultFromSharedSchemaDraft } from '@/lib/shared-schema-draft';
 import {
-  buildParseResultFromSharedSchemaDraft,
-  deriveSharedSchemaDraftStructure,
-} from '@/lib/shared-schema-draft';
-import type { DslDictionary } from '@/lib/dsl-parser';
+  reconcileParsedDictionaryState,
+  type ProjectTableFn,
+} from '@/lib/dsl-dictionary-ownership';
 import type { ERDEdge, TableNode } from '@/types/erd';
 
 /**
@@ -64,8 +64,8 @@ type UseDiagramPageRuntimeStateParams = {
   collaborationSetupErrorKind: string | null;
   /** 사용자에게 보이는 연결 문제 (강등 등 — 헤더 문구를 잠금 상태와 맞춘다) */
   connectionIssue?: string | null;
-  /** 공유 초안 원문을 구조로 파생할 DSL 사전 (없으면 구형 구조 필드만 쓴다) */
-  draftDictionary?: DslDictionary | null;
+  /** 공유 초안 오버레이 표시용 투영 (읽기 전용: 저장 참조·해제 표식 승계 후 투영, 쓰기 없음) */
+  draftProjectTable?: ProjectTableFn | null;
   diagram: DiagramSummary | undefined;
   diagramId: string | undefined;
   groups: GroupSummary[];
@@ -123,7 +123,7 @@ export function useDiagramPageRuntimeState({
   documentCommandReady,
   collaborationSetupErrorKind,
   connectionIssue = null,
-  draftDictionary = null,
+  draftProjectTable = null,
   diagram,
   diagramId,
   groups,
@@ -201,20 +201,21 @@ export function useDiagramPageRuntimeState({
       return null;
     }
 
-    // 구조는 저장하지 않고 원문에서 현재 사전으로 파생한다(투영 원칙).
-    const structure = draftDictionary
-      ? deriveSharedSchemaDraftStructure(sharedSchemaDraft, draftDictionary)
-      : sharedSchemaDraft;
+    // 표시만 한다(쓰기 없음): 적용 규칙(R2)대로 저장 참조·해제 표식을 승계한 뒤 미리보기 노드가 투영한다.
+    const draftParseResult = buildParseResultFromSharedSchemaDraft(sharedSchemaDraft);
+    const displayedParseResult = draftProjectTable
+      ? reconcileParsedDictionaryState(draftParseResult, persistedNodes, draftProjectTable).result
+      : draftParseResult;
     const previewGraph = buildPreviewGraphFromDslParsedSchema(
-      buildParseResultFromSharedSchemaDraft({ ...sharedSchemaDraft, ...structure }),
+      displayedParseResult,
       buildPreviewLayoutSourceEntries(persistedNodes),
       buildPreviewEdgePresentationEntries(persistedNodes, persistedEdges),
       sharedSchemaDraft.positions,
     );
     return buildPreviewDraftOverlayGraph(previewGraph, persistedNodes, persistedEdges);
   }, [
+    draftProjectTable,
     activeGroupId,
-    draftDictionary,
     persistedEdges,
     persistedNodes,
     sharedSchemaDraft,
