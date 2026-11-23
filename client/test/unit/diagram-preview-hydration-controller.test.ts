@@ -285,3 +285,44 @@ test('no-preview doc: without remote sync the grace timer still degrades', (cont
 
   assert.equal(h.events.filter((event) => event === 'fallback-timeout').length, 1);
 });
+
+test('빈 문서 확인은 원격 sync와 같이 연결 유예 타이머를 끄므로 1초 뒤 degraded로 고착되지 않는다 (QA B1)', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  context.mock.method(performance, 'now', () => Date.now());
+  context.mock.method(console, 'info', () => {});
+  context.mock.method(console, 'warn', () => {});
+  const ydoc = new Y.Doc();
+  const events: CollaborationRuntimeEvent[] = [];
+  let state: CollaborationRuntimeState = 'preview';
+  const dispatchEvent = (event: CollaborationRuntimeEvent) => {
+    events.push(event);
+    state = transitionCollaborationRuntimeState(state, event);
+  };
+  const controller = new DiagramPreviewHydrationController({
+    ydoc,
+    bootstrap: { hasYdocSnapshot: false, contentRevision: '1', content: null },
+    previewEnabled: false,
+    fallbackTimeoutMs: 5_000,
+    handoffStartedAt: 0,
+    handoffLogPrefix: '[test]',
+    dispatchRuntimeEvent: dispatchEvent,
+    updatePreviewMode: () => {},
+    loadPreview: () => {},
+    refreshPersistedCanvasFromYDoc: () => {},
+    getConnectionStatus: () => 'connected',
+  });
+  context.after(() => {
+    controller.dispose();
+    ydoc.destroy();
+  });
+  controller.start();
+  dispatchEvent('ws-connected');
+  controller.onConnected(0);
+  // 서버의 빈 문서 확인(0x0F)을 lifecycle이 전달한다.
+  controller.onEmptyDocumentConfirmed();
+  dispatchEvent('remote-snapshot-applied');
+  assert.equal(state, 'live');
+  context.mock.timers.tick(5_000);
+  assert.equal(events.includes('fallback-timeout'), false, '늦은 유예 타이머가 degraded로 되돌리면 안 된다');
+  assert.equal(state, 'live');
+});

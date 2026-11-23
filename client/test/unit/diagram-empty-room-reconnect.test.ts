@@ -211,7 +211,7 @@ function testClock() {
   };
 }
 
-for (const negotiated of [undefined, 1, 2, 3]) {
+for (const negotiated of [undefined, 1, 2, 3, 4]) {
   test(`프로토콜 ${negotiated ?? '구 서버'}: peer STEP2와 서버 handoff의 준비 상태를 구분한다`, async () => {
     const doc = new Y.Doc();
     const clock = testClock();
@@ -257,7 +257,12 @@ for (const negotiated of [undefined, 1, 2, 3]) {
       onInitializationDelayed: (() => void) | null;
       onSyncStateChange: ((next: boolean) => void) | null;
     };
-    const provider = new Provider(doc, { diagramId: 'd', getTicket: async () => ({ ticket: '' }) });
+    // 명시적 v1/v2 요청은 기존 STEP2 규칙을 쓴다. 기본 요청(4)은 서버가 4를 수락했을 때 handoff만 기다린다.
+    const provider = new Provider(doc, {
+      diagramId: 'd',
+      getTicket: async () => ({ ticket: '' }),
+      ...(negotiated === 1 || negotiated === 2 ? { protocolVersion: negotiated } : {}),
+    });
     let delayed = 0;
     let hydratedBaseline: Uint8Array | null = null;
     provider.onInitializationDelayed = () => delayed++;
@@ -272,8 +277,9 @@ for (const negotiated of [undefined, 1, 2, 3]) {
     if (negotiated !== undefined)
       socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, negotiated]));
     socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP2, 0, 0]));
-    assert.equal(provider.isSynced(), negotiated !== 3);
-    if (negotiated === 3) {
+    const handoffOnly = negotiated === 3 || negotiated === 4;
+    assert.equal(provider.isSynced(), !handoffOnly);
+    if (handoffOnly) {
       assert.equal(hydratedBaseline, null);
       clock.advance(60_000);
       assert.equal(provider.isSynced(), false, '시간 경과는 편집/저장 게이트를 열지 않는다');
@@ -298,3 +304,71 @@ for (const negotiated of [undefined, 1, 2, 3]) {
     doc.destroy();
   });
 }
+
+test('요청 4를 서버가 1로 강등하면 peer STEP2도 서버 snapshot도 편집·저장 게이트를 열지 않는다', async () => {
+  const doc = new Y.Doc();
+  const clock = testClock();
+  class Socket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    static current: Socket;
+    readyState = 0;
+    sent: Uint8Array[] = [];
+    onopen = () => {};
+    onmessage = (_event: { data: ArrayBuffer }) => {};
+    constructor() {
+      Socket.current = this;
+    }
+    send(bytes: Uint8Array) {
+      this.sent.push(bytes);
+    }
+    close() {
+      this.readyState = 3;
+    }
+    receive(bytes: Uint8Array) {
+      this.onmessage({ data: bytes.buffer as ArrayBuffer });
+    }
+  }
+  const h = sourceHookHarness(
+    'src/collaboration/YjsProvider.ts',
+    {
+      yjs: Y,
+      'collaboration-protocol': {
+        ...protocolConstants,
+        collaborationProtocolGate: new ClientProtocolGate(),
+        isProtocolTooOldError,
+      },
+      ws,
+      platform: { getWsBaseUrl: () => 'ws://local' },
+    },
+    { WebSocket: Socket, TextEncoder, ArrayBuffer, ...clock.globals },
+  );
+  const Provider = h.exports.YjsProvider as new (...args: unknown[]) => {
+    connect: () => void;
+    destroy: () => void;
+    isSynced: () => boolean;
+    onConnectionIssueDetected: ((issue: string | null) => void) | null;
+  };
+  const provider = new Provider(doc, { diagramId: 'd', getTicket: async () => ({ ticket: '' }) });
+  const issues: (string | null)[] = [];
+  provider.onConnectionIssueDetected = (issue) => issues.push(issue);
+  provider.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const socket = Socket.current;
+  socket.readyState = 1;
+  socket.onopen();
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 1]));
+  assert.equal(issues.at(-1), 'server-protocol-unsupported', '강등은 사용자에게 보이는 연결 문제다');
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP2, 0, 0]));
+  assert.equal(provider.isSynced(), false, '강등된 연결의 peer STEP2는 편집을 열지 않는다');
+  const remote = new Y.Doc();
+  remote.getMap('tables').set('server', 'hydrated');
+  socket.receive(
+    new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(remote)]),
+  );
+  assert.equal(doc.getMap('tables').get('server'), 'hydrated', '읽기용 문서 적용은 계속한다');
+  assert.equal(provider.isSynced(), false, '강등된 연결의 서버 snapshot도 편집을 열지 않는다');
+  remote.destroy();
+  provider.destroy();
+  doc.destroy();
+});

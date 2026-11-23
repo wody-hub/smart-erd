@@ -76,11 +76,13 @@ export function createDiagramCollaborationProviderLifecycle(
     onInitializationDelayed: () => options.dispatchRuntimeEvent('fallback-timeout'),
     onEmptyDocumentInitialized: () => {
       options.onEmptyDocumentInitialized?.();
-      options.dispatchRuntimeEvent(
-        options.bootstrap.hasYdocSnapshot || options.bootstrap.content || options.previewEnabled
-          ? 'fallback-timeout'
-          : 'remote-snapshot-applied',
+      const confirmsEmptyRoom = !(
+        options.bootstrap.hasYdocSnapshot ||
+        options.bootstrap.content ||
+        options.previewEnabled
       );
+      if (confirmsEmptyRoom) previewHydrationController.onEmptyDocumentConfirmed();
+      options.dispatchRuntimeEvent(confirmsEmptyRoom ? 'remote-snapshot-applied' : 'fallback-timeout');
     },
     onConnectionStatusChange: (status) => {
       options.onConnectionStatusChange?.(status);

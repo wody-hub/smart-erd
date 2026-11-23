@@ -176,6 +176,16 @@ export class DiagramPreviewHydrationController {
   }
 
   /**
+   * 서버가 이번 연결의 문서를 비어 있다고 확인했다(빈 문서 초기화 확인). 원격 sync와 같은 종결이므로
+   * 연결 유예·대기 타이머를 해제한다. 그렇지 않으면 유예 타이머가 뒤늦게 fallback-timeout을 보내
+   * 빈 신규 다이어그램이 degraded(편집 잠김)로 고착된다.
+   */
+  onEmptyDocumentConfirmed(): void {
+    this.remoteSynced = true;
+    this.clearFallbackTimers();
+  }
+
+  /**
    * WS 연결 직후, preview가 remote snapshot unlock을 기다리던 상태면 live-ready 로그를 마무리한다.
    */
   onConnected(wsConnectedAt: number): void {

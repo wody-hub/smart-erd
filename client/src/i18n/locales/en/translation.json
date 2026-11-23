@@ -1727,7 +1727,8 @@
           "connection-limit-exceeded": "Too many collaboration tabs are open for this user. Close unused tabs or windows, then reconnect.",
           "room-capacity-exceeded": "This diagram has reached its collaboration session limit. Please reconnect in a moment.",
           "policy-violation": "The collaboration connection was rejected by server policy. Refresh the page or reconnect.",
-          "protocol-too-old": "App update required. Reload the page to continue editing."
+          "protocol-too-old": "App update required. Reload the page to continue editing.",
+          "server-protocol-unsupported": "The server does not support this app's collaboration protocol. Reconnect after the server update finishes. Editing stays locked until then."
         },
         "retryConnection": "Reconnect",
         "locked": "Editing locked until sync completes",

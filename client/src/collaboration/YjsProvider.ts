@@ -1,4 +1,9 @@
-import { CLIENT_PROTOCOL_VERSION, PROTOCOL_TOO_OLD } from '@/constants/collaboration-protocol';
+import {
+  CLIENT_PROTOCOL_VERSION,
+  MIN_HANDOFF_PROTOCOL_VERSION,
+  PROTOCOL_TOO_OLD,
+  SERVER_PROTOCOL_UNSUPPORTED,
+} from '@/constants/collaboration-protocol';
 import { collaborationProtocolGate, isProtocolTooOldError } from '@/lib/collaboration-protocol';
 import * as Y from 'yjs';
 import { CANVAS_HISTORY_ORIGIN, DRAG_TRANSACTION_ORIGIN } from '@/constants/canvas-history';
@@ -194,6 +199,12 @@ export class YjsProvider {
 
   /** 서버가 이번 연결에서 수락한 버전. 응답이 없는 구 서버는 기존 STEP2 규칙을 유지한다. */
   private negotiatedProtocolVersion: number | null = null;
+
+  /**
+   * handoff 기반 버전(3 이상)을 요청했는데 서버가 그 미만으로 강등한 연결. 문서 적용은 계속하되
+   * 편집·저장 게이트(synced)는 열지 않는다(구형 인스턴스 혼합 배포에서 v3 미만 writer가 되지 않게).
+   */
+  private protocolDowngraded = false;
 
   /** 현재 연결의 snapshot 재요청 횟수 */
   private initializationRetryCount = 0;
@@ -407,6 +418,7 @@ export class YjsProvider {
         this.clearSyncRetryTimer();
         this.emptyDocumentInitialized = false;
         this.negotiatedProtocolVersion = null;
+        this.protocolDowngraded = false;
         this.initializationRetryCount = 0;
         this.emitSyncState(false);
         this.reconnectDelay = WS_RECONNECT.INITIAL_DELAY;
@@ -481,12 +493,19 @@ export class YjsProvider {
 
     switch (messageType) {
       case WS_MSG_TYPE.PROTOCOL_CAPABILITY: {
-        if (payload.length === 1 && payload[0] >= 1 && payload[0] <= 3) {
+        if (payload.length === 1 && payload[0] >= 1 && payload[0] <= CLIENT_PROTOCOL_VERSION) {
+          const requestedVersion = this.requestedProtocolVersion();
           this.negotiatedProtocolVersion = payload[0];
+          this.protocolDowngraded =
+            requestedVersion >= MIN_HANDOFF_PROTOCOL_VERSION &&
+            payload[0] < MIN_HANDOFF_PROTOCOL_VERSION;
           probeMark('ws-protocol-negotiated', {
-            requestedVersion: this.options.protocolVersion ?? CLIENT_PROTOCOL_VERSION,
+            requestedVersion,
             negotiatedVersion: payload[0],
           });
+          if (this.protocolDowngraded) {
+            this.onConnectionIssueDetected?.(SERVER_PROTOCOL_UNSUPPORTED);
+          }
         }
         break;
       }
@@ -520,9 +539,14 @@ export class YjsProvider {
           this.reconnectAfterError();
           return;
         }
-        // 새 서버는 peer relay 전에 capability를 보낸다. 수락된 v3에서는 서버 handoff만
+        // 새 서버는 peer relay 전에 capability를 보낸다. 수락된 v3 이상에서는 서버 handoff만
         // 준비 상태를 열며, capability가 없는 구 서버 또는 명시적 v1/v2는 기존 규칙을 쓴다.
-        if (messageType === WS_MSG_TYPE.SYNC_STEP2 && (this.negotiatedProtocolVersion ?? 1) < 3) {
+        // 요청(3 이상)을 강등한 연결은 peer STEP2로도 열지 않는다.
+        if (
+          messageType === WS_MSG_TYPE.SYNC_STEP2 &&
+          (this.negotiatedProtocolVersion ?? 1) < MIN_HANDOFF_PROTOCOL_VERSION &&
+          !this.protocolDowngraded
+        ) {
           this.emitSyncState(true);
           this.clearSyncRetryTimer();
         }
@@ -563,8 +587,7 @@ export class YjsProvider {
           this.reconnectAfterError();
           return;
         }
-        this.emitSyncState(true);
-        this.clearSyncRetryTimer();
+        this.openSyncFromServerHandoff();
         break;
       }
       case WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2: {
@@ -601,8 +624,7 @@ export class YjsProvider {
           this.reconnectAfterError();
           return;
         }
-        this.emitSyncState(true);
-        this.clearSyncRetryTimer();
+        this.openSyncFromServerHandoff();
         break;
       }
       case WS_MSG_TYPE.PRESENCE_SNAPSHOT: {
@@ -995,6 +1017,26 @@ export class YjsProvider {
   private buildWsUrl(ticket: string): string {
     const websocketPath = this.options.websocketPath ?? `/ws/diagram/${this.options.diagramId}`;
     return `${getWsBaseUrl()}${websocketPath}?ticket=${encodeURIComponent(ticket)}&protocolVersion=${this.options.protocolVersion ?? CLIENT_PROTOCOL_VERSION}`;
+  }
+
+  /**
+   * 이번 연결이 요청한 프로토콜 버전.
+   *
+   * @returns 요청 버전
+   */
+  private requestedProtocolVersion(): number {
+    return this.options.protocolVersion ?? CLIENT_PROTOCOL_VERSION;
+  }
+
+  /**
+   * 서버 handoff(snapshot 응답)로 편집·저장 게이트를 연다. 강등된 연결은 문서만 읽고 게이트는 닫아 둔다.
+   */
+  private openSyncFromServerHandoff(): void {
+    if (this.protocolDowngraded) {
+      return;
+    }
+    this.emitSyncState(true);
+    this.clearSyncRetryTimer();
   }
 
   /**
