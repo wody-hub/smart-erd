@@ -829,6 +829,39 @@ function newDslColumn(column: ParsedColumn, view: ProjectedColumn): ParsedColumn
   };
 }
 
+/**
+ * 파싱 항목을 현재 항목에 대응시킨다 (R1). 먼저 투영 키(DDL 화면 물리명·DSL 논리명)+순번으로 맞추고,
+ * DDL에서 맞지 않은 항목은 저장 물리명+순번으로 한 번 더 맞춘다 — 사전 변경으로 화면 물리명만 바뀌고
+ * 텍스트가 그대로인 경우 같은 항목으로 본다(삭제+추가로 쓰지 않는다, I1). 한 현재 항목은 한 번만 쓴다.
+ *
+ * @param parsedKeys  파싱 항목 키
+ * @param currentKeys 현재 항목의 투영 키
+ * @param storedKeys  현재 항목의 저장 물리명 키 (DSL이면 null)
+ * @returns 파싱 위치별 현재 항목 위치
+ */
+function matchKeys(
+  parsedKeys: readonly string[],
+  currentKeys: readonly string[],
+  storedKeys: readonly string[] | null,
+): (number | undefined)[] {
+  const byKey = new Map(currentKeys.map((key, index) => [key, index]));
+  const used = new Set<number>();
+  const matches = parsedKeys.map((key) => {
+    const index = byKey.get(key);
+    if (index !== undefined) used.add(index);
+    return index;
+  });
+  if (!storedKeys) return matches;
+  const byStored = new Map(storedKeys.map((key, index) => [key, index]));
+  return matches.map((index, position) => {
+    if (index !== undefined) return index;
+    const fallback = byStored.get(parsedKeys[position]);
+    if (fallback === undefined || used.has(fallback)) return undefined;
+    used.add(fallback);
+    return fallback;
+  });
+}
+
 /** 저장 컬럼과 투영의 대응 */
 interface CurrentColumn {
   stored: Column;
@@ -885,11 +918,13 @@ export function planParsedSchemaWrite(
       dialect ? view.label : logicalKey(view.logicalTableName ?? '') || logicalKey(view.label),
     ),
   );
-  const currentTableByKey = new Map(
-    currentTableKeys.map((key, index) => [key, currentTables[index]]),
-  );
   const parsedTableKeys = ordinalKeys(
     result.tables.map((table) => (dialect ? table.name : logicalKey(tableLabel(table)))),
+  );
+  const tableMatches = matchKeys(
+    parsedTableKeys,
+    currentTableKeys,
+    dialect ? ordinalKeys(currentTables.map(({ data }) => data.label)) : null,
   );
   const tableRenames = new Map<string, string>();
   const columnRenames = new Map<string, Map<string, string>>();
@@ -929,7 +964,20 @@ export function planParsedSchemaWrite(
   const keepWrittenValueVisible = (
     column: ParsedColumn,
     written: { name?: string; type?: string; domainId?: number } = {},
+    stored?: Column,
   ): ParsedColumn => {
+    // 텍스트가 저장값에 새 의도를 싣지 않으면(이름·타입·논리명·명시 도메인이 저장값과 같음) 쓰지 않는다.
+    // 화면값이 달라졌다면 사전 변경 때문이다 — 사전 변경만으로 문서에 쓰지 않는다(I1·R5).
+    if (
+      stored &&
+      (written.name === undefined || written.name === stored.name) &&
+      (written.type === undefined ||
+        typeKey(written.type, dialect) === typeKey(stored.type, dialect)) &&
+      (written.domainId === undefined || written.domainId === stored.domainId) &&
+      (columnLabel(column) ?? '') === (stored.logicalName ?? '')
+    ) {
+      return column;
+    }
     /** 저장값 그대로 투영한 화면 컬럼 (저장 termId·해제 표식·도메인 포함) */
     const shownOf = (candidate: ParsedColumn) =>
       projectTable({
@@ -998,7 +1046,8 @@ export function planParsedSchemaWrite(
           : {};
 
   const tables = result.tables.map((table, tableIndex): ParsedTable => {
-    const current = currentTableByKey.get(parsedTableKeys[tableIndex]);
+    const tableMatch = tableMatches[tableIndex];
+    const current = tableMatch === undefined ? undefined : currentTables[tableMatch];
     const currentColumnKeys = ordinalKeys(
       (current?.view.columns ?? []).map((column) =>
         dialect ? column.name : logicalKey(column.logicalName ?? '') || logicalKey(column.name),
@@ -1009,22 +1058,18 @@ export function planParsedSchemaWrite(
         dialect ? column.name : logicalKey(columnLabel(column) ?? '') || logicalKey(column.name),
       ),
     );
-    const parsedColumnKeySet = new Set(parsedColumnKeys);
-    const storedColumnByKey = new Map<string, CurrentColumn>();
+    const columnMatches = matchKeys(
+      parsedColumnKeys,
+      currentColumnKeys,
+      dialect && current ? ordinalKeys(current.data.columns.map(({ name }) => name)) : null,
+    );
+    const matchedColumns = new Set(columnMatches.filter((index) => index !== undefined));
     const vanishedLinkedByLogicalName = new Map<string, CurrentColumn>();
-    currentColumnKeys.forEach((key, index) => {
-      if (!current) return;
-      const view = current.view.columns[index];
-      const match = { stored: current.data.columns[index], view };
-      storedColumnByKey.set(key, match);
+    current?.view.columns.forEach((view, index) => {
       // 텍스트 개명 거절은 명시 연결(저장 termId)에만 한다(R2). 추론 연결 컬럼은 규칙 T(새 항목)를 따른다.
-      if (
-        dialect &&
-        match.stored.termId != null &&
-        !parsedColumnKeySet.has(key) &&
-        view.logicalName
-      ) {
-        vanishedLinkedByLogicalName.set(view.logicalName, match);
+      const stored = current.data.columns[index];
+      if (dialect && stored.termId != null && !matchedColumns.has(index) && view.logicalName) {
+        vanishedLinkedByLogicalName.set(view.logicalName, { stored, view });
       }
     });
 
@@ -1038,7 +1083,11 @@ export function planParsedSchemaWrite(
         termUnlinked: undefined,
         domainId: column.domainExplicit ? column.domainId : undefined,
       };
-      const match = storedColumnByKey.get(parsedColumnKeys[index]);
+      const matchIndex = columnMatches[index];
+      const match =
+        current && matchIndex !== undefined
+          ? { stored: current.data.columns[matchIndex], view: current.view.columns[matchIndex] }
+          : undefined;
       const columnName = columnLabel(column) ?? match?.view.logicalName ?? column.name;
       let next = base;
       if (match) {
@@ -1064,7 +1113,7 @@ export function planParsedSchemaWrite(
           ) {
             next = { ...next, logicalName: parsedLogical };
           }
-          next = keepWrittenValueVisible(next, writtenValues(column));
+          next = keepWrittenValueVisible(next, writtenValues(column), match.stored);
         }
         // 규칙 T가 죽은 termId를 정리했으면 승계하지 않은 참조로 센다(적용 확인에 보인다).
         lostState.references -= Number(
@@ -1151,7 +1200,12 @@ export function planParsedSchemaWrite(
         columns: [],
       });
       const explicitTable = ['explicit', 'retired', 'unverified'].includes(view.tableLink);
-      if (!explicitTable && view.label !== table.name) {
+      // 텍스트가 저장값에 새 의도를 싣지 않으면(이름·논리명이 저장값과 같음) 쓰지 않는다(I1).
+      const unchangedFromStored =
+        !!current &&
+        table.name === current.data.label &&
+        (table.logicalTableName ?? table.comment ?? '') === (current.data.logicalTableName ?? '');
+      if (!explicitTable && !unchangedFromStored && view.label !== table.name) {
         next = {
           ...next,
           name: table.name,
