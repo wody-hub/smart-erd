@@ -1940,9 +1940,10 @@ export default function DslCodeEditorPanel({
       restore.source === 'text' ? restore.text : generateDslFromSharedSchemaDraft(restore.snapshot);
     if (currentText === nextText) {
       // 원문 판정과 좌표 복원을 분리한다: 원문이 지금 텍스트와 같아도 좌표는 dev처럼 최신 초안 기준으로 전달한다.
-      draftHydrationSourceRef.current = 'shared';
+      // 구조에서 같은 텍스트가 나왔다면 아직 원문이 아니다: 편집 전이면 뒤이어 오는 원문으로 바꿀 수 있게 둔다.
+      draftHydrationSourceRef.current = restore.source === 'text' ? 'shared' : 'shared-structure';
       generatedFallbackTextRef.current = null;
-      structureHydratedTextRef.current = null;
+      structureHydratedTextRef.current = restore.source === 'text' ? null : currentText;
       if (Object.keys(restore.positions).length > 0) {
         onPreviewPositionOverridesChange?.(restore.positions);
       }

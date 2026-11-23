@@ -102,3 +102,20 @@ test('항목 3·4: 패널의 초기·늦은 복원이 같은 판정을 쓰고, �
   assert.match(panel, /source !== 'generated' && source !== 'shared-structure'/);
   assert.doesNotMatch(panel, /migratedLegacySharedDraft\?\.positions \?\? \{\}/);
 });
+
+test('리뷰 5 항목 1: 생성문과 같은 구조가 먼저 와도 복원 상태를 확정하지 않아, 뒤이은 더 최신 원문(주석)을 편집 전이면 복원한다', () => {
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  const late = panel.slice(panel.indexOf('늦게 도착한 공유 초안 (규칙 D'));
+  const branchStart = late.indexOf('if (currentText === nextText) {');
+  const equalBranch = late.slice(branchStart, late.indexOf('return;', branchStart));
+  assert.match(
+    equalBranch,
+    /draftHydrationSourceRef\.current =\s*restore\.source === 'text' \? 'shared' : 'shared-structure';/,
+  );
+  assert.match(
+    equalBranch,
+    /structureHydratedTextRef\.current = restore\.source === 'text' \? null : currentText;/,
+  );
+  // 'shared-structure' 상태는 원문이 오면 원문으로 바뀐다(규칙 D)
+  assert.match(late, /source === 'shared-structure' && restore\.source !== 'text'/);
+});
