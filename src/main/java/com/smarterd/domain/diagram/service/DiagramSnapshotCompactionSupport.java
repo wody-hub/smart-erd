@@ -1,8 +1,10 @@
 package com.smarterd.domain.diagram.service;
 
 import com.smarterd.domain.diagram.repository.DiagramRepository;
+import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
@@ -19,32 +21,29 @@ final class DiagramSnapshotCompactionSupport {
 
     private final DiagramRepository diagramRepository;
     private final DiagramSnapshotCacheSupport cacheSupport;
-    private final DiagramSnapshotEncodingSupport encodingSupport;
     private final Map<Long, Instant> compactionBlockedUntil = new ConcurrentHashMap<>();
 
     /**
      * @param diagramRepository 다이어그램 레포지토리
      * @param cacheSupport snapshot 캐시 지원 객체
-     * @param encodingSupport snapshot 인코딩 지원 객체
      */
-    DiagramSnapshotCompactionSupport(
-        DiagramRepository diagramRepository,
-        DiagramSnapshotCacheSupport cacheSupport,
-        DiagramSnapshotEncodingSupport encodingSupport
-    ) {
+    DiagramSnapshotCompactionSupport(DiagramRepository diagramRepository, DiagramSnapshotCacheSupport cacheSupport) {
         this.diagramRepository = diagramRepository;
         this.cacheSupport = cacheSupport;
-        this.encodingSupport = encodingSupport;
     }
 
     /**
-     * 컴팩션된 snapshot으로 기존 ydocSnapshot을 교체한다.
+     * 컴팩션된 snapshot으로 기존 ydocSnapshot을 무손실로 줄인다.
+     *
+     * <p>클라이언트 압축본이 덮지 못하는 프레임(압축본 인코딩 뒤 도착한 update, 세션 연결 뒤 REST로 추가된 프레임)과
+     * drain한 버퍼 update 중 덮이지 않은 것은 보존한다. 통째로 교체하면 그 update가 사라진다.</p>
      *
      * @param diagramId 다이어그램 ID
      * @param compactedUpdate 클라이언트가 전송한 컴팩션 update
+     * @param drainedUpdates 같은 flush 락 아래에서 drain한 버퍼 update (YLPF, 없으면 null/빈 배열)
      * @return 교체 성공 여부
      */
-    boolean replaceSnapshot(Long diagramId, byte[] compactedUpdate) {
+    boolean replaceSnapshot(Long diagramId, byte[] compactedUpdate, byte[] drainedUpdates) {
         final var contentRevision = diagramRepository.findContentRevisionForUpdate(diagramId);
         if (contentRevision == null) {
             log.warn("컴팩션 실패: 다이어그램 미존재 (id={})", diagramId);
@@ -53,14 +52,21 @@ final class DiagramSnapshotCompactionSupport {
 
         final var existingSnapshot = diagramRepository.findYdocSnapshotById(diagramId).orElse(new byte[0]);
         final var existingSize = existingSnapshot.length;
-        final var compactedSnapshot = encodingSupport.encodeSingleUpdate(compactedUpdate);
+        final var drainedSize = drainedUpdates == null ? 0 : drainedUpdates.length;
+        final var frames = new ArrayList<>(YjsUpdateFormat.decode(existingSnapshot));
+        frames.addAll(YjsUpdateFormat.decode(drainedUpdates));
+        final var reduced = DiagramSnapshotFrameReducer.reduce(frames, compactedUpdate);
+        final var compactedSnapshot = YjsUpdateFormat.encode(reduced.frames());
 
-        if (existingSize > 0 && compactedSnapshot.length > existingSize * COMPACTION_SIZE_TOLERANCE) {
+        if (existingSize > 0 && compactedSnapshot.length > (existingSize + drainedSize) * COMPACTION_SIZE_TOLERANCE) {
             log.warn(
-                "컴팩션 거부: 크기 증가 (diagramId={}, existing={}B, compacted={}B)",
+                "컴팩션 거부: 크기 증가 (diagramId={}, existing={}B, drained={}B, compacted={}B, retained={}, unparsed={})",
                 diagramId,
                 existingSize,
-                compactedSnapshot.length
+                drainedSize,
+                compactedSnapshot.length,
+                reduced.retained(),
+                reduced.unparsed()
             );
             return false;
         }
@@ -76,7 +82,14 @@ final class DiagramSnapshotCompactionSupport {
         }
 
         cacheSupport.cacheSnapshot(diagramId, compactedSnapshot);
-        logCompactionSuccess(diagramId, existingSize, compactedSnapshot.length, contentRevision);
+        logCompactionSuccess(diagramId, existingSize + drainedSize, compactedSnapshot.length, contentRevision);
+        log.info(
+            "Y.Doc 스냅샷 컴팩션 프레임: diagramId={}, superseded={}, retained={}, unparsed={}",
+            diagramId,
+            reduced.superseded(),
+            reduced.retained(),
+            reduced.unparsed()
+        );
         compactionBlockedUntil.put(diagramId, Instant.now().plus(COMPACTION_COOL_DOWN));
         return true;
     }

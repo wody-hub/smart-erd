@@ -81,7 +81,7 @@ final class DiagramRealtimeSnapshotStateSupport {
             return;
         }
 
-        // persisted snapshot에는 클라이언트 상태가 기존 프레임 뒤에 추가됐다. room 버퍼를 그 상태로 교체하면
+        // persisted snapshot에는 클라이언트 상태가 기존 프레임과 무손실로 병합됐다. room 버퍼를 그 상태로 교체하면
         // 클라이언트가 인코딩한 뒤 서버가 받은 다른 클라이언트의 update가 사라진다(QA r23). 버퍼는 그대로 두고
         // 다음 flush가 이어 붙이게 한다(중복 적용 안전). 캐시는 비워 다음 조회가 커밋된 DB를 읽게 한다.
         synchronized (roomManager.getFlushLock(diagramId)) {

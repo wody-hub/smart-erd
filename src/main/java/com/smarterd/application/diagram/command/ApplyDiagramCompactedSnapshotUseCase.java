@@ -43,7 +43,8 @@ public class ApplyDiagramCompactedSnapshotUseCase {
             }
 
             try {
-                final var success = snapshotService.replaceSnapshot(diagramId, compactedUpdate);
+                // drain한 update는 버리지 않고 압축본과 함께 넘긴다: 압축본이 덮지 못하는 update(압축본 인코딩 뒤 도착)는 보존된다.
+                final var success = snapshotService.replaceSnapshot(diagramId, compactedUpdate, mergedUpdates);
                 if (!success) {
                     restoreDrainedUpdates(diagramId, mergedUpdates, "컴팩션 실패 후 update 복원 실패");
                 }

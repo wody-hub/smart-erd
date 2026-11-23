@@ -52,12 +52,7 @@ class DiagramSnapshotLockOrderTest {
         repository = mock(DiagramRepository.class);
         roomManager = mock(DiagramRoomManager.class);
         cacheSupport = mock(DiagramSnapshotCacheSupport.class);
-        support = new DiagramSnapshotPersistenceSupport(
-            repository,
-            roomManager,
-            cacheSupport,
-            new DiagramSnapshotEncodingSupport()
-        );
+        support = new DiagramSnapshotPersistenceSupport(repository, roomManager, cacheSupport);
         transactionTemplate = new TransactionTemplate(new RowLockReleasingTransactionManager());
 
         when(repository.findContentRevisionForUpdate(DIAGRAM_ID)).thenAnswer((invocation) -> {

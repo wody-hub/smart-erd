@@ -3,6 +3,7 @@ package com.smarterd.domain.diagram.service;
 import com.smarterd.domain.common.exception.ConflictException;
 import com.smarterd.domain.common.message.MessageCode;
 import com.smarterd.domain.diagram.repository.DiagramRepository;
+import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import lombok.extern.slf4j.Slf4j;
 
@@ -15,24 +16,20 @@ final class DiagramSnapshotPersistenceSupport {
     private final DiagramRepository diagramRepository;
     private final DiagramRoomManager roomManager;
     private final DiagramSnapshotCacheSupport cacheSupport;
-    private final DiagramSnapshotEncodingSupport encodingSupport;
 
     /**
      * @param diagramRepository 다이어그램 레포지토리
      * @param roomManager 방 관리자
      * @param cacheSupport snapshot 캐시 지원 객체
-     * @param encodingSupport snapshot 인코딩 지원 객체
      */
     DiagramSnapshotPersistenceSupport(
         DiagramRepository diagramRepository,
         DiagramRoomManager roomManager,
-        DiagramSnapshotCacheSupport cacheSupport,
-        DiagramSnapshotEncodingSupport encodingSupport
+        DiagramSnapshotCacheSupport cacheSupport
     ) {
         this.diagramRepository = diagramRepository;
         this.roomManager = roomManager;
         this.cacheSupport = cacheSupport;
-        this.encodingSupport = encodingSupport;
     }
 
     /**
@@ -64,7 +61,7 @@ final class DiagramSnapshotPersistenceSupport {
     }
 
     /**
-     * 클라이언트가 보낸 전체 상태를 persisted snapshot 뒤에 즉시 추가한다 (기존 영속 프레임은 대체하지 않는다).
+     * 클라이언트가 보낸 전체 상태를 persisted snapshot에 즉시 병합한다 (덮이는 프레임만 제거, 나머지는 보존).
      *
      * @param diagramId 다이어그램 ID
      * @param expectedContentRevision 기대 contentRevision
@@ -95,14 +92,15 @@ final class DiagramSnapshotPersistenceSupport {
             return false;
         }
 
-        // 클라이언트 전체 상태는 기존 영속 데이터를 대체하지 않고 뒤에 추가만 한다. 클라이언트가 상태를 인코딩한 뒤
-        // 서버가 받아 영속한 다른 클라이언트의 update가 있을 수 있다(대체하면 사라져 이후 update가 미해결 참조가 된다 —
-        // QA r23). Yjs update는 중복 적용해도 안전하다. 행 잠금(findContentRevisionForUpdate) 아래 같은 트랜잭션에서 읽고 쓴다.
-        final var snapshot = encodingSupport.combineSnapshotAndUpdates(
-            diagramId,
-            existingSnapshot,
-            encodingSupport.encodeSingleUpdate(fullStateUpdate)
+        // 클라이언트 전체 상태는 기존 영속 데이터를 통째로 대체하지 않는다. 클라이언트가 상태를 인코딩한 뒤 서버가 받아
+        // 영속한 다른 클라이언트의 update가 있을 수 있다(대체하면 사라져 이후 update가 미해결 참조가 된다 — QA r23).
+        // 전체 상태가 struct·삭제를 모두 덮는 프레임만 제거해 크기를 "전체 상태 + 잔여분"으로 묶는다.
+        // 행 잠금(findContentRevisionForUpdate) 아래 같은 트랜잭션에서 읽고 쓴다.
+        final var reduced = DiagramSnapshotFrameReducer.reduce(
+            YjsUpdateFormat.decode(existingSnapshot),
+            fullStateUpdate
         );
+        final var snapshot = YjsUpdateFormat.encode(reduced.frames());
         final var updated = diagramRepository.updateYdocSnapshotAndRevisionById(diagramId, snapshot, contentRevision);
         if (updated == 0) {
             log.warn("클라이언트 snapshot 저장 실패: UPDATE 실패 (id={})", diagramId);
@@ -122,10 +120,13 @@ final class DiagramSnapshotPersistenceSupport {
             }
         });
         log.info(
-            "클라이언트 Y.Doc 스냅샷 저장 완료: diagramId={}, size={}bytes, snapshotRevision={}",
+            "클라이언트 Y.Doc 스냅샷 저장 완료: diagramId={}, size={}bytes, snapshotRevision={}, superseded={}, retained={}, unparsed={}",
             diagramId,
             snapshot.length,
-            contentRevision
+            contentRevision,
+            reduced.superseded(),
+            reduced.retained(),
+            reduced.unparsed()
         );
         return true;
     }
