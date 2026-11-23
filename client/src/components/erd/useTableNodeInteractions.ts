@@ -38,8 +38,8 @@ interface UseTableNodeInteractionsOptions {
   columns: Column[];
   /** 화면용 투영 테이블 (잠금 판정·연결 해제 시 보이는 값 고정에만 쓴다) */
   view: ProjectedTableData;
-  /** 사전 스냅샷 준비 여부 (준비 전에는 연결 해제를 막는다) */
-  dictionaryReady: boolean;
+  /** 사전 스냅샷이 쓰기용으로 확인됐는지 (확인 전에는 연결 해제·고정을 막는다) */
+  dictionaryVerified: boolean;
   resolveLogicalName: (logicalName: string) => LogicalNameResolution;
   findDomainById: (id: number) => Domain | undefined;
   canNavigateToCode: boolean;
@@ -66,7 +66,7 @@ export function useTableNodeInteractions({
   logicalTableName,
   columns,
   view,
-  dictionaryReady,
+  dictionaryVerified,
   resolveLogicalName,
   findDomainById,
   canNavigateToCode,
@@ -84,7 +84,7 @@ export function useTableNodeInteractions({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const tableLock = getTableFieldLock(view, dictionaryReady);
+  const tableLock = getTableFieldLock(view, dictionaryVerified);
 
   const applyTableMetaUpdates = (
     updates: Partial<
@@ -127,7 +127,7 @@ export function useTableNodeInteractions({
   /** 컬럼 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회). @param colId 컬럼 ID */
   const handleUnlinkColumn = (colId: string) => {
     const viewColumn = view.columns.find((column) => column.id === colId);
-    if (!viewColumn || !getColumnFieldLock(viewColumn, dictionaryReady).canUnlink) {
+    if (!viewColumn || !getColumnFieldLock(viewColumn, dictionaryVerified).canUnlink) {
       return 'rejected' as const;
     }
     return applyColumnUpdates(colId, buildColumnUnlinkUpdates(viewColumn, findDomainById));
@@ -136,13 +136,13 @@ export function useTableNodeInteractions({
   /** 컬럼 연결 고정 (읽기 시 자동 연결을 문서에 기록, 사용자 쓰기 1회). @param colId 컬럼 ID */
   const handlePinColumn = (colId: string) => {
     const viewColumn = view.columns.find((column) => column.id === colId);
-    const updates = viewColumn && dictionaryReady ? buildColumnPinUpdates(viewColumn) : null;
+    const updates = viewColumn && dictionaryVerified ? buildColumnPinUpdates(viewColumn) : null;
     return updates ? applyColumnUpdates(colId, updates) : ('rejected' as const);
   };
 
   /** 테이블 연결 고정 (읽기 시 자동 연결을 문서에 기록, 사용자 쓰기 1회) */
   const handlePinTable = () => {
-    const updates = dictionaryReady ? buildTablePinUpdates(view) : null;
+    const updates = dictionaryVerified ? buildTablePinUpdates(view) : null;
     return updates ? applyTableMetaUpdates(updates) : ('rejected' as const);
   };
 

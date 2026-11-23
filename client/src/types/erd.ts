@@ -55,8 +55,12 @@ export type ReadableColumn = Omit<Column, ProjectedBrand> & {
   readonly [projectedBrand]?: true;
 };
 
-/** 사전 연결 해석 결과 (읽기 시점 투영) */
-export type DictionaryLinkKind = 'explicit' | 'inferred' | 'retired' | 'none';
+/**
+ * 사전 연결 해석 결과 (읽기 시점 투영).
+ * `unverified`: 저장된 명시 참조를 확인되지 않은 사전(캐시·첫 스냅샷 전)에서 찾지 못한 상태.
+ * 저장값을 보이되 사전 소유 필드는 잠그고, 해제·재연결·고정은 제공하지 않는다(I3).
+ */
+export type DictionaryLinkKind = 'explicit' | 'inferred' | 'retired' | 'unverified' | 'none';
 
 /**
  * 읽기 시점 투영을 거친 화면용 컬럼. 사전 파생값(name·type·logicalName·termId·domainId)이 채워져 있다.

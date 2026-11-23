@@ -127,7 +127,7 @@ function renderInteractions(stored: TableNodeData = STORED) {
       logicalTableName: stored.logicalTableName,
       columns: stored.columns,
       view,
-      dictionaryReady: true,
+      dictionaryVerified: true,
       resolveLogicalName: SOURCE.resolveLogicalName,
       findDomainById: SOURCE.findDomainById,
       canNavigateToCode: false,

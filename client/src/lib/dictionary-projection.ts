@@ -105,6 +105,15 @@ export function createDictionaryProjectionSource(
   };
 }
 
+/** 투영 옵션 */
+export interface DictionaryProjectionOptions {
+  /**
+   * 투영 입력이 이번 세션에서 서버가 확인한 스냅샷인지 여부 (기본 true).
+   * false(이전 세션 캐시·첫 스냅샷 전)이면 못 찾은 명시 참조를 지우지 않고 `unverified`로 잠근다.
+   */
+  verified?: boolean;
+}
+
 /** 사전에서 정해진 컬럼 값 (용어 또는 폐기 동결값 기준) */
 interface TermDerivedValues {
   /** 논리명 */
@@ -166,12 +175,14 @@ interface LinkResolution {
  *
  * 순서: 해제 표식이 있으면 연결 없음(표식이 ID보다 우선 — 동시 편집 병합에서 해제 의도가 이긴다)
  * → 명시 참조(활성 → 폐기 동결값) → 논리명 자동 연결(엄격 조합 + 등록 용어).
- * 참조가 활성·폐기 어디에도 없으면 참조가 없는 것과 같다(저장값, 이어서 논리명 자동 연결 허용).
+ * 확인된 사전에서 참조가 활성·폐기 어디에도 없으면 참조가 없는 것과 같다(저장값, 이어서 논리명 자동 연결 허용).
+ * 확인되지 않은 사전에서 못 찾은 참조는 `unverified`다 — 유효할 수 있는 참조를 지우거나 풀지 않는다(I3).
  *
  * @param termId      저장된 용어 ID
  * @param logicalName 저장된 논리명
  * @param unlinked    사용자 연결 해제 표식
  * @param source      투영 입력
+ * @param verified    투영 입력이 확인된 스냅샷인지
  * @returns 연결 해석 결과
  */
 function resolveLink(
@@ -179,6 +190,7 @@ function resolveLink(
   logicalName: string | undefined,
   unlinked: boolean | undefined,
   source: DictionaryProjectionSource,
+  verified: boolean,
 ): LinkResolution {
   if (unlinked) {
     return { link: 'none' };
@@ -188,6 +200,7 @@ function resolveLink(
     if (term) return { link: 'explicit', derived: deriveFromTerm(term, source) };
     const retired = source.findRetiredTermById(termId);
     if (retired) return { link: 'retired', derived: deriveFromRetired(retired) };
+    if (!verified) return { link: 'unverified' };
   }
   if (!logicalName?.trim()) {
     return { link: 'none' };
@@ -203,19 +216,29 @@ function resolveLink(
  * 저장 컬럼 하나를 화면용 컬럼으로 투영한다 (순수 함수, 입력 불변).
  *
  * - 연결(명시·폐기·자동): 논리명·물리명·termId·domainId는 사전 값, type은 용어 도메인 타입(없으면 저장값).
+ * - 미확인(unverified): 저장값 그대로, 잠금만 적용.
  * - 비연결: 저장값. 명시 도메인이 사전에 있으면 type만 도메인 타입. 단어 조합만 맞는 경우 물리명은 덮어쓰지 않는다.
  *
- * @param column 저장 컬럼
- * @param source 투영 입력
+ * @param column  저장 컬럼
+ * @param source  투영 입력
+ * @param options 투영 옵션 (확인 여부)
  * @returns 화면용 컬럼
  */
-export function projectColumn(column: Column, source: DictionaryProjectionSource): ProjectedColumn {
+export function projectColumn(
+  column: Column,
+  source: DictionaryProjectionSource,
+  options: DictionaryProjectionOptions = {},
+): ProjectedColumn {
   const { link, derived } = resolveLink(
     column.termId,
     column.logicalName,
     column.termUnlinked,
     source,
+    options.verified ?? true,
   );
+  if (link === 'unverified') {
+    return brandProjected<ProjectedColumn>({ ...column, link, retired: false });
+  }
   if (derived) {
     return brandProjected<ProjectedColumn>({
       ...column,
@@ -229,10 +252,12 @@ export function projectColumn(column: Column, source: DictionaryProjectionSource
     });
   }
   const domain = column.domainId != null ? source.findDomainById(column.domainId) : undefined;
+  // 확인되지 않은 사전에서 못 찾은 도메인 참조도 지우지 않는다(저장값 유지, 타입 잠금 유지).
+  const keepStoredDomain = options.verified === false && !domain;
   return brandProjected<ProjectedColumn>({
     ...column,
     termId: undefined,
-    domainId: domain?.id,
+    domainId: keepStoredDomain ? column.domainId : domain?.id,
     type: domain?.physicalType ?? column.type,
     link: 'none',
     retired: false,
@@ -242,21 +267,32 @@ export function projectColumn(column: Column, source: DictionaryProjectionSource
 /**
  * 저장 테이블 데이터를 화면용으로 투영한다 (순수 함수, 입력 불변, 컬럼 순서 유지).
  *
- * @param data   저장 테이블 데이터
- * @param source 투영 입력
+ * @param data    저장 테이블 데이터
+ * @param source  투영 입력
+ * @param options 투영 옵션 (확인 여부)
  * @returns 화면용 테이블 데이터
  */
 export function projectTableData(
   data: TableNodeData,
   source: DictionaryProjectionSource,
+  options: DictionaryProjectionOptions = {},
 ): ProjectedTableData {
   const { link, derived } = resolveLink(
     data.tableTermId,
     data.logicalTableName,
     data.tableTermUnlinked,
     source,
+    options.verified ?? true,
   );
-  const columns = data.columns.map((column) => projectColumn(column, source));
+  const columns = data.columns.map((column) => projectColumn(column, source, options));
+  if (link === 'unverified') {
+    return brandProjected<ProjectedTableData>({
+      ...data,
+      tableLink: link,
+      tableRetired: false,
+      columns,
+    });
+  }
   if (derived) {
     return brandProjected<ProjectedTableData>({
       ...data,
@@ -277,29 +313,25 @@ export function projectTableData(
   });
 }
 
+/** 스냅샷이 없을 때의 빈 투영 입력 */
+const EMPTY_SOURCE = createDictionaryProjectionSource({
+  terms: [],
+  domains: [],
+  words: [],
+  retiredTerms: [],
+});
+
 /**
  * 첫 사전 스냅샷을 받기 전의 화면용 테이블을 만든다 (순수 함수, 입력 불변).
  *
- * 값은 저장값 그대로 보이고, 연결 여부는 저장된 명시 참조(해제 표식 없음)만으로 정한다.
- * 그래서 스냅샷이 오기 전에도 명시 연결 필드는 잠긴다(P1-1). 자동 연결·폐기 판정은 하지 않는다.
+ * 빈 사전을 확인되지 않은 입력으로 투영한 것과 같다: 값은 저장값 그대로 보이고, 저장된 명시 참조
+ * (해제 표식 없음)는 `unverified`로 잠긴다(P1-1). 자동 연결·폐기 판정은 하지 않는다.
  *
  * @param data 저장 테이블 데이터
  * @returns 화면용 테이블 데이터 (대기 상태)
  */
 export function projectTableDataPending(data: TableNodeData): ProjectedTableData {
-  const columns = data.columns.map((column) =>
-    brandProjected<ProjectedColumn>({
-      ...column,
-      link: column.termId != null && !column.termUnlinked ? 'explicit' : 'none',
-      retired: false,
-    }),
-  );
-  return brandProjected<ProjectedTableData>({
-    ...data,
-    tableLink: data.tableTermId != null && !data.tableTermUnlinked ? 'explicit' : 'none',
-    tableRetired: false,
-    columns,
-  });
+  return projectTableData(data, EMPTY_SOURCE, { verified: false });
 }
 
 /**

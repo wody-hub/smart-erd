@@ -70,6 +70,7 @@ export function ErdLocalDictionaryProvider({ children }: ErdLocalDictionaryProvi
       isDictionaryComplete: true,
       isDictionaryFetching: false,
       dictionaryRevision: store.revision,
+      dictionaryVersion: null,
       ...view,
       localWriter: store.writer,
     }),

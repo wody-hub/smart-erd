@@ -114,7 +114,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
   }, []);
 
   const { findTermById, findDomainById, resolveLogicalName } = useErdDictionary();
-  const { ready: isDictionaryReady, projectTable } = useDictionaryProjection();
+  const { verified: isDictionaryVerified, projectTable } = useDictionaryProjection();
   /** 화면용 투영 (저장값 + 사전 스냅샷, 첫 스냅샷 전에는 저장값 + 명시 참조 잠금). 문서에 쓰지 않는다. */
   const view = useMemo(() => projectTable(data), [data, projectTable]);
   const columns = view.columns;
@@ -220,7 +220,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
     logicalTableName,
     columns: storedColumns,
     view,
-    dictionaryReady: isDictionaryReady,
+    dictionaryVerified: isDictionaryVerified,
     resolveLogicalName,
     findDomainById,
     canNavigateToCode,
@@ -267,7 +267,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
         linkLocked={tableLock.label}
         retired={view.tableRetired}
         inferred={view.tableLink === 'inferred'}
-        onPin={isDictionaryReady ? handlePinTable : undefined}
+        onPin={isDictionaryVerified ? handlePinTable : undefined}
         onUnlink={handleUnlinkTable}
         onLogicalNameChange={handleTableLogicalNameChange}
         onSelectTerm={handleTableSelectTerm}
@@ -308,7 +308,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
           }
           onDomainChange={handleDomainChange}
           onUnlinkColumn={handleUnlinkColumn}
-          dictionaryReady={isDictionaryReady}
+          dictionaryVerified={isDictionaryVerified}
           onPinColumn={handlePinColumn}
           variant={isIe ? 'ie' : 'classic'}
         />

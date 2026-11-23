@@ -96,6 +96,7 @@ export default function DslEditableProjectionPanel({
     domains,
     words,
     dictionaryRevision,
+    isDictionaryComplete,
     findTermById,
     findDomainById,
     resolveLogicalName,
@@ -112,7 +113,9 @@ export default function DslEditableProjectionPanel({
   );
   const projection = useDiagramCodeProjection(true, runtime, dictionary);
   const hasUnappliedSharedDraft = useDiagramUnappliedSharedDraft(runtime);
-  const ready = commandReady && runtime.ready && projection.status === 'ready';
+  // 블록 커밋은 사전 소유 필드(이름·논리명·타입)에 닿을 수 있으므로 쓰기용으로 확인된 사전에서만 연다(I3).
+  const ready =
+    commandReady && runtime.ready && projection.status === 'ready' && isDictionaryComplete;
   // 저장된 ERD 컬럼과 사전(용어·도메인·단어)의 불일치. 문서나 사전이 바뀔 때만 다시 계산한다.
   const lens = useMemo(
     () =>

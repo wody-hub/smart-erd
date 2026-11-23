@@ -69,7 +69,7 @@ export interface EditableColumnRowProps {
   /** 용어 연결 해제 핸들러 (보이는 값을 사용자 값으로 고정) */
   onUnlink: (colId: string) => 'applied' | 'rejected' | void;
   /** 사전 스냅샷 준비 여부 (준비 전에는 저장된 명시 참조로 잠그고 연결 해제를 숨긴다) */
-  dictionaryReady: boolean;
+  dictionaryVerified: boolean;
   /** 읽기 시 자동 연결을 문서에 고정하는 핸들러 */
   onPin: (colId: string) => 'applied' | 'rejected' | void;
 }
@@ -106,12 +106,12 @@ export default function EditableColumnRow({
   onRegisterNew,
   onDomainChange,
   onUnlink,
-  dictionaryReady,
+  dictionaryVerified,
   onPin,
 }: EditableColumnRowProps) {
   const { t } = useTranslation();
   /** 사전 소유 필드 잠금 (화면용 투영 연결 상태 기준) */
-  const lock = getColumnFieldLock(col, dictionaryReady);
+  const lock = getColumnFieldLock(col, dictionaryVerified);
   const termLocked = lock.name;
   const linkedFieldTitle = termLocked ? t('erd.tableNode.title.linkedField') : undefined;
   const typeLockedTitle = termLocked
@@ -253,7 +253,7 @@ export default function EditableColumnRow({
           <DictionaryLinkBadge kind={col.link} />
         )}
 
-        {canEdit && dictionaryReady && col.link === 'inferred' && (
+        {canEdit && dictionaryVerified && col.link === 'inferred' && (
           <button
             className="nodrag shrink-0 text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             onClick={() => onPin(col.id)}

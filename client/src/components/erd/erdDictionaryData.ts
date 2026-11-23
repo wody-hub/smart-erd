@@ -127,6 +127,8 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
   const isDictionaryFetching =
     enabled && !isDictionaryComplete && snapshotQuery.fetchStatus === 'fetching';
   const dictionaryRevision = dictionarySnapshotRevision(state);
+  /** 표시 중인 스냅샷의 세트 버전 (서버 산출물 요청에 같은 버전을 요구한다, I4) */
+  const dictionaryVersion = state?.snapshot.version ?? null;
 
   const view = useMemo(
     () => buildErdDictionaryView(terms, domains, words, retiredTerms),
@@ -143,6 +145,7 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
       isDictionaryComplete,
       isDictionaryFetching,
       dictionaryRevision,
+      dictionaryVersion,
       ...view,
     }),
     [
@@ -154,6 +157,7 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
       isDictionaryComplete,
       isDictionaryFetching,
       dictionaryRevision,
+      dictionaryVersion,
       view,
     ],
   );

@@ -38,7 +38,7 @@ function DiagramSidebar({
   onBackToAll,
 }: DiagramSidebarProps) {
   const { t } = useTranslation();
-  const { ready: dictionaryReady, projectTable } = useDictionaryProjection();
+  const { verified: dictionaryVerified, projectTable } = useDictionaryProjection();
   /** 사이드바 표시용 테이블 메타 (저장값의 연결 참조·해제 표식 포함, 컬럼 제외) */
   const tableEntries = useCanvasStore(
     useShallow((state) =>
@@ -128,7 +128,7 @@ function DiagramSidebar({
     }
     const view = projectedTables.get(tableId);
     // 캔버스와 같은 잠금 규칙: 사전 용어 연결 테이블은 이름을 직접 바꾸지 않는다(연결 해제 후 편집).
-    if (view && getTableFieldLock(view, dictionaryReady).label) {
+    if (view && getTableFieldLock(view, dictionaryVerified).label) {
       toast.info(t('erd.tableNode.title.linkedField'));
       return 'rejected' as const;
     }

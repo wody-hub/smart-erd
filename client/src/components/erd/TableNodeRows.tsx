@@ -106,8 +106,8 @@ interface TableNodeEditableRowsProps {
   onDomainChange: (colId: string, domainId: number | null, physicalType?: string) => void;
   /** 컬럼 용어 연결 해제 핸들러 */
   onUnlinkColumn: (colId: string) => 'applied' | 'rejected' | void;
-  /** 사전 스냅샷 준비 여부 (준비 전에는 연결 해제 버튼을 숨긴다) */
-  dictionaryReady: boolean;
+  /** 사전 스냅샷이 쓰기용으로 확인됐는지 (확인 전에는 연결 해제·고정 버튼을 숨긴다) */
+  dictionaryVerified: boolean;
   /** 컬럼 연결 고정 핸들러 */
   onPinColumn: (colId: string) => 'applied' | 'rejected' | void;
   /** ERD 카드 변형 (`ie`이면 PK 블록을 구분해 표시) */
@@ -147,7 +147,7 @@ export function TableNodeEditableRows({
   onRegisterNew,
   onDomainChange,
   onUnlinkColumn,
-  dictionaryReady,
+  dictionaryVerified,
   onPinColumn,
   variant = 'classic',
 }: TableNodeEditableRowsProps) {
@@ -195,7 +195,7 @@ export function TableNodeEditableRows({
                   onRegisterNew={onRegisterNew}
                   onDomainChange={onDomainChange}
                   onUnlink={onUnlinkColumn}
-                  dictionaryReady={dictionaryReady}
+                  dictionaryVerified={dictionaryVerified}
                   onPin={onPinColumn}
                 />
               </SortableColumnRow>

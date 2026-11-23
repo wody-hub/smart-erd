@@ -28,39 +28,50 @@ export interface TableFieldLock {
 /**
  * 화면용 컬럼의 필드 잠금을 계산한다 (순수 함수).
  *
- * - 용어 연결(명시·폐기·읽기 시 자동): 물리명·논리명·타입·도메인 모두 잠금, 연결 해제 제공.
+ * - 용어 연결(명시·폐기·읽기 시 자동·미확인): 물리명·논리명·타입·도메인 모두 잠금.
+ * - 연결 해제는 확인된 사전(`dictionaryVerified`)에서 찾은 연결에만 제공한다 — 확인되지 않은 사전
+ *   (캐시·첫 스냅샷 전)으로는 유효할 수 있는 참조를 지우지 않는다(I3).
  * - 비연결 + 도메인: 타입만 잠금(도메인 타입). 도메인 선택·해제는 사용자 값이다.
  * - 그 외: 잠금 없음.
- * 첫 스냅샷 전(`dictionaryReady=false`)에는 보이는 값이 사전값이 아니므로 연결 해제를 막는다.
  *
- * @param column          화면용 컬럼 (사전 투영값 또는 대기 상태 값)
- * @param dictionaryReady 사전 스냅샷 준비 여부
+ * @param column             화면용 컬럼 (사전 투영값 또는 대기 상태 값)
+ * @param dictionaryVerified 사전 스냅샷이 이번 세션에서 서버로 확인됐는지
  * @returns 필드 잠금
  */
 export function getColumnFieldLock(
   column: Pick<ProjectedColumn, 'link' | 'domainId'>,
-  dictionaryReady = true,
+  dictionaryVerified = true,
 ): ColumnFieldLock {
   if (column.link !== 'none') {
-    return { name: true, logicalName: true, type: true, domain: true, canUnlink: dictionaryReady };
+    return {
+      name: true,
+      logicalName: true,
+      type: true,
+      domain: true,
+      canUnlink: dictionaryVerified && column.link !== 'unverified',
+    };
   }
   const domainOwnsType = column.domainId != null;
   return { name: false, logicalName: false, type: domainOwnsType, domain: false, canUnlink: false };
 }
 
 /**
- * 화면용 테이블의 필드 잠금을 계산한다 (순수 함수).
+ * 화면용 테이블의 필드 잠금을 계산한다 (순수 함수, 컬럼과 같은 규칙).
  *
- * @param table           화면용 테이블 (사전 투영값 또는 대기 상태 값)
- * @param dictionaryReady 사전 스냅샷 준비 여부
+ * @param table              화면용 테이블 (사전 투영값 또는 대기 상태 값)
+ * @param dictionaryVerified 사전 스냅샷이 이번 세션에서 서버로 확인됐는지
  * @returns 필드 잠금
  */
 export function getTableFieldLock(
   table: Pick<ProjectedTableData, 'tableLink'>,
-  dictionaryReady = true,
+  dictionaryVerified = true,
 ): TableFieldLock {
   const linked = table.tableLink !== 'none';
-  return { label: linked, logicalTableName: linked, canUnlink: linked && dictionaryReady };
+  return {
+    label: linked,
+    logicalTableName: linked,
+    canUnlink: linked && dictionaryVerified && table.tableLink !== 'unverified',
+  };
 }
 
 /** 잠금 대상 필드와 그 잠금 키 */
@@ -77,6 +88,7 @@ const LOCKED_COLUMN_FIELDS = [
  * 명시 연결 조작(용어 선택 = termId 지정, 연결 해제 = termUnlinked 표식)이 함께 오면 허용한다.
  * termId만 지우는 갱신(표식 없는 해제)은 잠긴 필드를 바꾸면 거절한다.
  * 도메인 해제(domainId: undefined)는 비연결 컬럼에서 허용된다(잠금 대상이 아님).
+ * 미확인 참조(`unverified`)는 연결 조작까지 거절한다 — 확인되지 않은 사전으로 참조를 바꾸지 않는다.
  *
  * @param column  화면용 컬럼
  * @param updates 저장 갱신
@@ -86,6 +98,13 @@ export function isLockedColumnUpdate(
   column: Pick<ProjectedColumn, 'link' | 'domainId'>,
   updates: Partial<Column>,
 ): boolean {
+  if (column.link === 'unverified') {
+    return (
+      'termId' in updates ||
+      'termUnlinked' in updates ||
+      LOCKED_COLUMN_FIELDS.some(([field]) => field in updates)
+    );
+  }
   if (updates.termId != null || updates.termUnlinked === true) {
     return false;
   }
