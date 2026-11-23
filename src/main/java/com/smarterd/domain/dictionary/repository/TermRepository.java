@@ -59,6 +59,14 @@ public interface TermRepository extends JpaRepository<Term, Long>, TermRepositor
     long countByDictionarySet(DictionarySet dictionarySet);
 
     /**
+     * 팀의 세트 미지정(레거시) 항목 수를 센다.
+     *
+     * @param team 팀
+     * @return 레거시 항목 수
+     */
+    long countByTeamAndDictionarySetIsNull(Team team);
+
+    /**
      * 팀에 속한 모든 용어를 조회한다.
      *
      * @param team 팀 엔티티

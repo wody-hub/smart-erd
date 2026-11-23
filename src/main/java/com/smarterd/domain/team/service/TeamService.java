@@ -303,7 +303,9 @@ public class TeamService {
     @Transactional
     public void deleteTeam(String loginId, Long teamId) {
         final var user = authService.findUserByLoginId(loginId);
-        final var team = Objects.requireNonNull(findTeamById(teamId));
+        // 잠금 순서: 팀 행 → 세트 행(ID 오름차순) → 자식 행. 팀 행을 먼저 잡아 세트 생성(팀 행 잠금)과 세트 열거를 직렬화한다.
+        // NO KEY UPDATE라 사전 쓰기의 FK 확인(KEY SHARE)은 막지 않는다.
+        final var team = Objects.requireNonNull(findTeamByIdForUpdate(teamId));
         verifyAdmin(team, user);
 
         // 일반 사전 쓰기와 같은 순서로 팀의 세트 행을 ID 오름차순으로 먼저 잠근다(교착 방지, 그 사이 생긴 묘비도 함께 삭제).

@@ -10,13 +10,20 @@ import com.smarterd.domain.dictionary.repository.DomainRepository;
 import com.smarterd.domain.team.entity.Team;
 import com.smarterd.domain.user.entity.User;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
 class DomainStartupBackfillServiceTest {
+
+    private static final Long SET_ID = 7L;
 
     @Mock
     private DictionaryChangeRecorder dictionaryChangeRecorder;
@@ -39,14 +46,14 @@ class DomainStartupBackfillServiceTest {
             .build();
 
         when(domainRepository.findAll()).thenReturn(List.of(legacyDomain));
-        when(dictionarySetRepository.findByNameOrderByIdAsc("GH 도급")).thenReturn(List.of(dictionarySet));
+        when(dictionarySetRepository.findById(SET_ID)).thenReturn(Optional.of(dictionarySet));
         when(domainRepository.findByDictionarySetOrderByIdAsc(dictionarySet)).thenReturn(List.of(legacyDomain));
 
         final var service = new DomainStartupBackfillService(
             domainRepository,
             dictionarySetRepository,
             dictionaryChangeRecorder,
-            null
+            new NoOpTransactionManager()
         );
         final var summary = service.backfillMetadataIfNeeded();
 
@@ -77,14 +84,12 @@ class DomainStartupBackfillServiceTest {
             .build();
 
         when(domainRepository.findAll()).thenReturn(List.of(normalizedDomain));
-        when(dictionarySetRepository.findByNameOrderByIdAsc("GH 도급")).thenReturn(List.of(dictionarySet));
-        when(domainRepository.findByDictionarySetOrderByIdAsc(dictionarySet)).thenReturn(List.of(normalizedDomain));
 
         final var service = new DomainStartupBackfillService(
             domainRepository,
             dictionarySetRepository,
             dictionaryChangeRecorder,
-            null
+            new NoOpTransactionManager()
         );
         final var summary = service.backfillMetadataIfNeeded();
 
@@ -97,6 +102,34 @@ class DomainStartupBackfillServiceTest {
     private DictionarySet createDictionarySet(String name) {
         final var owner = User.builder().loginId("riskzero").password("hashed").name("Risk Zero").build();
         final var team = Team.builder().name("core-team").owner(owner).build();
-        return DictionarySet.builder().name(name).team(team).isDefault(false).build();
+        final var dictionarySet = DictionarySet.builder().name(name).team(team).isDefault(false).build();
+        ReflectionTestUtils.setField(dictionarySet, "id", SET_ID);
+        return dictionarySet;
+    }
+
+    /**
+     * 실제 트랜잭션 없이 콜백만 실행하는 테스트용 트랜잭션 매니저.
+     */
+    private static final class NoOpTransactionManager extends AbstractPlatformTransactionManager {
+
+        @Override
+        protected Object doGetTransaction() {
+            return new Object();
+        }
+
+        @Override
+        protected void doBegin(Object transaction, TransactionDefinition definition) {
+            // 테스트: 실제 자원 없음
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+            // 테스트: 실제 자원 없음
+        }
+
+        @Override
+        protected void doRollback(DefaultTransactionStatus status) {
+            // 테스트: 실제 자원 없음
+        }
     }
 }

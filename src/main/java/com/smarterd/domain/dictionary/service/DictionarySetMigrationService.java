@@ -58,12 +58,16 @@ public class DictionarySetMigrationService {
             .findById(Objects.requireNonNull(teamId))
             .orElseThrow(() -> new IllegalStateException("Team not found: " + teamId));
         final var defaultSet = dictionarySetService.findOrCreateDefaultSet(team);
+        // 잠금 순서(팀 → 세트 → 자식): 사전 항목을 옮기기 전에 대상 세트를 먼저 잠그고 버전을 올린다.
+        final var moving =
+            domainRepository.countByTeamAndDictionarySetIsNull(team) +
+                termRepository.countByTeamAndDictionarySetIsNull(team) >
+            0;
+        final var change = moving ? dictionaryChangeRecorder.begin(defaultSet, null) : null;
         final var updatedDomains = domainRepository.backfillNullDictionarySetByTeam(team, defaultSet);
         final var updatedTerms = termRepository.backfillNullDictionarySetByTeam(team, defaultSet);
         final var updatedDiagrams = diagramRepository.backfillNullDictionarySetByTeam(team, defaultSet);
-        if (updatedDomains + updatedTerms > 0) {
-            // 세트 내용이 바뀌었으므로 버전을 올린다. 옮겨지는 행(세트 null)은 기존 세트 쓰기와 겹치지 않아 잠금 순서 문제가 없다.
-            final var change = dictionaryChangeRecorder.begin(defaultSet, null);
+        if (change != null) {
             dictionaryChangeRecorder.record(
                 change,
                 DictionaryEntryType.SET,

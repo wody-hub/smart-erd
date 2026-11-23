@@ -18,6 +18,8 @@ import com.smarterd.domain.user.entity.User;
 import com.smarterd.domain.user.repository.UserRepository;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -149,6 +151,39 @@ public abstract class DictionaryIntegrationTestSupport {
                 .domain(domain)
                 .build()
         );
+    }
+
+    /**
+     * 다른 세션이 행 잠금을 기다릴 때까지 기다린다.
+     */
+    protected void waitUntilSomeoneWaitsOnLock() throws InterruptedException {
+        for (var i = 0; i < 100; i++) {
+            final var waiting = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                Long.class
+            );
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        throw new IllegalStateException("deletion never waited on a lock");
+    }
+
+    /**
+     * 래치를 기다린다.
+     *
+     * @param latch 래치
+     */
+    protected static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(20, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("latch timeout");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

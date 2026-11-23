@@ -234,6 +234,8 @@ public class DictionarySetService {
      */
     @Transactional
     public DictionarySet findOrCreateDefaultSet(Team team) {
+        // 세트 생성은 팀 행을 먼저 잠근다(팀 삭제의 세트 열거와 직렬화, createDictionarySet과 같은 규칙).
+        teamService.findTeamByIdForUpdate(team.getId());
         final var dictionarySet = Objects.requireNonNull(
             DictionarySet.builder()
                 .team(team)

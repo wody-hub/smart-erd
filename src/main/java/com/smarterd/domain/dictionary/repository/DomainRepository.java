@@ -19,6 +19,13 @@ import org.springframework.data.repository.query.Param;
 public interface DomainRepository extends JpaRepository<Domain, Long> {
     List<Domain> findByDictionarySet(DictionarySet dictionarySet);
 
+    /**
+     * 세트 미지정(레거시) 도메인을 조회한다.
+     *
+     * @return 레거시 도메인 목록
+     */
+    List<Domain> findByDictionarySetIsNull();
+
     List<Domain> findByDictionarySetOrderByIdAsc(DictionarySet dictionarySet);
 
     List<Domain> findByDictionarySetOrderByLogicalNameAscIdAsc(DictionarySet dictionarySet);
@@ -30,6 +37,14 @@ public interface DomainRepository extends JpaRepository<Domain, Long> {
      * @return 항목 수
      */
     long countByDictionarySet(DictionarySet dictionarySet);
+
+    /**
+     * 팀의 세트 미지정(레거시) 항목 수를 센다.
+     *
+     * @param team 팀
+     * @return 레거시 항목 수
+     */
+    long countByTeamAndDictionarySetIsNull(Team team);
 
     Page<Domain> findByDictionarySet(DictionarySet dictionarySet, Pageable pageable);
 
