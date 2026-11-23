@@ -75,11 +75,16 @@ export function useDslPhysicalNameHints({
       decorationsRef.current = editor.createDecorationsCollection();
     }
 
-    decorationsRef.current.set(
-      physicalNameHints.map((hint) => toPhysicalNameDecoration(monaco, hint)),
-    );
+    const install = () =>
+      decorationsRef.current?.set(
+        physicalNameHints.map((hint) => toPhysicalNameDecoration(monaco, hint)),
+      );
+    install();
+    // 여러 줄 치환 뒤 Monaco가 장식을 구간 끝으로 옮기므로 내용이 바뀔 때마다 힌트 좌표로 다시 설치한다(QA N4).
+    const subscription = editor.getModel()?.onDidChangeContent(() => install());
 
     return () => {
+      subscription?.dispose();
       if (decorationsRef.current) {
         decorationsRef.current.clear();
         decorationsRef.current = null;

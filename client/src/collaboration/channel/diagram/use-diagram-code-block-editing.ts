@@ -601,13 +601,16 @@ export function useDiagramCodeBlockEditing(input: CodeBlockEditingInput) {
     const hintSignatures = new Map<string, string>();
     const applyBlockHints = (id: string) => {
       const decorations = blockHintDecorations(id);
-      const signature = JSON.stringify(
+      // 모델 버전을 키에 넣는다: 여러 줄 치환(applyEdits) 뒤 Monaco가 장식을 구간 끝으로 옮기므로
+      // 좌표가 같아도 편집이 있었으면 다시 설치한다(QA N4).
+      const signature = JSON.stringify([
+        model.getVersionId(),
         decorations.map((item) => [
           item.range.startLineNumber,
           item.range.startColumn,
           (item.options as { after?: { content?: string } }).after?.content,
         ]),
-      );
+      ]);
       if (hintSignatures.get(id) === signature) return;
       hintSignatures.set(id, signature);
       const existing = hintCollections.get(id);
