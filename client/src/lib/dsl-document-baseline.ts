@@ -18,7 +18,7 @@ import type { ERDEdge, TableNode } from '@/types/erd';
  * @param projectTable 현재 사전 투영
  * @param lookups      DSL 생성용 용어·도메인 조회
  * @param dictionary   DSL 파싱용 사전
- * @returns 문서 항목을 표시한 기준선 (생성문을 파싱하지 못하면 null — 작성기는 보수 판정)
+ * @returns 문서 항목을 표시한 기준선 (줄을 하나도 얻지 못하면 null — 작성기는 보수 판정)
  */
 export function buildDocumentDslBaseline(
   nodes: TableNode[],
@@ -29,5 +29,8 @@ export function buildDocumentDslBaseline(
 ): DdlParseResult | null {
   const text = generateDsl(projectNodesForOutput(nodes, projectTable), edges, lookups);
   const parsed = parseDsl(text, dictionary).result;
-  return parsed.errors.length > 0 ? null : annotateBaseline(parsed, nodes, projectTable);
+  // 파싱 오류가 있어도 파싱된 줄은 부분 기준선으로 쓴다(적용 경로와 같다).
+  return parsed.errors.length > 0 && parsed.tables.length === 0
+    ? null
+    : annotateBaseline(parsed, nodes, projectTable);
 }

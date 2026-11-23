@@ -27,6 +27,19 @@ const SHARED_SCHEMA_DRAFT_UPDATED_AT_KEY = 'updatedAt';
 const SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY = 'isIntentionalBlank';
 /** shared schema draft confirmed blank 키 */
 const SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY = 'isConfirmedBlank';
+/** shared schema draft 작성자 편집 기준선 키 */
+const SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY = 'editBaseline';
+
+/**
+ * 작성자 편집 기준선 (직렬화). 작성자 편집기가 문서와 마지막으로 맞춰졌을 때의 텍스트를 파싱한 줄과, 각 줄이
+ * 가리키던 문서 항목 ID다. 오버레이가 작성자 적용과 같은 작성기 입력을 쓰게 한다.
+ */
+export interface SharedDraftBaseline {
+  /** 기준선 테이블 (파싱 결과) */
+  tables: ParsedTable[];
+  /** 테이블별 문서 항목 ID (테이블 ID와 컬럼 ID 목록, 모르면 null) */
+  ids: { table: string | null; columns: (string | null)[] }[];
+}
 
 /** code 모드 shared schema draft snapshot */
 export interface SharedSchemaDraftSnapshot {
@@ -48,6 +61,8 @@ export interface SharedSchemaDraftSnapshot {
   isConfirmedBlank: boolean;
   /** 마지막 갱신 시각 (epoch ms) */
   updatedAt: number | null;
+  /** 작성자 편집 기준선 (없으면 오버레이가 현재 문서로 만든다) */
+  baseline?: SharedDraftBaseline | null;
 }
 
 /**
@@ -168,6 +183,7 @@ export function readSharedSchemaDraftSnapshot(doc: Y.Doc): SharedSchemaDraftSnap
   const mode = draftMap.get(SHARED_SCHEMA_DRAFT_MODE_KEY);
   const baselineRevision = draftMap.get(SHARED_SCHEMA_DRAFT_BASELINE_KEY);
   const schemaHash = draftMap.get(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY);
+  const baseline = parseEditBaselineJson(draftMap.get(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY));
 
   return {
     mode: mode === 'dsl' ? 'dsl' : 'dsl',
@@ -179,7 +195,29 @@ export function readSharedSchemaDraftSnapshot(doc: Y.Doc): SharedSchemaDraftSnap
     isIntentionalBlank: draftMap.get(SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY) === true,
     isConfirmedBlank: draftMap.get(SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY) === true,
     updatedAt: typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : null,
+    // 작성자 편집 기준선은 실린 경우에만 둔다(이전 형식 초안과 같은 모양 유지).
+    ...(baseline ? { baseline } : {}),
   };
+}
+
+/**
+ * 작성자 편집 기준선 저장값을 읽는다.
+ *
+ * @param raw raw JSON 문자열
+ * @returns 기준선 (없거나 형식이 다르면 null)
+ */
+function parseEditBaselineJson(raw: unknown): SharedDraftBaseline | null {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<SharedDraftBaseline>;
+    return Array.isArray(parsed.tables) && Array.isArray(parsed.ids)
+      ? { tables: parsed.tables, ids: parsed.ids }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -247,6 +285,7 @@ export function writeSharedSchemaDraftSnapshot(
   const nextTables = JSON.stringify(snapshot.tables);
   const nextRelations = JSON.stringify(snapshot.relations);
   const nextPositions = JSON.stringify(snapshot.positions);
+  const nextBaseline = snapshot.baseline ? JSON.stringify(snapshot.baseline) : null;
   const current = readSharedSchemaDraftSnapshot(doc);
 
   if (
@@ -257,7 +296,8 @@ export function writeSharedSchemaDraftSnapshot(
     JSON.stringify(current.relations) === nextRelations &&
     JSON.stringify(current.positions) === nextPositions &&
     current.isIntentionalBlank === snapshot.isIntentionalBlank &&
-    current.isConfirmedBlank === snapshot.isConfirmedBlank
+    current.isConfirmedBlank === snapshot.isConfirmedBlank &&
+    (current.baseline ? JSON.stringify(current.baseline) : null) === nextBaseline
   ) {
     return false;
   }
@@ -267,6 +307,11 @@ export function writeSharedSchemaDraftSnapshot(
     draftMap.set(SHARED_SCHEMA_DRAFT_TABLES_KEY, nextTables);
     draftMap.set(SHARED_SCHEMA_DRAFT_RELATIONS_KEY, nextRelations);
     draftMap.set(SHARED_SCHEMA_DRAFT_POSITIONS_KEY, nextPositions);
+    if (nextBaseline) {
+      draftMap.set(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY, nextBaseline);
+    } else {
+      draftMap.delete(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY);
+    }
 
     if (snapshot.baselineRevision) {
       draftMap.set(SHARED_SCHEMA_DRAFT_BASELINE_KEY, snapshot.baselineRevision);
@@ -353,6 +398,7 @@ export function clearSharedSchemaDraft(doc: Y.Doc, origin: unknown): void {
     draftMap.delete(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY);
     draftMap.delete(SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY);
     draftMap.delete(SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY);
+    draftMap.delete(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY);
     draftMap.set(SHARED_SCHEMA_DRAFT_UPDATED_AT_KEY, Date.now());
   }, origin);
 }

@@ -31,6 +31,8 @@ function serializeComparableColumn(column: TableNodeData['columns'][number]): st
     column.logicalName ?? '',
     column.termId ?? null,
     column.domainId ?? null,
+    // 해제 표식만 달라도 화면(연결 배지·투영값)이 다르다
+    column.termUnlinked ?? false,
   ]);
 }
 
@@ -51,6 +53,8 @@ function isPreviewNodeEquivalentToPersistedNode(
     previewNode.data.label !== persistedNode.data.label ||
     (previewNode.data.logicalTableName ?? '') !== (persistedNode.data.logicalTableName ?? '') ||
     (previewNode.data.tableTermId ?? null) !== (persistedNode.data.tableTermId ?? null) ||
+    (previewNode.data.tableTermUnlinked ?? false) !==
+      (persistedNode.data.tableTermUnlinked ?? false) ||
     (previewNode.data.headerColor ?? '') !== (persistedNode.data.headerColor ?? '') ||
     (previewNode.data.handleLayout ?? 'split') !== (persistedNode.data.handleLayout ?? 'split')
   ) {

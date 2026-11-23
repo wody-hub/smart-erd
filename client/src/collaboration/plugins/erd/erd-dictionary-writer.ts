@@ -14,6 +14,7 @@
  * 이 모듈은 협업 코어 밖(ERD 플러그인)에 있고, 화면용 투영 모듈을 직접 가져오지 않는다(투영 함수만 받는다).
  */
 import type { DdlParseResult, ParsedColumn, ParsedTable } from '@/lib/ddl-parser';
+import type { SharedDraftBaseline } from '@/lib/shared-schema-draft';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
 import { ddlIdentifierKey } from '@/lib/ddl-generator';
 import { buildFkPrefix, buildUniqueName } from '@/lib/erd-yjs-utils';
@@ -1102,6 +1103,111 @@ export function annotateBaseline(
 }
 
 /**
+ * 기준선과 그 문서 항목 표시를 공유 초안에 실을 수 있게 직렬화한다.
+ *
+ * @param baseline 편집 기준선 (모르면 null)
+ * @returns 직렬화한 기준선 (모르면 null)
+ */
+export function exportBaselineIdentity(
+  baseline: DdlParseResult | null,
+): SharedDraftBaseline | null {
+  if (!baseline || !annotatedBaselines.has(baseline)) return null;
+  return {
+    tables: baseline.tables,
+    ids: baseline.tables.map((table) => ({
+      table: baselineTableIds.get(table) ?? null,
+      columns: table.columns.map((column) => baselineColumnIds.get(column) ?? null),
+    })),
+  };
+}
+
+/**
+ * 직렬화한 기준선을 작성기 입력(문서 항목 표시 포함)으로 되살린다.
+ *
+ * @param data 직렬화한 기준선
+ * @returns 표시한 기준선
+ */
+export function importBaselineIdentity(data: SharedDraftBaseline): DdlParseResult {
+  const tables = data.tables.map((table, tableIndex) => {
+    const copy = { ...table, columns: table.columns.map((column) => ({ ...column })) };
+    const ids = data.ids[tableIndex];
+    if (ids?.table) baselineTableIds.set(copy, ids.table);
+    copy.columns.forEach((column, index) => {
+      const id = ids?.columns[index];
+      if (id) baselineColumnIds.set(column, id);
+    });
+    return copy;
+  });
+  const restored: DdlParseResult = {
+    diagnostics: [],
+    errors: [],
+    relations: [],
+    tableRanges: [],
+    tables,
+  };
+  annotatedBaselines.add(restored);
+  return restored;
+}
+
+/**
+ * 기준선 표시 중 현재 문서에 없는 항목 ID(원격 재생성 등으로 ID만 바뀜)를 현재 문서의 같은 키 항목으로 다시
+ * 표시한다. 남아 있는 ID는 그대로 둔다 — 생성문이 같아 편집기 기준선이 갱신되지 않아도 ID가 끊기지 않는다.
+ *
+ * @param baseline     표시한 기준선
+ * @param nodes        현재 저장 노드
+ * @param projectTable 현재 사전 투영
+ * @returns 다시 표시한 기준선 (바꿀 것이 없으면 입력 그대로)
+ */
+function refreshBaselineIdentity(
+  baseline: DdlParseResult,
+  nodes: readonly TableNode[],
+  projectTable: ProjectTableFn,
+): DdlParseResult {
+  if (!annotatedBaselines.has(baseline)) return baseline;
+  const tableIds = new Set(nodes.map(({ id }) => id));
+  const columnIds = new Map(
+    nodes.map((node) => [node.id, new Set(node.data.columns.map(({ id }) => id))]),
+  );
+  const stale = baseline.tables.some((table) => {
+    const tableId = baselineTableIds.get(table);
+    if (tableId !== undefined && !tableIds.has(tableId)) return true;
+    return table.columns.some((column) => {
+      const id = baselineColumnIds.get(column);
+      return id !== undefined && tableId !== undefined && !columnIds.get(tableId)?.has(id);
+    });
+  });
+  if (!stale) return baseline;
+  const fresh = annotateBaseline(baseline, nodes, projectTable);
+  const usedTables = new Set<string>();
+  const tables = baseline.tables.map((table, tableIndex) => {
+    const copy = { ...table, columns: table.columns.map((column) => ({ ...column })) };
+    const kept = baselineTableIds.get(table);
+    const tableId =
+      kept !== undefined && tableIds.has(kept)
+        ? kept
+        : baselineTableIds.get(fresh.tables[tableIndex]);
+    if (tableId === undefined || usedTables.has(tableId)) return copy;
+    usedTables.add(tableId);
+    baselineTableIds.set(copy, tableId);
+    const usedColumns = new Set<string>();
+    copy.columns.forEach((column, index) => {
+      const old = baselineColumnIds.get(table.columns[index]);
+      const id =
+        old !== undefined && columnIds.get(tableId)?.has(old)
+          ? old
+          : baselineColumnIds.get(fresh.tables[tableIndex].columns[index]);
+      if (id === undefined || usedColumns.has(id)) return;
+      usedColumns.add(id);
+      baselineColumnIds.set(column, id);
+    });
+    return copy;
+  });
+  const refreshed = { ...baseline, tables };
+  annotatedBaselines.add(refreshed);
+  return refreshed;
+}
+
+/**
  * 적용 직후의 기준선을 표시한다. 적용한 원문의 각 줄은 작성기가 정한 저장 이름(승인 결과)으로 문서에 쓰였으므로
  * 화면 이름이 아니라 저장 이름으로 문서 항목을 찾는다 — 사전 개명으로 화면 이름이 텍스트와 달라도 ID가 끊기지 않는다.
  *
@@ -1206,8 +1312,12 @@ export function planParsedSchemaWrite(
 ): ParsedSchemaWritePlan {
   const { dialect } = result;
   // 빈 문서의 기준선은 모름이 아니라 빈 스키마다(텍스트 전체가 사용자가 쓴 새 항목).
-  const baseline =
-    baselineInput ?? (currentNodes.length === 0 ? { ...result, tables: [], relations: [] } : null);
+  // 표시한 문서 항목 ID가 현재 문서에 없으면(원격 재생성 등) 같은 키 항목으로 다시 표시한다.
+  const baseline = baselineInput
+    ? refreshBaselineIdentity(baselineInput, currentNodes, projectTable)
+    : currentNodes.length === 0
+      ? { ...result, tables: [], relations: [] }
+      : null;
   /** 텍스트 테이블 키 (R1: DDL 물리명, DSL 논리명) */
   const tableTextKey = (table: ParsedTable) => textTableKey(table, dialect);
   /** 텍스트 컬럼 키 (R1: DDL 물리명, DSL 논리명) */

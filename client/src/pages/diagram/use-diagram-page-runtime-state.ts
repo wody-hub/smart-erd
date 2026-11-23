@@ -23,6 +23,7 @@ import type { DiagramWorkModeCapabilities } from '@/lib/diagram-work-mode';
 import { buildPreviewDraftOverlayGraph } from '@/lib/preview-draft-merge';
 import { buildParseResultFromSharedSchemaDraft } from '@/lib/shared-schema-draft';
 import {
+  importBaselineIdentity,
   planParsedSchemaWrite,
   type ProjectTableFn,
 } from '@/collaboration/plugins/erd/erd-dictionary-writer';
@@ -215,7 +216,10 @@ export function useDiagramPageRuntimeState({
           draftParseResult,
           persistedNodes,
           draftProjectTable,
-          draftBaseline?.(persistedNodes, persistedEdges) ?? null,
+          // 작성자 편집 기준선이 실려 있으면 그것을(작성자 적용과 같은 입력), 없으면 현재 문서로 만든다.
+          sharedSchemaDraft.baseline
+            ? importBaselineIdentity(sharedSchemaDraft.baseline)
+            : (draftBaseline?.(persistedNodes, persistedEdges) ?? null),
         ).result
       : draftParseResult;
     const previewGraph = buildPreviewGraphFromDslParsedSchema(

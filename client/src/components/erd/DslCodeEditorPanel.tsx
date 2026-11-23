@@ -37,7 +37,10 @@ import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
 import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
-import { planParsedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
+import {
+  exportBaselineIdentity,
+  planParsedSchemaWrite,
+} from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
 import {
@@ -865,6 +868,8 @@ export default function DslCodeEditorPanel({
       positions: previewPositionOverrides,
       isIntentionalBlank: false,
       isConfirmedBlank: false,
+      // 오버레이가 작성자 적용과 같은 작성기 입력을 쓰도록 편집 기준선을 함께 싣는다.
+      baseline: exportBaselineIdentity(readApplyBaseline()),
     };
   }, [
     errorCount,
@@ -872,6 +877,7 @@ export default function DslCodeEditorPanel({
     parseResult?.result,
     parsedSchemaHash,
     previewPositionOverrides,
+    readApplyBaseline,
     readCurrentDslText,
   ]);
 
@@ -1030,6 +1036,7 @@ export default function DslCodeEditorPanel({
         positions: currentSharedSchemaDraft.positions,
         isIntentionalBlank: currentSharedSchemaDraft.isIntentionalBlank,
         isConfirmedBlank: currentSharedSchemaDraft.isConfirmedBlank,
+        baseline: currentSharedSchemaDraft.baseline ?? null,
       },
       SHARED_SCHEMA_DRAFT_ORIGIN,
     );

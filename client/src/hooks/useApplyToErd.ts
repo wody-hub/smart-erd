@@ -447,8 +447,10 @@ export function useApplyToErd({
       const { projectTable } = dictionaryProjection;
       const accept = (parsed: DdlParseResult | null) => {
         if (seq !== baselineSeqRef.current) return;
+        // 파싱 오류가 있어도 파싱된 줄은 부분 기준선으로 쓴다(기준선에 없는 줄은 사용자가 쓴 값 — 규칙 T).
+        // 아무 줄도 얻지 못한 실패만 기준선 모름이다.
         baselineRef.current =
-          parsed && parsed.errors.length === 0
+          parsed && (parsed.errors.length === 0 || parsed.tables.length > 0)
             ? annotateBaseline(parsed, nodesAtSync, projectTable)
             : null;
       };
