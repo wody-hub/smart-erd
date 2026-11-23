@@ -114,7 +114,7 @@ final class DiagramUpdateBuffer {
      *
      * @param diagramId      다이어그램 ID
      * @param drained        drain한 묶음 (null 또는 빈 묶음이면 무시)
-     * @param maxBufferBytes 허용 최대 미flush 누적 바이트 크기 (초과해도 복원한다)
+     * @param maxBufferBytes 허용 최대 미flush 누적 바이트 크기 (초과해도 복원한다; 영속 보유 상한으로도 쓴다)
      * @return 복원 성공 여부
      */
     boolean restoreUpdates(Long diagramId, DrainedUpdates drained, long maxBufferBytes) {
@@ -137,6 +137,8 @@ final class DiagramUpdateBuffer {
                 final var newSize = currentSize + restoreSize;
                 updates.addAll(drained.items());
                 sizeCounter.set(newSize);
+                // drain과 복원 사이에 REST 콜백이 새 영속 상태를 넣었을 수 있다 → 복원 경로에도 같은 영속 보유 상한(리뷰 27)
+                evictOldestPersisted(updates, maxBufferBytes);
 
                 if (newSize > maxBufferBytes) {
                     // 복구 경로에서는 데이터 유실 방지를 우선한다.
@@ -237,7 +239,8 @@ final class DiagramUpdateBuffer {
     }
 
     /**
-     * 영속 항목 총량이 상한을 넘는 동안 가장 오래된(리스트 뒤쪽) 영속 항목을 뺀다. 맨 앞(가장 새) 영속 항목은 남긴다.
+     * 영속 항목 총량이 상한을 넘는 동안 가장 오래된(리스트 뒤쪽) 영속 항목을 뺀다. 가장 앞의(가장 새) 영속 항목과 미flush 항목은
+     * 남긴다. REST 삽입과 실패 복원이 같은 락 안에서 함께 쓴다.
      *
      * @param updates 항목 리스트 (호출자가 락을 쥔 상태)
      * @param maxPersistedBytes 영속 항목 보유 총량 상한
@@ -245,13 +248,22 @@ final class DiagramUpdateBuffer {
      */
     private static int evictOldestPersisted(List<BufferedUpdate> updates, long maxPersistedBytes) {
         var persistedBytes = 0L;
-        for (final var item : updates) {
+        var newestPersistedIndex = -1;
+        for (var index = 0; index < updates.size(); index++) {
+            final var item = updates.get(index);
             if (item.persisted()) {
                 persistedBytes += item.bytes().length;
+                if (newestPersistedIndex < 0) {
+                    newestPersistedIndex = index;
+                }
             }
         }
         var evicted = 0;
-        for (var index = updates.size() - 1; index > 0 && persistedBytes > maxPersistedBytes; index--) {
+        for (
+            var index = updates.size() - 1;
+            index > newestPersistedIndex && persistedBytes > maxPersistedBytes;
+            index--
+        ) {
             final var item = updates.get(index);
             if (item.persisted()) {
                 updates.remove(index);

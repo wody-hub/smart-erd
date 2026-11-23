@@ -352,4 +352,38 @@ class DiagramSnapshotClientStateRaceTest {
         nextEdit[0] = 9;
         assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).isTrue();
     }
+
+    @Test
+    @DisplayName(
+        "리뷰 27: 퇴장 drain 뒤 REST 상태 C가 들어오고 퇴장 flush가 실패해 복원돼도 영속 보유 상한을 지킨다 (4MiB A·B·C → 8MiB)"
+    )
+    void restoreAfterLeaveDrain_appliesPersistedRetentionCap() {
+        final var mib = 4 * 1024 * 1024;
+        final var a = new byte[mib];
+        a[0] = 1;
+        final var b = new byte[mib];
+        b[0] = 2;
+        final var c = new byte[mib];
+        c[0] = 3;
+        final var unflushed = new byte[50];
+        unflushed[0] = 9;
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", a, false)).isTrue();
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", b, false)).isTrue();
+        roomManager.appendUpdate(DIAGRAM_ID, unflushed);
+
+        // 퇴장 drain → (락 밖) REST 콜백이 C 삽입 → 퇴장 flush 실패 → drain 묶음 복원
+        final var drained = roomManager.drainAndMergeUpdates(DIAGRAM_ID);
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", c, false)).isTrue();
+        when(repositoryMock.findContentRevisionForUpdate(DIAGRAM_ID))
+            .thenThrow(new IllegalStateException("db down"))
+            .thenReturn(5L);
+        new com.smarterd.application.diagram.command.FlushDiagramDrainedUpdatesUseCase(roomManager, service).flush(
+            DIAGRAM_ID,
+            drained
+        );
+
+        // 영속 보유 ≤ 10MiB: 최신 C와 그다음 B만 남고 A는 빠진다(DB에 있음). 미flush는 보존.
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(c, b, unflushed);
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, new byte[21])).isTrue();
+    }
 }
