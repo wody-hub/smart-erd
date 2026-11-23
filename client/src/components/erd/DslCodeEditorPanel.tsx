@@ -32,6 +32,7 @@ import DslAssistPopup from './DslAssistPopup';
 import QuickTermDialog from './QuickTermDialog';
 import QuickDomainDialog from './QuickDomainDialog';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
+import type { DdlParseResult } from '@/lib/ddl-parser';
 import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
 import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
@@ -649,6 +650,10 @@ export default function DslCodeEditorPanel({
     return true;
   }, [buildCurrentPersistedRevisionHash, persistDraft]);
 
+  /** 동기화 훅의 자동 반영 완료 진입점 (훅이 아래에서 만들어지므로 ref로 잇는다) */
+  const completeCodeToErdApplyRef = useRef<
+    ((appliedSchemaHash: string | null, revisionAfter: string) => void) | null
+  >(null);
   const {
     handleApply,
     executeApply,
@@ -756,6 +761,15 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize,
       setRequiresPublishedSave,
     ]),
+    // 수동 적용(승인)의 스키마 쓰기가 끝나면 동기화 훅의 자동 반영 완료 처리를 그 결과로 한 번 호출한다(결정 A).
+    onManualSchemaApplied: useCallback(
+      (appliedParseResult: DdlParseResult) =>
+        completeCodeToErdApplyRef.current?.(
+          buildParsedSchemaHash(appliedParseResult),
+          diagramErdStructureSnapshot.readCurrentRevisionHash(),
+        ),
+      [diagramErdStructureSnapshot],
+    ),
   });
 
   // ERD→Code 동기화 시 커서/스크롤 보존 가드
@@ -999,6 +1013,7 @@ export default function DslCodeEditorPanel({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
+    completeCodeToErdApply,
     syncStatus,
     draftState,
   } = useBidirectionalCodeSync({
@@ -1018,6 +1033,7 @@ export default function DslCodeEditorPanel({
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
   });
+  completeCodeToErdApplyRef.current = completeCodeToErdApply;
 
   const isPersistedDraftStale = codeModeDraftPersistStatus === 'stale';
 

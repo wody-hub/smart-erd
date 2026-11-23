@@ -416,6 +416,10 @@ function SqlDdlEditor({
   const { projectTable, verified: isDictionaryVerified } = useDictionaryProjection();
   const dictionaryProjection = useMemo(() => ({ projectTable }), [projectTable]);
 
+  /** 동기화 훅의 자동 반영 완료 진입점 (훅이 아래에서 만들어지므로 ref로 잇는다) */
+  const completeCodeToErdApplyRef = useRef<
+    ((appliedSchemaHash: string | null, revisionAfter: string) => void) | null
+  >(null);
   const {
     handleApply,
     executeApply,
@@ -433,6 +437,15 @@ function SqlDdlEditor({
     // SQL DDL 전체 적용도 쓰기용으로 확인된 사전에서만 한다(미확인 참조를 지우지 않도록).
     isDictionaryComplete: isDictionaryVerified,
     dictionaryProjection,
+    // 수동 적용(승인)의 스키마 쓰기가 끝나면 동기화 훅의 자동 반영 완료 처리를 그 결과로 한 번 호출한다(결정 A).
+    onManualSchemaApplied: useCallback(
+      (appliedParseResult: DdlParseResult) =>
+        completeCodeToErdApplyRef.current?.(
+          buildParsedSchemaHash(appliedParseResult),
+          diagramErdStructureSnapshot.readCurrentRevisionHash(),
+        ),
+      [diagramErdStructureSnapshot],
+    ),
   });
 
   /** ERD → SQL DDL 생성 함수 (useCodeEditorRefresh에 전달) */
@@ -466,6 +479,7 @@ function SqlDdlEditor({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
+    completeCodeToErdApply,
     syncStatus,
     draftState,
   } = useBidirectionalCodeSync({
@@ -483,6 +497,7 @@ function SqlDdlEditor({
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
   });
+  completeCodeToErdApplyRef.current = completeCodeToErdApply;
 
   const handleApplyWithSyncReset = useCallback(() => {
     if (isCodeEditorApplyBlocked(draftState)) {

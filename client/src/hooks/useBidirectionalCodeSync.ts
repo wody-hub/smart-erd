@@ -67,6 +67,11 @@ interface UseBidirectionalCodeSyncReturn {
   handleGeneratedCodeChange: (text: string) => void;
   /** queue timeout 보류 상태를 수동으로 해제한다. */
   clearQueueTimeoutHold: () => void;
+  /**
+   * 외부(수동 적용 승인)에서 코드 → ERD 반영을 끝냈음을 알린다. 자동 반영 완료와 같은 처리를 정확히 한 번 한다:
+   * 그 쓰기의 문서 리비전을 자기 쓰기로 수락하고, 마지막 적용 해시를 적용한 파싱 결과의 해시로 두며, 상태는 'synced'.
+   */
+  completeCodeToErdApply: (appliedSchemaHash: string | null, revisionAfter: string) => void;
   /** 동기화 상태 */
   syncStatus: SyncStatus;
   /** draft reconcile 상태 */
@@ -525,6 +530,20 @@ export function useBidirectionalCodeSync({
     };
   }, [clearCodeToErdTimer, clearErdToCodeTimer]);
 
+  const completeCodeToErdApply = useCallback(
+    (appliedSchemaHash: string | null, revisionAfter: string) => {
+      // 자동 반영 성공 경로와 같은 완료 처리. 자기 쓰기의 리비전은 관찰 전에 수락해 원격 변경 대기로 만들지 않는다.
+      lastAppliedSchemaHashRef.current = appliedSchemaHash;
+      userEditingSessionRef.current = false;
+      pendingErdSyncRevisionRef.current = null;
+      lastObservedErdRevisionRef.current = revisionAfter;
+      setPendingRemoteRevision(undefined);
+      setLastAcceptedRevision(revisionAfter || undefined);
+      setStatus(resolveCodeAutoApplyStatus(true));
+    },
+    [setStatus],
+  );
+
   const draftState = useMemo<DraftState>(() => {
     const parseStatus: DraftParseStatus = parsing
       ? 'parsing'
@@ -572,6 +591,7 @@ export function useBidirectionalCodeSync({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
+    completeCodeToErdApply,
     syncStatus,
     draftState,
   };

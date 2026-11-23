@@ -70,6 +70,11 @@ interface UseApplyToErdOptions {
   resolveParseResultForApply?: () => DdlParseResult | null;
   /** 수동 ERD 적용 성공 직후 실행할 후처리 */
   onManualApplySuccess?: () => void;
+  /**
+   * 수동 적용(승인)의 스키마 쓰기가 성공한 직후, 같은 호출 흐름 안에서 적용한 파싱 결과를 받는다.
+   * 동기화 훅의 자동 반영 완료 처리를 이 결과로 한 번 호출하는 데 쓴다(쓰기 리비전을 관찰하기 전에).
+   */
+  onManualSchemaApplied?: (appliedParseResult: DdlParseResult) => void;
 }
 
 /** useApplyToErd 훅 반환 타입 */
@@ -339,6 +344,7 @@ export function useApplyToErd({
   beforeExecuteManualApply,
   resolveParseResultForApply,
   onManualApplySuccess,
+  onManualSchemaApplied,
 }: UseApplyToErdOptions): UseApplyToErdReturn {
   const parseResult = currentParseResult;
   const { t } = useTranslation();
@@ -525,6 +531,9 @@ export function useApplyToErd({
           },
         });
         const replaceDurationMs = performance.now() - replaceStart;
+        if (source === 'manual') {
+          onManualSchemaApplied?.(parseResult);
+        }
 
         const layoutPhase = await executeLayoutPhase({
           source,
@@ -592,6 +601,7 @@ export function useApplyToErd({
       dictionaryProjection,
       beforeManualApply,
       onManualApplySuccess,
+      onManualSchemaApplied,
       t,
     ],
   );
