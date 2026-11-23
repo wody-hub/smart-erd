@@ -132,7 +132,9 @@ export function useFkConnectMode() {
       parentNode.id,
       projectTable(parentNode.data),
       childNode.id,
+      childNode.data,
       relationType,
+      projectTable,
     );
     if (decision.status === 'reject') {
       toast.error(t('erd.fkMode.dictionaryPending'));

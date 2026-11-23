@@ -48,7 +48,7 @@ interface DdlImportDialogProps {
 export default function DdlImportDialog({ open, onOpenChange }: DdlImportDialogProps) {
   const { t } = useTranslation();
   const crudActions = useDiagramErdCrudActions();
-  const { projectTable } = useDictionaryProjection();
+  const { projectTable, verified } = useDictionaryProjection();
   /** 현재 문서 저장 노드 (가져오기 판정은 실제 적용 결과와 같은 이름 규칙으로 기존 화면 물리명과 비교한다) */
   const currentNodes = useCanvasStore((s) => s.nodes) as TableNode[];
 
@@ -61,10 +61,12 @@ export default function DdlImportDialog({ open, onOpenChange }: DdlImportDialogP
 
     try {
       // 가져오기는 새 키만 만든다(R3). 승인은 실제 적용 후 화면값으로 판정한다(저장 모델 작성기).
-      const plan = planImportedSchemaWrite(parseResult, currentNodes, projectTable);
+      const plan = planImportedSchemaWrite(parseResult, currentNodes, projectTable, verified);
       if (!plan.approved) {
         const { reason, table, column } = plan.violation ?? { reason: 'duplicate-name', table: '' };
-        if (reason !== 'duplicate-name') {
+        if (reason === 'dictionary-unverified') {
+          toast.info(t('erd.codeEditor.dictionaryIncompleteApply'));
+        } else if (reason !== 'duplicate-name') {
           toast.error(t('erd.codeEditor.dictionaryFieldLockedApply', { table, column }));
         } else {
           toast.error(

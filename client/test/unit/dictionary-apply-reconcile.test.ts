@@ -190,7 +190,7 @@ test('I2: DSL 재적용은 파서가 해석한 용어 ID를 쓰지 않고 저장
   assert.deepEqual(linkFields(memo as Column), linkFields(current[0].data.columns[3]), '해제 표식과 사용자 이름 유지');
 });
 
-test('I2: 새 컬럼도 파서의 용어 ID를 기록하지 않는다(읽을 때 추론) — 단 용어 도메인과 다른 타입은 거절', () => {
+test('I2: 새 컬럼도 파서의 용어 ID를 기록하지 않는다(읽을 때 추론) — 용어 도메인과 다른 명시 타입은 규칙 T(해제 표식)', () => {
   const parsed = parseDsl("Table 회원 {\n  '등록 일시'\n}", DSL_DICTIONARY);
   const reconciled = planParsedSchemaWrite(parsed.result, [], projectTable);
   assert.equal(reconciled.violation, undefined);
@@ -198,8 +198,11 @@ test('I2: 새 컬럼도 파서의 용어 ID를 기록하지 않는다(읽을 때
   assert.equal(reconciled.result.tables[0].columns[0].name, '등록 일시', '저장 이름은 DSL의 입력 이름');
   assert.equal(reconciled.result.tables[0].tableTermId, undefined);
   const override = parseDsl("Table 회원 {\n  '등록 일시' ::DATE\n}", DSL_DICTIONARY);
-  const rejected = planParsedSchemaWrite(override.result, [], projectTable);
-  assert.deepEqual(rejected.violation, { reason: 'type-override', table: '회원', column: '등록 일시' });
+  // 규칙 T: 새 컬럼의 명시 타입은 해제 표식과 함께 기록한다(거절하지 않음).
+  const kept = planParsedSchemaWrite(override.result, [], projectTable);
+  assert.equal(kept.violation, undefined);
+  assert.equal(kept.result.tables[0].columns[0].termUnlinked, true);
+  assert.equal(kept.result.tables[0].columns[0].type, 'DATE');
 });
 
 test('결정(메인 세션): 연결 컬럼의 :도메인/::타입 덮어쓰기는 거절하고, 해제 컬럼의 타입은 사용자 값이다', () => {

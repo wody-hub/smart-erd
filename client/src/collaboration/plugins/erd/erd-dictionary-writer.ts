@@ -16,7 +16,7 @@
 import type { DdlParseResult, ParsedColumn, ParsedTable } from '@/lib/ddl-parser';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
 import { ddlIdentifierKey } from '@/lib/ddl-generator';
-import { buildUniqueName } from '@/lib/erd-yjs-utils';
+import { buildFkPrefix, buildUniqueFkColumnName, buildUniqueName } from '@/lib/erd-yjs-utils';
 import {
   getColumnFieldLock,
   getStoredColumnFieldLock,
@@ -442,8 +442,8 @@ export interface FkParentKey {
   /** 부모 도메인 (투영) */
   domainId?: number;
   /**
-   * 부모가 연결 해제 상태면 자식도 해제 표식을 갖는다. 복사한 논리명이 등록 용어여도 자식이 다시 자동 연결돼
-   * 부모와 다른 이름·타입(용어값)으로 보이지 않게 한다(R1). 논리명은 정의서용으로 그대로 복사한다.
+   * 규칙 T: 자식에 저장할 FK 이름·타입이 복사한 논리명의 읽기 시 자동 연결로 다르게 보이면 해제 표식을 쓴다
+   * (해제 부모·연결 부모 모두). 논리명은 정의서용으로 그대로 복사한다.
    */
   termUnlinked?: boolean;
 }
@@ -469,30 +469,59 @@ export interface FkRelationWrite {
  * @param parentId     부모 테이블 ID
  * @param parentView   투영 부모 테이블
  * @param childId      자식 테이블 ID
+ * @param childData    자식 테이블 저장값 (FK 이름 충돌 계산)
  * @param relationType 관계 유형
+ * @param projectTable 현재 사전으로 투영하는 함수
  * @returns 승인된 FK 명령 입력 또는 거절
  */
 export function writeFkRelation(
   parentId: string,
   parentView: ProjectedTableData,
   childId: string,
+  childData: TableNodeData,
   relationType: RelationType,
+  projectTable: ProjectTableFn,
 ): DictionaryWriteDecision<FkRelationWrite> {
   const parentPks = parentView.columns.filter((column) => column.pk);
   // 확인되지 않은 사전의 연결 PK는 화면값을 확정할 수 없다(I3) — 옛 저장값을 복사하지 않는다.
   if (parentPks.some((column) => column.link === 'unverified')) {
     return reject('dictionary-unverified');
   }
-  const parentKeys = parentPks.map(
-    (column): FkParentKey => ({
+  // 적용기와 같은 이름 규칙으로 자식에 저장될 FK 이름을 계산하고, 규칙 T로 그 이름·타입이 그대로 보이게 한다:
+  // 복사한 논리명이 읽기 시 자동 연결돼 다른 이름·타입으로 보이면 해제 표식을 함께 쓴다(해제 부모 FK도 같은 규칙).
+  const prefix = buildFkPrefix(parentView.label);
+  const assigned = childData.columns.map((column) => column.name);
+  const parentKeys = parentPks.map((column): FkParentKey => {
+    const fkName = buildUniqueFkColumnName(
+      prefix ? `${prefix}_${column.name}` : column.name,
+      assigned,
+    );
+    assigned.push(fkName);
+    const childView = projectTable({
+      label: childData.label,
+      columns: [
+        {
+          id: column.id,
+          name: fkName,
+          type: column.type,
+          logicalName: column.logicalName,
+          domainId: column.domainId,
+        },
+      ],
+    }).columns[0];
+    const shownDifferently =
+      childView.link === 'inferred' &&
+      (childView.name !== fkName ||
+        typeKey(childView.type, undefined) !== typeKey(column.type, undefined));
+    return {
       columnId: column.id,
       name: column.name,
       type: column.type,
       logicalName: column.logicalName,
       domainId: column.domainId,
-      ...(column.termUnlinked ? { termUnlinked: true } : {}),
-    }),
-  );
+      ...(shownDifferently ? { termUnlinked: true } : {}),
+    };
+  });
   if (parentKeys.length === 0) return reject('missing-target');
   return write({
     parentTableId: parentId,
@@ -551,7 +580,9 @@ export type DictionaryReconcileViolationReason =
   | 'physical-name-override'
   /** 연결 테이블·컬럼의 논리명을 SQL COMMENT로 바꿈 (사전 소유 필드) */
   | 'logical-name-override'
-  | 'duplicate-name';
+  | 'duplicate-name'
+  /** 확인되지 않은 사전으로는 자동 연결 여부(규칙 T)를 판정할 수 없다 (I3) */
+  | 'dictionary-unverified';
 
 /** 적용을 거절한 위치 */
 export interface TermOwnedOverride {
@@ -846,6 +877,34 @@ export function planParsedSchemaWrite(
       ],
     }).columns[0];
 
+  /**
+   * 규칙 T — 텍스트·사용자가 명시한 값이 읽기 시 추론보다 우선한다.
+   * 명시 연결(termId)도 해제 표식도 없는 항목이 쓰려는 이름·타입이 읽기 시 자동 연결로 다르게 보이면
+   * 거절하지 않고 해제 표식을 함께 기록한다(쓴 값이 그대로 보인다, I4).
+   *
+   * @param column 기록할 컬럼
+   * @returns 필요하면 해제 표식을 더한 컬럼
+   */
+  const keepWrittenValueVisible = (column: ParsedColumn): ParsedColumn => {
+    if (column.termId != null || column.termUnlinked) return column;
+    const view = projectTable({
+      label: '',
+      columns: [
+        {
+          id: column.name,
+          name: column.name,
+          type: column.type,
+          logicalName: columnLabel(column),
+          domainId: column.domainId,
+        },
+      ],
+    }).columns[0];
+    const differs =
+      view.link === 'inferred' &&
+      (view.name !== column.name || typeKey(view.type, dialect) !== typeKey(column.type, dialect));
+    return differs ? { ...column, termUnlinked: true } : column;
+  };
+
   const tables = result.tables.map((table, tableIndex): ParsedTable => {
     const current = currentTableByKey.get(parsedTableKeys[tableIndex]);
     const currentColumnKeys = ordinalKeys(
@@ -866,7 +925,13 @@ export function planParsedSchemaWrite(
       const view = current.view.columns[index];
       const match = { stored: current.data.columns[index], view };
       storedColumnByKey.set(key, match);
-      if (dialect && view.link !== 'none' && !parsedColumnKeySet.has(key) && view.logicalName) {
+      // 텍스트 개명 거절은 명시 연결(저장 termId)에만 한다(R2). 추론 연결 컬럼은 규칙 T(새 항목)를 따른다.
+      if (
+        dialect &&
+        match.stored.termId != null &&
+        !parsedColumnKeySet.has(key) &&
+        view.logicalName
+      ) {
         vanishedLinkedByLogicalName.set(view.logicalName, match);
       }
     });
@@ -896,6 +961,7 @@ export function planParsedSchemaWrite(
             : undefined);
         if (reason) violation ??= { reason, table: tableName, column: columnName };
         next = inheritColumn(column, match.stored, match.view, dialect);
+        if (match.view.link === 'none') next = keepWrittenValueVisible(next);
         lostState.references -= Number(match.stored.termId != null);
         if (next.domainId === match.stored.domainId) {
           lostState.references -= Number(match.stored.domainId != null);
@@ -913,31 +979,27 @@ export function planParsedSchemaWrite(
             column: renamed.view.logicalName ?? renamed.view.name,
           };
         }
-        // 적용 뒤 실제로 보일 값으로 판정한다: 주석 논리명이 등록 용어라 읽기 시 자동 연결되면 화면은 용어값이다.
-        // DDL이 적은 물리명·타입과 다르게 보이면(I4) 승인하지 않는다.
-        const projected = projectNewColumn(column, undefined);
-        if (projected.link !== 'none') {
-          const reason =
-            projected.name !== column.name
-              ? 'physical-name-override'
-              : typeKey(column.type, dialect) !== typeKey(projected.type, dialect)
-                ? 'type-override'
-                : undefined;
-          if (reason) violation ??= { reason, table: tableName, column: columnName };
-        }
+        // 규칙 T: 주석 논리명이 읽기 시 자동 연결돼 적은 물리명·타입과 다르게 보이면 해제 표식을 함께 쓴다.
+        next = keepWrittenValueVisible(base);
       } else {
         const view = projectNewColumn(column, base.domainId);
-        if (view.link !== 'none') {
-          if (column.domainExplicit && column.domainId !== view.domainId) {
-            violation ??= { reason: 'domain-override', table: tableName, column: columnName };
-          } else if (
-            (column.typeExplicit || column.domainExplicit) &&
-            typeKey(column.type, dialect) !== typeKey(view.type, dialect)
-          ) {
-            violation ??= { reason: 'type-override', table: tableName, column: columnName };
-          }
-        }
-        next = newDslColumn(base, view);
+        const overridesInference =
+          view.link !== 'none' &&
+          ((column.domainExplicit && column.domainId !== view.domainId) ||
+            ((column.typeExplicit || column.domainExplicit) &&
+              typeKey(column.type, dialect) !== typeKey(view.type, dialect)));
+        // 규칙 T: 텍스트에 명시한 도메인·타입이 읽기 시 자동 연결 값과 다르면 명시값이 보이도록 해제 표식을 쓴다.
+        next = overridesInference
+          ? {
+              ...base,
+              type: column.typeExplicit
+                ? column.type
+                : base.domainId != null
+                  ? column.type
+                  : DEFAULT_COLUMN_TYPE,
+              termUnlinked: true,
+            }
+          : newDslColumn(base, view);
       }
       if (next.name !== column.name) renames.set(column.name, next.name);
       return next;
@@ -975,15 +1037,16 @@ export function planParsedSchemaWrite(
     } else if (!dialect && table.tableTermId != null && table.logicalTableName) {
       next.name = table.logicalTableName;
     }
-    if (!current && dialect) {
-      // 새 DDL 테이블도 주석 논리명이 등록 용어라 다른 물리명으로 보이면 승인하지 않는다(I4).
+    if (dialect && !next.tableTermUnlinked && next.tableTermId == null) {
+      // 규칙 T: 새 테이블·연결 없는 테이블의 주석 논리명이 읽기 시 자동 연결돼 적은 물리명과 다르게 보이면
+      // 해제 표식을 함께 써서 적은 이름이 그대로 보이게 한다.
       const view = projectTable({
-        label: table.name,
-        logicalTableName: table.logicalTableName ?? table.comment,
+        label: next.name,
+        logicalTableName: next.logicalTableName ?? next.comment,
         columns: [],
       });
-      if (view.tableLink !== 'none' && view.label !== table.name) {
-        violation ??= { reason: 'physical-name-override', table: tableName };
+      if (view.tableLink === 'inferred' && view.label !== next.name) {
+        next = { ...next, tableTermUnlinked: true };
       }
     }
 
@@ -1065,15 +1128,30 @@ export function planParsedSchemaWrite(
  * @param result       DDL 파싱 결과
  * @param currentNodes 현재 문서의 저장 노드
  * @param projectTable 현재 사전으로 투영하는 함수
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
  * @returns 판정 (승인값은 위반이 없을 때만)
  */
 export function planImportedSchemaWrite(
   result: DdlParseResult,
   currentNodes: readonly TableNode[],
   projectTable: ProjectTableFn,
+  dictionaryVerified: boolean,
 ): ParsedSchemaWritePlan {
   const plan = planParsedSchemaWrite(result, [], projectTable);
   if (plan.violation) return plan;
+  const hasLogicalNames = result.tables.some(
+    (table) =>
+      !!(table.logicalTableName || table.comment) ||
+      table.columns.some((column) => !!columnLabel(column)),
+  );
+  if (!dictionaryVerified && hasLogicalNames) {
+    // 규칙 T의 해제 표식은 확인된 사전으로만 정한다. 미확인 사전에서는 논리명 있는 가져오기를 보류한다(I3).
+    return {
+      ...plan,
+      approved: undefined,
+      violation: { reason: 'dictionary-unverified', table: tableLabel(result.tables[0]) },
+    };
+  }
   const keyOf = (name: string) =>
     result.dialect ? ddlIdentifierKey(name, result.dialect) : name.toLowerCase();
   const visible = new Set(currentNodes.map(({ data }) => keyOf(projectTable(data).label)));
@@ -1084,6 +1162,7 @@ export function planImportedSchemaWrite(
     const view = projectTable({
       label,
       logicalTableName: table.logicalTableName ?? table.comment,
+      tableTermUnlinked: table.tableTermUnlinked,
       columns: [],
     });
     const key = keyOf(view.label);

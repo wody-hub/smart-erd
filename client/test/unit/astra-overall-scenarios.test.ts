@@ -160,7 +160,14 @@ function read(doc: Y.Doc): { nodes: TableNode[]; edges: ERDEdge[] } {
 test('§4-1: 사전 개명 후 FK 생성 → DDL·Excel 본문·검증 패널·DSL 힌트가 같은 부모 PK 값을 보인다', () => {
   const doc = new Y.Doc();
   migrateJsonToYDoc(doc, JSON.stringify({ nodes: NODES, edges: [] }), 'test');
-  const decision = writeFkRelation('parent', project(NODES[0].data), 'child', 'non-identifying');
+  const decision = writeFkRelation(
+    'parent',
+    project(NODES[0].data),
+    'child',
+    NODES[1].data,
+    'non-identifying',
+    project,
+  );
   assert.equal(decision.status, 'write');
   if (decision.status !== 'write') return;
   const applier = new ErdDocumentMutationApplier(new YjsSharedDocumentEngine(doc));
@@ -178,12 +185,13 @@ test('§4-1: 사전 개명 후 FK 생성 → DDL·Excel 본문·검증 패널·D
   const ddl = generateDdl(projected, edges, 'postgresql');
   assert.match(ddl, /CREATE TABLE "member"/);
   assert.match(ddl, /"member_id" BIGINT NOT NULL/, '부모 PK');
-  // 자식 FK는 화면의 부모 PK 타입(BIGINT)을 따른다. 부모 논리명을 복사하므로 화면 물리명도 용어값이다.
+  // 자식 FK는 화면의 부모 PK 타입(BIGINT)과 기본 FK 이름 규칙(부모_PK)으로 보인다 (규칙 T: 복사한 논리명의
+  // 자동 연결로 다른 이름이 보이지 않게 해제 표식).
   const childView = projected.find((node) => node.id === 'child')!;
   const fkView = childView.data.columns.find((column) => column.fk)!;
-  assert.deepEqual([fkView.name, fkView.type], ['member_id', 'BIGINT']);
-  assert.match(ddl, /CREATE TABLE "orders" \([\s\S]*"member_id" BIGINT,/);
-  assert.match(ddl, /FOREIGN KEY \("member_id"\)\s+REFERENCES "member" \("member_id"\)/);
+  assert.deepEqual([fkView.name, fkView.type], ['member_member_id', 'BIGINT']);
+  assert.match(ddl, /CREATE TABLE "orders" \([\s\S]*"member_member_id" BIGINT,/);
+  assert.match(ddl, /FOREIGN KEY \("member_member_id"\)\s+REFERENCES "member" \("member_id"\)/);
   assert.doesNotMatch(ddl, /old_id|old_tbl|\bINT\b/, '옛 부모 값이 어디에도 없다');
   // Excel 요청 본문(저장 형태 — 서버가 같은 규칙으로 투영): FK 저장 타입이 화면과 같고, 투영하면 DDL과 같다
   const body = JSON.parse(buildDiagramDefinitionExportRequest(nodes, edges, 7).content) as {

@@ -116,7 +116,7 @@ test('R1 잔여: 연결 해제한 부모에서 FK를 만들면 자식은 부모�
   assert.deepEqual([parentView.columns[0].name, parentView.columns[0].type], ['manual_id', 'TEXT']);
   const doc = new Y.Doc();
   migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
-  const decision = writeFkRelation('p', parentView, 'c', 'non-identifying');
+  const decision = writeFkRelation('p', parentView, 'c', nodes[1].data, 'non-identifying', project);
   assert.equal(decision.status, 'write');
   if (decision.status !== 'write') return;
   const applier = new ErdDocumentMutationApplier(new YjsSharedDocumentEngine(doc));
@@ -151,42 +151,34 @@ const EXISTING: TableNode[] = [
 
 test('가져오기: 기존 테이블의 화면 물리명과 같은 테이블 추가는 승인하지 않는다 (적용 뒤 내보내기 차단 방지)', async () => {
   const ddl = await parseDdl('CREATE TABLE member (a INT);', 'postgresql');
-  const plan = planImportedSchemaWrite(ddl, EXISTING, project);
+  const plan = planImportedSchemaWrite(ddl, EXISTING, project, true);
   assert.equal(plan.violation?.reason, 'duplicate-name');
   assert.equal(plan.approved, undefined);
   const ok = planImportedSchemaWrite(
     await parseDdl('CREATE TABLE other (a INT);', 'postgresql'),
     EXISTING,
     project,
+    true,
   );
   assert.ok(ok.approved);
 });
 
-test('가져오기: 등록 용어 주석 때문에 적은 물리명·타입과 다르게 보일 컬럼은 승인하지 않는다', async () => {
+test('가져오기: 등록 용어 주석이 붙은 컬럼은 규칙 T로 해제 표식과 함께 적은 물리명·타입이 보인다', async () => {
   const ddl = await parseDdl(
     "CREATE TABLE t (old_code TEXT);\nCOMMENT ON COLUMN t.old_code IS '번호';",
     'postgresql',
   );
-  const plan = planImportedSchemaWrite(ddl, [], project);
-  assert.equal(plan.violation?.reason, 'physical-name-override');
-  // 용어와 같은 물리명·타입이면 그대로 보이므로 승인한다
+  const plan = planImportedSchemaWrite(ddl, [], project, true);
+  assert.equal(plan.violation, undefined);
+  assert.equal(plan.result.tables[0].columns[0].termUnlinked, true);
+  // 용어와 같은 물리명·타입이면 표식 없이 자동 연결로 보인다
   const same = await parseDdl(
     "CREATE TABLE t (id BIGINT);\nCOMMENT ON COLUMN t.id IS '번호';",
     'postgresql',
   );
-  const approved = planImportedSchemaWrite(same, [], project);
+  const approved = planImportedSchemaWrite(same, [], project, true);
   assert.equal(approved.violation, undefined);
-  // 승인 결과를 실제로 투영하면 적은 값 그대로다
-  const view = project({
-    label: approved.result.tables[0].name,
-    columns: approved.result.tables[0].columns.map((column, index) => ({
-      id: String(index),
-      name: column.name,
-      type: column.type,
-      logicalName: column.logicalName ?? column.comment,
-    })),
-  });
-  assert.deepEqual([view.columns[0].name, view.columns[0].type], ['id', 'BIGINT']);
+  assert.equal(approved.result.tables[0].columns[0].termUnlinked, undefined);
 });
 
 test('가져오기 판정은 적용과 같은 이름 접미사 규칙을 쓴다 (저장명이 같은 테이블은 _1로 들어가 충돌하지 않는다)', async () => {
@@ -197,6 +189,7 @@ test('가져오기 판정은 적용과 같은 이름 접미사 규칙을 쓴다 
     await parseDdl('CREATE TABLE orders (a INT);', 'postgresql'),
     stored,
     project,
+    true,
   );
   assert.ok(plan.approved);
   const doc = new Y.Doc();

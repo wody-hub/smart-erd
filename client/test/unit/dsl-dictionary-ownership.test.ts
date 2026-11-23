@@ -228,7 +228,7 @@ test('결정 1: 전체 교체 경로도 해제 표식을 문서에 남긴다', (
   assert.equal(member.data.columns[0].termId, undefined);
 });
 
-test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입을 적으면 위반으로 거절한다', () => {
+test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입을 적으면 위반으로 거절한다 (새 컬럼은 규칙 T)', () => {
   const base = parsed();
   base.tables[0].columns[1].domainId = 13; // :다른도메인 (타입 VARCHAR(10) ≠ BIGINT)
   base.tables[0].columns[1].type = 'VARCHAR(10)';
@@ -242,11 +242,11 @@ test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입�
   typed.tables[1].columns[0].domainId = undefined; // ::TYPE (새 컬럼, 용어 20은 도메인 11 소유)
   typed.tables[1].columns[0].type = 'TIMESTAMP';
   typed.tables[1].columns[0].typeExplicit = true;
-  assert.deepEqual(planParsedSchemaWrite(typed, CURRENT, projectTable).violation, {
-    reason: 'type-override',
-    table: '자식',
-    column: '등록 일시',
-  });
+  // 규칙 T: 새 컬럼(명시 연결 없음)의 명시 타입은 거절하지 않고 해제 표식으로 명시값을 보인다.
+  const typedPlan = planParsedSchemaWrite(typed, CURRENT, projectTable);
+  assert.equal(typedPlan.violation, undefined);
+  assert.equal(typedPlan.result.tables[1].columns[0].termUnlinked, true);
+  assert.equal(typedPlan.result.tables[1].columns[0].type, 'TIMESTAMP');
 });
 
 test('결정 1: 해제된 컬럼의 도메인·타입은 사용자 값이라 위반이 아니다', () => {
