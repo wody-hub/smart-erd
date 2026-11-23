@@ -31,12 +31,14 @@ public final class YjsUpdateFixtures {
      * @param update update 바이트
      * @param structs 기대 struct 구간 (Skip 제외)
      * @param deletes 기대 삭제 구간
+     * @param expectUnparsable 서버가 보수적으로 해석 불가로 봐야 하는 입력이면 true
      */
     public record CoverageCase(
         String name,
         byte[] update,
         Map<Long, List<ClockRange>> structs,
-        Map<Long, List<ClockRange>> deletes
+        Map<Long, List<ClockRange>> deletes,
+        boolean expectUnparsable
     ) {
         @Override
         public String toString() {
@@ -93,11 +95,26 @@ public final class YjsUpdateFixtures {
                     node.get("name").asText(),
                     bytes(node.get("update")),
                     ranges(node.get("structs")),
-                    ranges(node.get("deletes"))
+                    ranges(node.get("deletes")),
+                    node.path("expectUnparsable").asBoolean(false)
                 )
             );
         }
         return out;
+    }
+
+    /**
+     * 이름으로 커버리지 케이스를 찾는다.
+     *
+     * @param name 케이스 이름
+     * @return 케이스
+     */
+    public static CoverageCase coverageCase(String name) {
+        return coverageCases()
+            .stream()
+            .filter((c) -> c.name().equals(name))
+            .findFirst()
+            .orElseThrow();
     }
 
     /**

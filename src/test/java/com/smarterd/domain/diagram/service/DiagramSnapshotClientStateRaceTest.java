@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.smarterd.config.websocket.WebSocketProperties;
 import com.smarterd.domain.diagram.repository.DiagramRepository;
+import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFixtures;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import java.util.List;
@@ -122,5 +123,61 @@ class DiagramSnapshotClientStateRaceTest {
 
         assertThat(storedFrames()).singleElement().isEqualTo(SEED);
         assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).singleElement().isEqualTo(late);
+    }
+
+    @Test
+    @DisplayName("리뷰 21: 전체 상태가 덮는 버퍼 프레임은 커밋 후 제거되고, 덮지 못하는 프레임은 남는다 (REST 저장)")
+    void clientStateSave_prunesBufferedFramesCoveredByFullState() {
+        final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
+        for (final var frame : scenario.frames()) {
+            roomManager.appendUpdate(DIAGRAM_ID, frame);
+        }
+
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", scenario.fullState(), false)).isTrue();
+
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            scenario.frames().get(2)
+        );
+    }
+
+    @Test
+    @DisplayName("리뷰 21: 버퍼가 상한에 닿아도 그 내용을 덮는 전체 저장 뒤에는 다음 편집이 수락된다")
+    void clientStateSave_atBufferCap_nextEditIsAcceptedAfterCoveringSave() {
+        final var fullState = YjsUpdateFixtures.coverageCase("erd-200-tables").update();
+        var appended = 0;
+        while (roomManager.appendUpdate(DIAGRAM_ID, fullState.clone())) {
+            appended++;
+        }
+        assertThat(appended).isPositive();
+        // flush 실패 복원 경로는 상한을 넘겨도 복원한다 → 리뷰 21처럼 상한을 넘긴 버퍼(전부 전체 상태가 덮는 프레임)
+        assertThat(roomManager.restoreUpdates(DIAGRAM_ID, YjsUpdateFormat.encode(List.of(fullState.clone())))).isTrue();
+        final byte[] nextEdit = { 1 };
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).isFalse();
+
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
+
+        assertThat(roomManager.hasUpdates(DIAGRAM_ID)).isFalse();
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).isTrue();
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(nextEdit);
+    }
+
+    @Test
+    @DisplayName("리뷰 21: authoritative 저장 정렬과 압축 성공 뒤에도 덮는 버퍼 프레임만 제거된다")
+    void authoritativeReconcileAndCompaction_pruneCoveredFrames() {
+        final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
+        for (final var frame : scenario.frames()) {
+            roomManager.appendUpdate(DIAGRAM_ID, frame);
+        }
+
+        service.reconcileRealtimeStateWithPersistedContentAfterCommit(DIAGRAM_ID, scenario.fullState());
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            scenario.frames().get(2)
+        );
+
+        roomManager.appendUpdate(DIAGRAM_ID, scenario.frames().get(0));
+        assertThat(service.pruneRoomBufferCoveredBy(DIAGRAM_ID, scenario.fullState())).isEqualTo(1);
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            scenario.frames().get(2)
+        );
     }
 }

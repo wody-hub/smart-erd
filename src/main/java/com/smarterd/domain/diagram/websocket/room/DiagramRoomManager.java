@@ -6,6 +6,7 @@ import com.smarterd.domain.diagram.websocket.model.LeaveResult;
 import com.smarterd.domain.diagram.websocket.model.PresenceSnapshot;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
@@ -170,6 +171,11 @@ public class DiagramRoomManager {
     /** @param sessionId 세션 ID @return WebSocket 세션 */
     public WebSocketSession getSession(String sessionId) {
         return sessionRegistry.getSession(sessionId);
+    }
+
+    /** @param diagramId 다이어그램 ID @param shouldRemove 제거할 update 판정 @return 제거한 update 수 */
+    public int removeUpdates(Long diagramId, Predicate<byte[]> shouldRemove) {
+        return updateSupport.removeUpdates(diagramId, shouldRemove);
     }
 
     /** @param diagramId 다이어그램 ID @return 누적 update 존재 여부 */

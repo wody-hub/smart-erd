@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -196,6 +197,41 @@ final class DiagramUpdateBuffer {
             } else {
                 dirtyDiagramIds.remove(diagramId);
             }
+        }
+    }
+
+    /**
+     * 조건에 맞는 누적 update를 제거하고 크기 카운터를 줄인다.
+     *
+     * <p>클라이언트 전체 상태가 이미 영속된 뒤, 그 상태가 덮는 버퍼 프레임을 비워 버퍼 상한이 정상 편집을 거부하지
+     * 않게 한다(리뷰 21). 덮지 못하는 프레임은 남는다.</p>
+     *
+     * @param diagramId 다이어그램 ID
+     * @param shouldRemove 제거할 update 판정
+     * @return 제거한 update 수
+     */
+    int removeUpdates(Long diagramId, Predicate<byte[]> shouldRemove) {
+        final var updates = accumulatedUpdates.get(diagramId);
+        if (updates == null) {
+            return 0;
+        }
+        synchronized (updates) {
+            var removedBytes = 0L;
+            var removedCount = 0;
+            final var iterator = updates.iterator();
+            while (iterator.hasNext()) {
+                final var update = iterator.next();
+                if (shouldRemove.test(update)) {
+                    iterator.remove();
+                    removedBytes += update.length;
+                    removedCount++;
+                }
+            }
+            final var sizeCounter = accumulatedSizes.get(diagramId);
+            if (sizeCounter != null && removedBytes > 0) {
+                sizeCounter.addAndGet(-removedBytes);
+            }
+            return removedCount;
         }
     }
 

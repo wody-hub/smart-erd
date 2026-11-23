@@ -168,9 +168,9 @@ function fillErd(doc, tableCount) {
 
 /** @type {Array<{name: string, update: string, structs: object, skips: object, deletes: object}>} */
 const cases = [];
-/** @param {string} name @param {Uint8Array} update */
-function addCase(name, update) {
-  cases.push({ name, update: b64(update), ...coverage(update) });
+/** @param {string} name @param {Uint8Array} update @param {boolean} [expectUnparsable] 서버가 보수적으로 해석 불가로 봐야 하는 입력 */
+function addCase(name, update, expectUnparsable = false) {
+  cases.push({ name, update: b64(update), expectUnparsable, ...coverage(update) });
 }
 
 {
@@ -312,6 +312,27 @@ function addCase(name, update) {
   const doc = newDoc(12);
   fillErd(doc, 200);
   addCase('erd-200-tables', Y.encodeStateAsUpdate(doc));
+}
+{
+  // 600단 중첩 Any: Yjs는 정상 재오픈하므로 서버도 깊이 제한 없이 해석해야 한다(리뷰 21)
+  const doc = newDoc(13);
+  let nested = { leaf: 1 };
+  for (let depth = 0; depth < 600; depth++) nested = { next: nested, list: [depth] };
+  doc.getMap('m').set('deep', nested);
+  const update = Y.encodeStateAsUpdate(doc);
+  const check = new Y.Doc();
+  Y.applyUpdate(check, update);
+  if (check.getMap('m').get('deep').next === undefined) throw new Error('deep fixture must apply');
+  addCase('deep-nested-any-600', update);
+}
+{
+  // 서로게이트 쌍 사이에서 format → Item이 쪼개져 각 조각이 U+FFFD로 인코딩된다. 구간은 같아도 내용이 다르므로
+  // 서버는 이 전체 상태를 해석 불가로 보고 원본 프레임을 보존해야 한다(리뷰 21 [E])
+  const doc = newDoc(14);
+  const text = doc.getMap('m').set('t', new Y.Text());
+  text.insert(0, '🐶');
+  text.format(1, 1, { bold: true });
+  addCase('split-surrogate-format', Y.encodeStateAsUpdate(doc), true);
 }
 
 // ---------------------------------------------------------------- reduce scenarios

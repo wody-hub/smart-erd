@@ -32,6 +32,7 @@ public class DiagramSnapshotService implements SmartLifecycle {
     private final DiagramSnapshotCompactionSupport compactionSupport;
     private final DiagramSnapshotFlushSupport flushSupport;
     private final DiagramSnapshotLifecycleSupport lifecycleSupport;
+    private final DiagramRoomManager roomManager;
 
     /**
      * @param diagramRepository 다이어그램 레포지토리
@@ -45,6 +46,7 @@ public class DiagramSnapshotService implements SmartLifecycle {
         DiagramRoomManager roomManager,
         TransactionTemplate transactionTemplate
     ) {
+        this.roomManager = roomManager;
         final var encodingSupport = new DiagramSnapshotEncodingSupport();
         this.cacheSupport = new DiagramSnapshotCacheSupport(diagramRepository, encodingSupport);
         this.compactionSupport = new DiagramSnapshotCompactionSupport(diagramRepository, cacheSupport);
@@ -188,7 +190,7 @@ public class DiagramSnapshotService implements SmartLifecycle {
 
     /**
      * 컴팩션된 스냅샷으로 기존 ydocSnapshot을 무손실로 줄인다 (덮이지 않는 프레임·drain된 update는 보존).
-     * 크기 비교 검증을 수행하여 결과가 기존(+drain분)보다 큰 경우 거부한다.
+     * 결과가 기존(+drain분)보다 크면 거부한다.
      *
      * @param diagramId        다이어그램 ID
      * @param compactedUpdate  클라이언트가 전송한 컴팩션 바이트 (단일 Yjs update)
@@ -198,6 +200,11 @@ public class DiagramSnapshotService implements SmartLifecycle {
     @Transactional
     public boolean replaceSnapshot(Long diagramId, byte[] compactedUpdate, byte[] drainedUpdates) {
         return compactionSupport.replaceSnapshot(diagramId, compactedUpdate, drainedUpdates);
+    }
+
+    /** 영속된 전체 상태가 덮는 room 버퍼 update를 제거한다 (flush 락 아래, 커밋 뒤). @param diagramId 다이어그램 ID @param fullStateUpdate 영속된 전체 상태 @return 제거 수 */
+    public int pruneRoomBufferCoveredBy(Long diagramId, byte[] fullStateUpdate) {
+        return DiagramSnapshotFrameReducer.pruneRoomBuffer(roomManager, diagramId, fullStateUpdate);
     }
 
     /**
@@ -242,10 +249,8 @@ public class DiagramSnapshotService implements SmartLifecycle {
     }
 
     /**
-     * 변경된 인메모리 누적 update를 주기적으로 DB에 저장한다.
-     *
-     * <p>{@code smart-erd.websocket.snapshot-flush-interval} 주기로 실행되며,
-     * dirty 플래그가 설정된 다이어그램만 처리한다.</p>
+     * 변경된 인메모리 누적 update를 주기적으로 DB에 저장한다
+     * ({@code smart-erd.websocket.snapshot-flush-interval} 주기, dirty 다이어그램만).
      */
     @Scheduled(fixedDelayString = "${smart-erd.websocket.snapshot-flush-interval:5000}")
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

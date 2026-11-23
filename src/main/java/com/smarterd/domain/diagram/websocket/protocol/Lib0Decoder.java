@@ -1,18 +1,23 @@
 package com.smarterd.domain.diagram.websocket.protocol;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 
 /**
  * lib0 {@code decoding} 모듈의 읽기 전용 커서 (Yjs update v1이 쓰는 부분만).
  *
  * <p>varUint는 7비트 리틀엔디언 연속 인코딩, varInt는 첫 바이트에 부호 비트(0x40)·6비트 값, 문자열은
- * varUint 길이 + UTF-8, {@code any}는 선행 타입 바이트(127~116)로 구분한다. 값이 필요 없는 곳은 건너뛰기만 한다.</p>
+ * varUint 길이 + UTF-8, {@code any}는 선행 타입 바이트(127~116)로 구분한다. 값이 필요 없는 곳은 건너뛰기만 한다.
+ * 손상된 UTF-8은 해석 불가로 본다(치환하지 않는다). 중첩 {@code any}는 스택 없이 반복으로 건너뛰므로 깊이 제한이 없다.</p>
  */
 final class Lib0Decoder {
 
     private static final int CONTINUATION = 0x80;
     private static final int BITS7 = 0x7F;
-    private static final int MAX_ANY_DEPTH = 512;
+    private static final char REPLACEMENT_CHARACTER = '�';
 
     private final byte[] bytes;
     private int position;
@@ -82,65 +87,89 @@ final class Lib0Decoder {
     }
 
     /**
-     * varString을 건너뛴다.
+     * varString을 건너뛴다 (내용은 검사하지 않는다 — 키·parent 이름 등 길이에 영향 없는 곳).
      */
     void skipVarString() {
         skipVarUint8Array();
     }
 
     /**
-     * varString을 읽어 UTF-16 코드 유닛 수(Yjs의 {@code string.length}, 즉 ContentString의 struct 길이)를 돌려준다.
+     * varString을 엄격한 UTF-8로 읽는다.
+     *
+     * @return 문자열
+     */
+    String readVarString() {
+        final var length = readLength();
+        final var decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        try {
+            final var text = decoder.decode(ByteBuffer.wrap(bytes, position, length)).toString();
+            position += length;
+            return text;
+        } catch (CharacterCodingException e) {
+            throw new MalformedYjsUpdateException("invalid UTF-8 string");
+        }
+    }
+
+    /**
+     * ContentString을 읽어 UTF-16 코드 유닛 수(Yjs의 {@code string.length}, 즉 struct 길이)를 돌려준다.
+     *
+     * <p>경계가 U+FFFD인 문자열은 해석 불가로 본다: Yjs가 서로게이트 쌍 사이에서 Item을 쪼개면 각 조각의 짝 잃은
+     * 서로게이트가 U+FFFD로 인코딩되어 clock·길이는 같아도 내용이 원본과 다르다. 그런 프레임은 보존해야 재오픈 시
+     * 원본 조각이 먼저 적용된다(리뷰 21).</p>
      *
      * @return UTF-16 코드 유닛 수
      */
     int readVarStringUtf16Length() {
-        final var length = readLength();
-        ensure(length);
-        final var text = new String(bytes, position, length, StandardCharsets.UTF_8);
-        position += length;
+        final var text = readVarString();
+        if (
+            !text.isEmpty() &&
+            (text.charAt(0) == REPLACEMENT_CHARACTER || text.charAt(text.length() - 1) == REPLACEMENT_CHARACTER)
+        ) {
+            throw new MalformedYjsUpdateException("string boundary is U+FFFD");
+        }
         return text.length();
     }
 
     /**
-     * lib0 {@code any} 값 하나를 건너뛴다.
+     * lib0 {@code any} 값 하나를 건너뛴다. 객체·배열은 명시적 작업 목록으로 반복 처리한다(재귀 없음).
      */
     void skipAny() {
-        skipAny(0);
-    }
-
-    /**
-     * lib0 {@code any} 값 하나를 건너뛴다.
-     *
-     * @param depth 현재 중첩 깊이
-     */
-    private void skipAny(int depth) {
-        if (depth > MAX_ANY_DEPTH) {
-            throw new MalformedYjsUpdateException("any nesting too deep");
-        }
-        final var type = readUint8();
-        switch (type) {
-            case 127, 126, 121, 120 -> {
-                // undefined, null, false, true: 값 바이트 없음
-            }
-            case 125 -> skipVarInt();
-            case 124 -> skip(4);
-            case 123, 122 -> skip(8);
-            case 119 -> skipVarString();
-            case 118 -> {
-                final var entries = readLength();
-                for (var i = 0; i < entries; i++) {
-                    skipVarString();
-                    skipAny(depth + 1);
+        final var pending = new ArrayDeque<long[]>();
+        var remaining = 1L;
+        var inObject = false;
+        while (true) {
+            if (remaining == 0) {
+                if (pending.isEmpty()) {
+                    return;
                 }
+                final var frame = pending.pop();
+                remaining = frame[0];
+                inObject = frame[1] == 1;
+                continue;
             }
-            case 117 -> {
-                final var items = readLength();
-                for (var i = 0; i < items; i++) {
-                    skipAny(depth + 1);
+            remaining--;
+            if (inObject) {
+                skipVarString();
+            }
+            final var type = readUint8();
+            switch (type) {
+                case 127, 126, 121, 120 -> {
+                    // undefined, null, false, true: 값 바이트 없음
                 }
+                case 125 -> skipVarInt();
+                case 124 -> skip(4);
+                case 123, 122 -> skip(8);
+                case 119 -> skipVarString();
+                case 118, 117 -> {
+                    pending.push(new long[] { remaining, inObject ? 1 : 0 });
+                    remaining = readLength();
+                    inObject = type == 118;
+                }
+                case 116 -> skipVarUint8Array();
+                default -> throw new MalformedYjsUpdateException("unknown any type " + type);
             }
-            case 116 -> skipVarUint8Array();
-            default -> throw new MalformedYjsUpdateException("unknown any type " + type);
         }
     }
 

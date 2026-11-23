@@ -28,10 +28,61 @@ class YjsUpdateV1ReaderTest {
     @MethodSource("cases")
     @DisplayName("실제 Yjs update의 struct 구간(Skip 제외)과 삭제 구간을 Y.decodeUpdate와 동일하게 읽는다")
     void readsSameCoverageAsYjs(CoverageCase fixture) {
-        final var coverage = YjsUpdateV1Reader.read(fixture.update()).orElseThrow();
+        final var coverage = YjsUpdateV1Reader.read(fixture.update());
 
-        assertThat(coverage.structs()).containsExactlyInAnyOrderEntriesOf(fixture.structs());
-        assertThat(coverage.deletes()).containsExactlyInAnyOrderEntriesOf(fixture.deletes());
+        if (fixture.expectUnparsable()) {
+            // 서로게이트 쌍이 쪼개진 전체 상태: 구간은 같아도 내용이 원본과 다르므로 보수적으로 해석 불가(보존)
+            assertThat(coverage).isEmpty();
+            return;
+        }
+        assertThat(coverage).isPresent();
+        assertThat(coverage.get().structs()).containsExactlyInAnyOrderEntriesOf(fixture.structs());
+        assertThat(coverage.get().deletes()).containsExactlyInAnyOrderEntriesOf(fixture.deletes());
+    }
+
+    @Test
+    @DisplayName("600단 중첩 Any도 깊이 제한 없이 해석한다 (리뷰 21: 514단에서 해석 불가 → 반복 저장 누적)")
+    void deepNestingIsParsed() {
+        final var deep = YjsUpdateFixtures.coverageCase("deep-nested-any-600");
+
+        assertThat(YjsUpdateV1Reader.read(deep.update())).isPresent();
+        assertThat(deep.expectUnparsable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("손상된 UTF-8·JSON이 아닌 Format 값은 해석 불가(보존)로 본다")
+    void invalidUtf8OrJsonIsUnparsable() {
+        final var valid = YjsUpdateFixtures.coverageCase("nested-types-text-format-embed-binary").update();
+        // Y.Text ContentString('한…')의 선두 바이트를 깨뜨린다: 0xED 0x95 0x9C(한) → 0xFF (길이 판정에 쓰이는 문자열)
+        final var corrupted = valid.clone();
+        var patched = false;
+        for (var i = 0; i + 2 < corrupted.length && !patched; i++) {
+            if (
+                (corrupted[i] & 0xFF) == 0xED && (corrupted[i + 1] & 0xFF) == 0x95 && (corrupted[i + 2] & 0xFF) == 0x9C
+            ) {
+                corrupted[i] = (byte) 0xFF;
+                patched = true;
+            }
+        }
+        assertThat(patched).isTrue();
+        assertThat(YjsUpdateV1Reader.read(corrupted)).isEmpty();
+
+        final var badFormat = YjsUpdateFixtures.coverageCase("nested-types-text-format-embed-binary").update().clone();
+        // ContentFormat은 key('bold') + JSON 값('true')이다. 값 'true'의 첫 글자를 깨뜨려 JSON이 아니게 만든다
+        final byte[] marker = { 4, 'b', 'o', 'l', 'd', 4, 't', 'r', 'u', 'e' };
+        final var at = indexOf(badFormat, marker);
+        assertThat(at).isPositive();
+        badFormat[at + marker.length - 4] = 'x';
+        assertThat(YjsUpdateV1Reader.read(badFormat)).isEmpty();
+    }
+
+    private static int indexOf(byte[] haystack, byte[] needle) {
+        for (var i = 0; i + needle.length <= haystack.length; i++) {
+            if (Arrays.equals(haystack, i, i + needle.length, needle, 0, needle.length)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     @Test
@@ -48,7 +99,9 @@ class YjsUpdateV1ReaderTest {
             "full-state-with-pending-skip",
             "multi-client-merge",
             "content-json-legacy",
-            "erd-200-tables"
+            "erd-200-tables",
+            "deep-nested-any-600",
+            "split-surrogate-format"
         );
     }
 

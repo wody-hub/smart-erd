@@ -113,10 +113,13 @@ final class DiagramSnapshotPersistenceSupport {
         // DB·캐시에 기록했다면, 클라이언트 상태만으로 캐시를 덮어쓰면 캐시가 DB보다 과거로 돌아간다.
         // 비우면 다음 조회가 커밋된 DB를 읽는다.
         // room 버퍼는 교체하지 않는다: 클라이언트가 상태를 인코딩한 뒤 서버가 받은 다른 클라이언트의 update가
-        // 버퍼에 있을 수 있다. 버퍼는 다음 flush가 DB 뒤에 이어 붙인다(중복 적용 안전). flush와 같은 락 아래에서 수행한다.
+        // 버퍼에 있을 수 있다. 대신 영속된 전체 상태가 덮는 버퍼 update만 지워 버퍼 상한이 다음 편집을 거부하지
+        // 않게 한다(리뷰 21). 덮지 못하는 update는 다음 flush가 DB 뒤에 이어 붙인다. flush와 같은 락 아래에서 수행한다.
         DiagramAfterCommit.run(() -> {
             synchronized (roomManager.getFlushLock(diagramId)) {
                 cacheSupport.removeSnapshot(diagramId);
+                final var pruned = DiagramSnapshotFrameReducer.pruneRoomBuffer(roomManager, diagramId, fullStateUpdate);
+                log.debug("클라이언트 snapshot 저장 후 버퍼 정리: diagramId={}, pruned={}", diagramId, pruned);
             }
         });
         log.info(

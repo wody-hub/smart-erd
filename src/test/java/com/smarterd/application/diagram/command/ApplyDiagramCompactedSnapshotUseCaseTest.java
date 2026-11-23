@@ -49,6 +49,7 @@ class ApplyDiagramCompactedSnapshotUseCaseTest {
         useCase.apply(1L, compacted);
 
         verify(snapshotService).replaceSnapshot(1L, compacted, drained);
+        verify(snapshotService).pruneRoomBufferCoveredBy(1L, compacted);
         verify(roomManager, never()).restoreUpdates(eq(1L), any());
     }
 
@@ -70,6 +71,7 @@ class ApplyDiagramCompactedSnapshotUseCaseTest {
         useCase.apply(1L, compacted);
 
         verify(roomManager).restoreUpdates(1L, drained);
+        verify(snapshotService, never()).pruneRoomBufferCoveredBy(any(), any());
     }
 
     @Test

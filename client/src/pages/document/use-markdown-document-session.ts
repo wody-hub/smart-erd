@@ -13,6 +13,7 @@ import { buildSectionCommands } from '@/collaboration/plugins/markdown/markdown-
 import type { RemoteMutationInfo } from '@/components/collaboration/RemotePendingBanner';
 import type { DiagramDetail } from '@/types/diagram';
 import type { DocumentBootstrapPayload } from '@/types/document';
+import { canConnectMarkdownProvider, resolveMarkdownSeedAction } from './markdown-snapshot-seed';
 
 interface UseMarkdownDocumentSessionParams {
   teamId: string;
@@ -68,6 +69,10 @@ export function useMarkdownDocumentSession({
   const [collaborationReady, setCollaborationReady] = useState(false);
   /** collaboration setup 오류 여부 */
   const [collaborationError, setCollaborationError] = useState(false);
+  /** 이 세션의 최초 snapshot 시드가 받아들여진 setup attempt (snapshot 없는 문서에서만 의미) */
+  const [seededAttempt, setSeededAttempt] = useState<number | null>(null);
+  /** provider 연결이 허용된 setup attempt — 한 번 열리면 같은 attempt 안에서는 다시 닫히지 않는다 */
+  const [providerGateAttempt, setProviderGateAttempt] = useState<number | null>(null);
   /** 현재 setup attempt에서 snapshot seed를 이미 반영했는지 기록 */
   const seededSetupSignatureRef = useRef<string | null>(null);
   /** malformed snapshot 복구를 content revision별로 1회만 수행한다 */
@@ -248,7 +253,7 @@ export function useMarkdownDocumentSession({
       snapshotCodec.encodeForPersistence(sharedDocumentEngine.exportSnapshot()),
       { persistOnlyIfMissing: true },
     )
-      .then(() => {
+      .then((persisted) => {
         queryClient.setQueryData<DocumentBootstrapPayload | undefined>(
           bootstrapQueryKey,
           (currentBootstrap) =>
@@ -259,6 +264,18 @@ export function useMarkdownDocumentSession({
                 }
               : currentBootstrap,
         );
+        if (resolveMarkdownSeedAction(persisted) === 'reinitialize') {
+          // 최초 저장 경쟁에서 졌다: 자기 시드 문서를 버리고(아직 provider 미연결이라 새어 나간 것 없음)
+          // 새 attempt에서 영속본을 handoff로 받아 다시 초기화한다. 안 그러면 본문이 두 벌이 된다(리뷰 21).
+          console.info(
+            '[useMarkdownDocumentSession] snapshot seed lost the first-save race; reinitializing',
+          );
+          setCollaborationReady(false);
+          collaborationReadyRef.current = false;
+          setSetupAttempt((currentAttempt) => currentAttempt + 1);
+        } else {
+          setSeededAttempt(setupAttempt);
+        }
         return queryClient.invalidateQueries({
           queryKey: bootstrapQueryKey,
           exact: true,
@@ -283,7 +300,26 @@ export function useMarkdownDocumentSession({
   ]);
 
   useEffect(() => {
+    if (!documentBootstrap) {
+      return;
+    }
+    if (
+      canConnectMarkdownProvider({
+        snapshotAvailable: documentBootstrap.snapshotAvailable === true,
+        seededAttempt,
+        setupAttempt,
+      })
+    ) {
+      setProviderGateAttempt(setupAttempt);
+    }
+  }, [documentBootstrap, seededAttempt, setupAttempt]);
+
+  useEffect(() => {
     if (!teamId || !projectId || !diagramId || !sharedDocumentEngine || !snapshotCodec) {
+      return;
+    }
+    // snapshot 없는 문서는 이 attempt의 시드가 최초 snapshot으로 받아들여진 뒤에만 연결한다(리뷰 21).
+    if (providerGateAttempt !== setupAttempt) {
       return;
     }
 
@@ -350,6 +386,7 @@ export function useMarkdownDocumentSession({
   }, [
     diagramId,
     projectId,
+    providerGateAttempt,
     readSerializedBuffer,
     sharedDocumentEngine,
     snapshotCodec,

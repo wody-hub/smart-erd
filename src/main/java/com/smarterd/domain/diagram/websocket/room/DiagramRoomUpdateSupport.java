@@ -2,6 +2,7 @@ package com.smarterd.domain.diagram.websocket.room;
 
 import com.smarterd.config.websocket.WebSocketProperties;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * 다이어그램 room의 Yjs update 누적/복원/dirty 상태 흐름을 담당한다.
@@ -107,6 +108,19 @@ final class DiagramRoomUpdateSupport {
     void replaceUpdates(Long diagramId, byte[] update) {
         synchronized (getFlushLock(diagramId)) {
             updateBuffer.replaceWithSingleUpdate(diagramId, update);
+        }
+    }
+
+    /**
+     * 조건에 맞는 누적 update를 flush 락 아래에서 제거한다.
+     *
+     * @param diagramId 다이어그램 ID
+     * @param shouldRemove 제거할 update 판정
+     * @return 제거한 update 수
+     */
+    int removeUpdates(Long diagramId, Predicate<byte[]> shouldRemove) {
+        synchronized (getFlushLock(diagramId)) {
+            return updateBuffer.removeUpdates(diagramId, shouldRemove);
         }
     }
 

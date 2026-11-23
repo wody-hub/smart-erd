@@ -33,7 +33,10 @@ class DiagramSnapshotFrameReducerTest {
         assertThat(result.frames()).containsExactlyElementsOf(scenario.expectedFrames());
         assertThat(result.unparsed()).isZero();
         assertThat(result.retained()).isEqualTo(scenario.expectedKept().size());
-        assertThat(result.superseded()).isEqualTo(scenario.frames().size() - scenario.expectedKept().size());
+        // 전체 상태와 바이트가 같은 프레임(단일 편집 직후의 전체 상태 등)은 duplicates로 집계된다
+        assertThat(result.superseded() + result.duplicates()).isEqualTo(
+            scenario.frames().size() - scenario.expectedKept().size()
+        );
     }
 
     @Test
@@ -81,7 +84,41 @@ class DiagramSnapshotFrameReducerTest {
         final var appended = new ArrayList<byte[]>(scenario.frames());
         appended.add(opaqueState);
         assertThat(fallback.frames()).containsExactlyElementsOf(appended);
-        assertThat(fallback.unparsed()).isEqualTo(scenario.frames().size());
+        assertThat(fallback.superseded()).isZero();
+        assertThat(fallback.retained() + fallback.unparsed()).isEqualTo(scenario.frames().size());
+    }
+
+    @Test
+    @DisplayName(
+        "바이트가 같은 프레임은 해석 불가라도 하나만 남는다 (리뷰 21: 같은 상태 16회 저장이 16배로 쌓이지 않음)"
+    )
+    void identicalFramesAreDeduplicated() {
+        final byte[] opaque = { 9, 9, 9 };
+        final var sixteen = new ArrayList<byte[]>();
+        for (var i = 0; i < 16; i++) {
+            sixteen.add(opaque.clone());
+        }
+
+        final var result = DiagramSnapshotFrameReducer.reduce(sixteen, opaque.clone());
+
+        assertThat(result.frames()).containsExactly(opaque);
+        assertThat(result.duplicates()).isEqualTo(16);
+        assertThat(YjsUpdateFormat.encode(result.frames()).length).isEqualTo(4 + 4 + opaque.length);
+    }
+
+    @Test
+    @DisplayName("coveredBy: 전체 상태가 덮는 프레임과 같은 바이트는 true, 덮지 못하는 프레임·해석 불가 프레임은 false")
+    void coveredByPredicate() {
+        final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
+        final var covered = DiagramSnapshotFrameReducer.coveredBy(scenario.fullState());
+
+        assertThat(covered.test(scenario.frames().get(0))).isTrue();
+        assertThat(covered.test(scenario.frames().get(2))).isFalse();
+        assertThat(covered.test(scenario.fullState().clone())).isTrue();
+        assertThat(covered.test(new byte[] { 1, 1, 1 })).isFalse();
+        assertThat(
+            DiagramSnapshotFrameReducer.coveredBy(new byte[] { 1, 1, 1 }).test(scenario.frames().get(0))
+        ).isFalse();
     }
 
     @Test

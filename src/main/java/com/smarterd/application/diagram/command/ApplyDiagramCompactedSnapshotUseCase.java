@@ -47,6 +47,9 @@ public class ApplyDiagramCompactedSnapshotUseCase {
                 final var success = snapshotService.replaceSnapshot(diagramId, compactedUpdate, mergedUpdates);
                 if (!success) {
                     restoreDrainedUpdates(diagramId, mergedUpdates, "컴팩션 실패 후 update 복원 실패");
+                } else {
+                    // drain 뒤 트랜잭션 중 도착한 update 가운데 압축본이 덮는 것은 지워 버퍼 상한을 비운다(리뷰 21).
+                    snapshotService.pruneRoomBufferCoveredBy(diagramId, compactedUpdate);
                 }
             } catch (Exception e) {
                 restoreDrainedUpdates(diagramId, mergedUpdates, "컴팩션 예외 후 update 복원 실패");

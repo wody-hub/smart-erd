@@ -1,5 +1,7 @@
 package com.smarterd.domain.diagram.websocket.protocol;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateCoverage.ClockRange;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -35,6 +37,8 @@ public final class YjsUpdateV1Reader {
     private static final int TYPE_REF_XML_ELEMENT = 3;
     private static final int TYPE_REF_XML_HOOK = 5;
     private static final int TYPE_REF_MAX = 6;
+    private static final String JSON_UNDEFINED = "undefined";
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
      * 유틸리티 클래스 인스턴스화를 방지한다.
@@ -140,7 +144,10 @@ public final class YjsUpdateV1Reader {
             case 2 -> {
                 final var count = in.readLength();
                 for (var i = 0; i < count; i++) {
-                    in.skipVarString();
+                    final var text = in.readVarString();
+                    if (!JSON_UNDEFINED.equals(text)) {
+                        requireJson(text);
+                    }
                 }
                 yield count;
             }
@@ -150,12 +157,12 @@ public final class YjsUpdateV1Reader {
             }
             case 4 -> in.readVarStringUtf16Length();
             case 5 -> {
-                in.skipVarString();
+                requireJson(in.readVarString());
                 yield 1L;
             }
             case 6 -> {
                 in.skipVarString();
-                in.skipVarString();
+                requireJson(in.readVarString());
                 yield 1L;
             }
             case 7 -> {
@@ -182,6 +189,19 @@ public final class YjsUpdateV1Reader {
             }
             default -> throw new MalformedYjsUpdateException("unknown content ref " + contentRef);
         };
+    }
+
+    /**
+     * Yjs가 {@code JSON.parse}하는 문자열이 JSON인지 확인한다. 아니면 그 프레임은 해석 불가로 보존된다.
+     *
+     * @param text 검사할 문자열
+     */
+    private static void requireJson(String text) {
+        try {
+            JSON.readTree(text);
+        } catch (JsonProcessingException e) {
+            throw new MalformedYjsUpdateException("invalid JSON content");
+        }
     }
 
     /**
