@@ -219,3 +219,31 @@ test('C3: 명시한 도메인·타입은 복원 후에도 그대로 명시된다
   assert.match(typed.restored, /::TEXT/);
   assert.equal(typed.column.type, 'TEXT');
 });
+
+test('C3 구형 초안: 명시 여부 표식이 없는 dev 구조 초안도 사용자가 쓴 ::타입은 dev처럼 보존한다', () => {
+  const snapshot = draftOf('Table 주문 {\n  주문 ::TEXT\n}');
+  // dev 파서가 만든 초안에는 typeExplicit·domainExplicit 표식이 없다
+  const legacy = {
+    ...snapshot,
+    tables: snapshot.tables.map((table) => ({
+      ...table,
+      columns: table.columns.map(({ typeExplicit: _t, domainExplicit: _d, ...column }) => column),
+    })),
+  };
+  const restored = generateDslFromSharedSchemaDraftSnapshot(legacy, {
+    projectTable: project,
+    findTermById: SOURCE.findTermById,
+    findDomainById: SOURCE.findDomainById,
+  });
+  assert.match(restored, /::TEXT/);
+  const plan = planParsedSchemaWrite(parseDsl(restored, DICT).result, [], project);
+  assert.equal(plan.result.tables[0].columns[0].type, 'TEXT');
+  // 구형 초안의 용어 파생 도메인(용어 도메인과 같음)은 여전히 승격하지 않는다
+  const derived = draftOf('Table 주문 {\n  번호\n}');
+  const restoredDerived = generateDslFromSharedSchemaDraftSnapshot(derived, {
+    projectTable: project,
+    findTermById: SOURCE.findTermById,
+    findDomainById: SOURCE.findDomainById,
+  });
+  assert.doesNotMatch(restoredDerived, /:번호형/);
+});

@@ -1,4 +1,5 @@
 import type { ParsedColumn } from '@/lib/ddl-parser';
+import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
 import { generateDsl, type DslGeneratorDictionary } from '@/lib/dsl-generator';
 import {
@@ -19,26 +20,54 @@ export interface SharedDraftRestoreDictionary extends DslGeneratorDictionary {
 }
 
 /**
+ * 초안 컬럼에서 사용자가 텍스트에 명시한 도메인·타입을 판별한다.
+ * 현행 초안은 파서의 `domainExplicit`·`typeExplicit` 표식을 쓴다. 표식이 없는 dev 구조 초안은 값으로 추론한다:
+ * 도메인 없이 기본 타입이 아닌 타입은 `::타입`(용어 파생 타입은 항상 도메인과 함께 온다), 용어 도메인과 다른
+ * 도메인은 `:도메인`이다. 용어에서 파생된 도메인은 명시로 보지 않는다(C3).
+ *
+ * @param parsed       초안 파싱 컬럼
+ * @param findTermById 현재 용어 조회
+ * @returns 명시 도메인·타입 여부
+ */
+function explicitInputs(
+  parsed: ParsedColumn,
+  findTermById: DslGeneratorDictionary['findTermById'],
+): { domain: boolean; type: boolean } {
+  if (parsed.domainExplicit || parsed.typeExplicit) {
+    return { domain: parsed.domainExplicit === true, type: parsed.typeExplicit === true };
+  }
+  const termDomainId = parsed.termId == null ? undefined : findTermById(parsed.termId)?.domainId;
+  return {
+    domain: parsed.domainId != null && (parsed.termId == null || termDomainId !== parsed.domainId),
+    type:
+      parsed.domainId == null &&
+      parsed.type.replace(/\s+/g, '').toUpperCase() !==
+        DEFAULT_COLUMN_TYPE.replace(/\s+/g, '').toUpperCase(),
+  };
+}
+
+/**
  * 사용자가 텍스트에 쓴 도메인·타입만 남긴다 (C3, I2).
  * 파서가 용어에서 파생한 도메인·추론 타입은 원문에 다시 적지 않는다 — 복원 원문을 재적용해도
  * 사용자가 선택하지 않은 도메인 참조가 저장되지 않는다.
  *
- * @param column  투영된 출력 컬럼
- * @param parsed  초안에 저장된 파싱 컬럼 (명시 여부 보유)
- * @param findDomainById 현재 도메인 조회
+ * @param column     투영된 출력 컬럼
+ * @param parsed     초안에 저장된 파싱 컬럼
+ * @param dictionary 현재 용어·도메인 조회
  * @returns 명시 입력만 남긴 출력 컬럼
  */
 function keepExplicitInputs(
   column: Column,
   parsed: ParsedColumn | undefined,
-  findDomainById: DslGeneratorDictionary['findDomainById'],
+  dictionary: DslGeneratorDictionary,
 ): Column {
   if (!parsed) return column;
-  if (parsed.domainExplicit && parsed.domainId != null) {
-    const domainType = findDomainById(parsed.domainId)?.physicalType;
+  const explicit = explicitInputs(parsed, dictionary.findTermById);
+  if (explicit.domain && parsed.domainId != null) {
+    const domainType = dictionary.findDomainById(parsed.domainId)?.physicalType;
     return { ...column, domainId: parsed.domainId, type: domainType ?? parsed.type };
   }
-  if (parsed.typeExplicit) {
+  if (explicit.type) {
     return { ...column, domainId: undefined, type: parsed.type };
   }
   return { ...column, domainId: undefined, type: '' };
@@ -89,11 +118,7 @@ export function generateDslFromSharedSchemaDraftSnapshot(
     data: {
       ...node.data,
       columns: node.data.columns.map((column) =>
-        keepExplicitInputs(
-          column,
-          parsedColumns.get(`${node.id}\u0000${column.id}`),
-          dictionary.findDomainById,
-        ),
+        keepExplicitInputs(column, parsedColumns.get(`${node.id}\u0000${column.id}`), dictionary),
       ),
     },
   }));
