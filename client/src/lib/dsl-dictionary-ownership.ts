@@ -14,6 +14,8 @@ export type DictionaryReconcileViolationReason =
   | 'type-override'
   | 'domain-override'
   | 'physical-name-override'
+  /** 연결 테이블·컬럼의 논리명을 SQL COMMENT로 바꿈 (사전 소유 필드) */
+  | 'logical-name-override'
   | 'duplicate-name';
 
 /** 적용을 거절한 위치 */
@@ -318,9 +320,13 @@ export function reconcileParsedDictionaryState(
       const columnName = columnLabel(column) ?? match?.view.logicalName ?? column.name;
       let next = base;
       if (match) {
+        const parsedLogical = columnLabel(column);
         const reason =
           match.view.link !== 'none'
-            ? linkedColumnViolation(column, match.view, dialect)
+            ? (linkedColumnViolation(column, match.view, dialect) ??
+              (dialect && parsedLogical && parsedLogical !== match.view.logicalName
+                ? 'logical-name-override'
+                : undefined))
             : undefined;
         if (reason) violation ??= { reason, table: tableName, column: columnName };
         next = inheritColumn(column, match.stored, match.view, dialect);
@@ -361,8 +367,31 @@ export function reconcileParsedDictionaryState(
       return next;
     });
 
-    const duplicate = findDuplicateName(columns);
-    if (duplicate) {
+    // 중복 검사는 화면·DDL·Excel에 보일 **투영 물리명**으로 한다(QA N8). 새 DSL 컬럼의 저장 name은
+    // 논리명이므로(R5: 투영값을 저장하지 않고 읽을 때 투영) 저장 name만 비교하면 같은 용어의 두 컬럼을
+    // 놓친다. 저장 name이 겹치는 경우도 해제 뒤 그대로 드러나므로 함께 거절한다.
+    const projectedColumns = projectTable({
+      label: table.name,
+      columns: columns.map((column) => ({
+        id: column.name,
+        name: column.name,
+        type: column.type,
+        logicalName: column.logicalName ?? column.comment,
+        termId: column.termId,
+        domainId: column.domainId,
+        termUnlinked: column.termUnlinked,
+      })),
+    }).columns;
+    const duplicateIndex = projectedColumns.findIndex((projected, index) =>
+      projectedColumns.some(
+        (other, otherIndex) =>
+          otherIndex < index &&
+          (other.name.toLowerCase() === projected.name.toLowerCase() ||
+            columns[otherIndex].name.toLowerCase() === columns[index].name.toLowerCase()),
+      ),
+    );
+    if (duplicateIndex >= 0) {
+      const duplicate = columns[duplicateIndex];
       violation ??= {
         reason: 'duplicate-name',
         table: tableName,
@@ -380,6 +409,14 @@ export function reconcileParsedDictionaryState(
       const logicalName = table.logicalTableName ?? table.comment;
       const useDdlComment =
         dialect && view.tableLink === 'none' && logicalName !== view.logicalTableName;
+      if (
+        dialect &&
+        view.tableLink !== 'none' &&
+        logicalName &&
+        logicalName !== view.logicalTableName
+      ) {
+        violation ??= { reason: 'logical-name-override', table: tableName };
+      }
       next = {
         ...next,
         name: data.label,

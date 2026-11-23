@@ -69,6 +69,11 @@ interface UseApplyToErdOptions {
   beforeManualApply?: () => boolean;
   /** 수동 ERD 적용을 실제 실행하기 직전 수행할 후처리 */
   beforeExecuteManualApply?: () => void;
+  /**
+   * 확인 대화상자의 개수 계산과 수동 적용에 쓸 최종 파싱 결과 (포맷 후 원문을 다시 파싱한 결과).
+   * null이면 현재 파싱 결과를 쓴다.
+   */
+  resolveParseResultForApply?: () => DdlParseResult | null;
   /** 수동 ERD 적용 성공 직후 실행할 후처리 */
   onManualApplySuccess?: () => void;
 }
@@ -345,7 +350,7 @@ async function executeLayoutPhase(params: ExecuteLayoutPhaseParams): Promise<Lay
  */
 export function useApplyToErd({
   canEdit,
-  parseResult,
+  parseResult: currentParseResult,
   parsing,
   policyScope = {},
   hasBlockingStructureLocks = false,
@@ -353,8 +358,10 @@ export function useApplyToErd({
   dictionaryProjection,
   beforeManualApply,
   beforeExecuteManualApply,
+  resolveParseResultForApply,
   onManualApplySuccess,
 }: UseApplyToErdOptions): UseApplyToErdReturn {
+  const parseResult = currentParseResult;
   const { t } = useTranslation();
   const { teamId, projectId, diagramId } = policyScope;
   const loginId = useAuthStore((s) => s.loginId);
@@ -408,7 +415,7 @@ export function useApplyToErd({
 
     if (!confirmOpen || !parseResult) return description;
     const { lostState } = reconcileParsedDictionaryState(
-      parseResult,
+      resolveParseResultForApply?.() ?? parseResult,
       diagramErdApplyRuntime.currentNodes,
       dictionaryProjection.projectTable,
     );
@@ -423,6 +430,7 @@ export function useApplyToErd({
     dictionaryProjection.projectTable,
     isLargeDiagram,
     parseResult,
+    resolveParseResultForApply,
     projectedNodeCount,
     syncPolicy.largeDiagramThreshold,
     t,
@@ -435,7 +443,12 @@ export function useApplyToErd({
    * @returns 반영 성공 여부
    */
   const runApply = useCallback(
-    async (source: ApplySource): Promise<boolean> => {
+    async (
+      source: ApplySource,
+      parseResultOverride: DdlParseResult | null = null,
+    ): Promise<boolean> => {
+      // 수동 적용은 포맷 후 원문을 다시 파싱한 결과(override)로 진행한다.
+      const parseResult = parseResultOverride ?? currentParseResult;
       if (!parseResult || (parseResult.tables.length === 0 && parseResult.errors.length > 0)) {
         return false;
       }
@@ -607,9 +620,10 @@ export function useApplyToErd({
       return;
     }
     beforeExecuteManualApply?.();
-    void runApply('manual');
+    // 포맷 후 원문을 다시 파싱한 결과로 적용한다(포맷 전 파싱 결과로 진행하지 않는다).
+    void runApply('manual', resolveParseResultForApply?.() ?? null);
     setConfirmOpen(false);
-  }, [beforeExecuteManualApply, parseResult, runApply]);
+  }, [beforeExecuteManualApply, parseResult, resolveParseResultForApply, runApply]);
 
   /**
    * 파싱 결과를 코드 자동 동기화 경로에서 ERD에 반영한다.

@@ -29,20 +29,17 @@ export function formatDslPreservingSource(
     pushOutside(range.startLine);
     const header = lines[range.startLine - 1]?.trim();
     if (header === undefined) break;
-    out.push(header);
+    // 헤더의 토큰 사이 공백만 하나로 정리한다 (`Table   고객명   {` → `Table 고객명 {`).
+    out.push(header.replace(/\s+/g, ' '));
     for (let current = range.startLine + 1; current < range.endLine; current++) {
       const value = lines[current - 1]?.trim();
       if (value) out.push(`  ${value}`);
     }
     const closing = lines[range.endLine - 1]?.trim();
     if (range.endLine > range.startLine && closing !== undefined) {
-      if (closing === '}') out.push('}');
-      else {
-        // 마지막 컬럼과 닫는 괄호가 같은 줄에 있는 경우
-        const body = closing.replace(/\}\s*$/, '').trim();
-        if (body) out.push(`  ${body}`);
-        out.push('}');
-      }
+      // 닫는 줄은 그대로 둔다(`} // 끝`처럼 주석이 붙어도 괄호를 더 만들지 않는다). 파서가 괄호 줄로 인식한
+      // 줄이므로 유효한 원문은 유효한 채로 남는다.
+      out.push(closing);
     }
     line = range.endLine + 1;
   }
