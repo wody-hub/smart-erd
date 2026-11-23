@@ -223,21 +223,20 @@ class DiagramSnapshotServiceTest {
 
     @Test
     @DisplayName(
-        "reconcileRealtimeStateWithPersistedContent - full state update면 cache와 room update를 최신 상태로 교체한다"
+        "reconcileRealtimeStateWithPersistedContent - full state update면 캐시를 비우고 room 버퍼는 교체하지 않는다(받은 update 보존)"
     )
-    void reconcileRealtimeStateWithPersistedContent_whenSnapshotProvided_replacesCacheAndRoomState() {
+    void reconcileRealtimeStateWithPersistedContent_whenSnapshotProvided_evictsCacheAndKeepsRoomUpdates() {
         // given
         final var diagramId = 11L;
         final var fullStateUpdate = new byte[] { 9, 8, 7 };
+        when(roomManager.getFlushLock(diagramId)).thenReturn(new Object());
 
         // when
         diagramSnapshotService.reconcileRealtimeStateWithPersistedContent(diagramId, fullStateUpdate);
 
         // then
-        assertThat(diagramSnapshotService.getCachedSnapshot(diagramId)).contains(
-            YjsUpdateFormat.encode(List.of(fullStateUpdate))
-        );
-        verify(roomManager).replaceUpdates(diagramId, fullStateUpdate);
+        assertThat(diagramSnapshotService.getCachedSnapshot(diagramId)).isEmpty();
+        verify(roomManager, never()).replaceUpdates(eq(diagramId), any(byte[].class));
         verify(roomManager, never()).discardRoom(diagramId);
     }
 }

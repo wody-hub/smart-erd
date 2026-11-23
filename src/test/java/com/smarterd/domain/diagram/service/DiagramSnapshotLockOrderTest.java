@@ -70,7 +70,7 @@ class DiagramSnapshotLockOrderTest {
     }
 
     @Test
-    @DisplayName("클라이언트 상태 교체: room 버퍼 교체는 DB 행 락이 풀린 커밋 이후에 일어난다")
+    @DisplayName("클라이언트 상태 교체: room 락 아래 정렬(캐시 비우기)은 DB 행 락이 풀린 커밋 이후에 일어난다")
     void replaceSnapshotWithClientState_touchesRoomOnlyAfterRowLockReleased() {
         final var lockHeldDuringRoomCall = new AtomicBoolean(true);
         org.mockito.Mockito.doAnswer((invocation) -> {
@@ -78,8 +78,8 @@ class DiagramSnapshotLockOrderTest {
             events.add("room-replace");
             return null;
         })
-            .when(roomManager)
-            .replaceUpdates(eq(DIAGRAM_ID), any());
+            .when(cacheSupport)
+            .removeSnapshot(DIAGRAM_ID);
 
         final var saved = transactionTemplate.execute((status) ->
             support.replaceSnapshotWithClientState(DIAGRAM_ID, "5", new byte[] { 1, 2, 3 }, false)
@@ -87,11 +87,11 @@ class DiagramSnapshotLockOrderTest {
 
         assertThat(saved).isTrue();
         assertThat(lockHeldDuringRoomCall.get())
-            .as("room 락을 잡는 replaceUpdates는 DB 행 락을 쥔 채 호출되면 flush 경로와 교착한다")
+            .as("room 락 아래 정렬은 DB 행 락을 쥔 채 호출되면 flush 경로와 교착한다")
             .isFalse();
         assertThat(events).containsExactly("row-lock-acquired", "commit", "room-replace");
-        verify(cacheSupport).removeSnapshot(DIAGRAM_ID);
         verify(cacheSupport, never()).cacheSnapshot(anyLong(), any());
+        verify(roomManager, never()).replaceUpdates(anyLong(), any());
     }
 
     @Test
@@ -114,7 +114,8 @@ class DiagramSnapshotLockOrderTest {
         final var saved = support.replaceSnapshotWithClientState(DIAGRAM_ID, "5", new byte[] { 1, 2, 3 }, false);
 
         assertThat(saved).isTrue();
-        verify(roomManager).replaceUpdates(eq(DIAGRAM_ID), any());
+        verify(cacheSupport).removeSnapshot(DIAGRAM_ID);
+        verify(roomManager, never()).replaceUpdates(anyLong(), any());
     }
 
     @Test
@@ -154,8 +155,8 @@ class DiagramSnapshotLockOrderTest {
                 return null;
             }
         })
-            .when(roomManager)
-            .replaceUpdates(eq(DIAGRAM_ID), any());
+            .when(cacheSupport)
+            .removeSnapshot(DIAGRAM_ID);
         final var releasingManager = new AbstractPlatformTransactionManager() {
             @Override
             protected Object doGetTransaction() {

@@ -79,7 +79,11 @@ final class DiagramSnapshotFlushSupport {
                 if (mergedUpdates.length == 0) {
                     return false;
                 }
-                return doFlushInTransaction(id, mergedUpdates);
+                final var flushed = doFlushInTransaction(id, mergedUpdates);
+                if (flushed) {
+                    cacheSupport.recordFlushedUpdates(id, mergedUpdates);
+                }
+                return flushed;
             } catch (Exception e) {
                 handleSingleFlushFailure(id, mergedUpdates, e);
                 return false;

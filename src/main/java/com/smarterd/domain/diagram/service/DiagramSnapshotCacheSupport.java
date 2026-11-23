@@ -21,6 +21,8 @@ final class DiagramSnapshotCacheSupport {
     private final DiagramRepository diagramRepository;
     private final DiagramSnapshotEncodingSupport encodingSupport;
     private final Map<Long, byte[]> snapshotCache = new ConcurrentHashMap<>();
+    /** 최근 DB에 flush한 room update (클라이언트 전체 상태 저장이 이미 받은 update를 잃지 않게 한다 — QA r23) */
+    private final DiagramRecentlyFlushedUpdates recentlyFlushed = new DiagramRecentlyFlushedUpdates();
 
     /**
      * @param diagramRepository 다이어그램 레포지토리
@@ -122,5 +124,34 @@ final class DiagramSnapshotCacheSupport {
      */
     byte[] combineSnapshotAndUpdates(Long diagramId, byte[] existingSnapshot, byte[] mergedUpdates) {
         return encodingSupport.combineSnapshotAndUpdates(diagramId, existingSnapshot, mergedUpdates);
+    }
+
+    /**
+     * DB에 flush한 room update를 잠시 기록한다.
+     *
+     * @param diagramId 다이어그램 ID
+     * @param mergedUpdates flush한 update
+     */
+    void recordFlushedUpdates(Long diagramId, byte[] mergedUpdates) {
+        recentlyFlushed.record(diagramId, mergedUpdates);
+    }
+
+    /**
+     * 최근 flush한 update를 꺼낸다 (클라이언트 상태 저장 뒤 room 버퍼에 되돌려 다음 flush가 다시 기록하게 한다).
+     *
+     * @param diagramId 다이어그램 ID
+     * @return YLPF로 묶은 update. 없으면 빈 배열
+     */
+    byte[] takeRecentlyFlushedUpdates(Long diagramId) {
+        return recentlyFlushed.takeRecent(diagramId);
+    }
+
+    /**
+     * 최근 flush 기록을 지운다 (room 폐기).
+     *
+     * @param diagramId 다이어그램 ID
+     */
+    void clearRecentlyFlushedUpdates(Long diagramId) {
+        recentlyFlushed.clear(diagramId);
     }
 }

@@ -55,6 +55,8 @@ final class DiagramSnapshotPersistenceSupport {
             return;
         }
         cacheSupport.cacheSnapshot(diagramId, combined);
+        final var savedUpdates = mergedUpdates.clone();
+        DiagramAfterCommit.run(() -> cacheSupport.recordFlushedUpdates(diagramId, savedUpdates));
         log.info(
             "Y.Doc 스냅샷 저장 완료: diagramId={}, size={}bytes, snapshotRevision={}",
             diagramId,
@@ -105,11 +107,15 @@ final class DiagramSnapshotPersistenceSupport {
         // 메모리 상태(캐시·room 버퍼) 반영은 커밋 이후(DB 락 해제 후)로 미룬다.
         // 캐시는 덮어쓰지 않고 비운다. 커밋과 이 콜백 사이에 flush가 (클라이언트 상태 + 기존 버퍼 update)를
         // DB·캐시에 기록했다면, 클라이언트 상태만으로 캐시를 덮어쓰면 캐시가 DB보다 과거로 돌아간다.
-        // 비우면 다음 조회가 커밋된 DB를 읽는다. 비우기와 버퍼 교체는 flush와 같은 락 아래에서 한 번에 수행한다.
+        // 비우면 다음 조회가 커밋된 DB를 읽는다.
+        // room 버퍼는 교체하지 않는다: 클라이언트가 상태를 인코딩한 뒤 서버가 받은 다른 클라이언트의 update가
+        // 버퍼에 있을 수 있다(교체하면 사라져 이후 update가 미해결 참조가 된다 — QA r23). 클라이언트 상태는 DB에
+        // 들어갔으므로 버퍼는 그대로 두고, 같은 이유로 최근 flush한 update도 버퍼에 되돌려 다음 flush가 다시
+        // 이어 붙이게 한다(중복 적용 안전). 모두 flush와 같은 락 아래에서 수행한다.
         DiagramAfterCommit.run(() -> {
             synchronized (roomManager.getFlushLock(diagramId)) {
                 cacheSupport.removeSnapshot(diagramId);
-                roomManager.replaceUpdates(diagramId, fullStateUpdate);
+                restoreRecentlyFlushed(diagramId);
             }
         });
         log.info(
@@ -119,5 +125,17 @@ final class DiagramSnapshotPersistenceSupport {
             contentRevision
         );
         return true;
+    }
+
+    /**
+     * 최근 flush한 update를 room 버퍼에 되돌린다 (클라이언트 상태에 없을 수 있는 update를 다음 flush가 다시 기록한다).
+     *
+     * @param diagramId 다이어그램 ID
+     */
+    private void restoreRecentlyFlushed(Long diagramId) {
+        final var recent = cacheSupport.takeRecentlyFlushedUpdates(diagramId);
+        if (recent != null && recent.length > 0 && !roomManager.restoreUpdates(diagramId, recent)) {
+            log.error("최근 flush update 복원 실패 (diagramId={})", diagramId);
+        }
     }
 }

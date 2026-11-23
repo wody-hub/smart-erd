@@ -1,8 +1,6 @@
 package com.smarterd.domain.diagram.service;
 
-import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
-import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -80,10 +78,19 @@ final class DiagramRealtimeSnapshotStateSupport {
                 return;
             }
             roomManager.discardRoom(diagramId);
+            cacheSupport.clearRecentlyFlushedUpdates(diagramId);
             return;
         }
 
-        cacheSupport.cacheSnapshot(diagramId, YjsUpdateFormat.encode(List.of(fullStateUpdate)));
-        roomManager.replaceUpdates(diagramId, fullStateUpdate);
+        // persisted snapshot은 저장 시점의 클라이언트 상태다. room 버퍼를 그 상태로 교체하면 클라이언트가 인코딩한 뒤
+        // 서버가 받은 다른 클라이언트의 update가 사라진다(QA r23). 버퍼는 그대로 두고 최근 flush한 update도 되돌려
+        // 다음 flush가 다시 이어 붙이게 한다(중복 적용 안전). 캐시는 비워 다음 조회가 커밋된 DB를 읽게 한다.
+        synchronized (roomManager.getFlushLock(diagramId)) {
+            cacheSupport.removeSnapshot(diagramId);
+            final var recent = cacheSupport.takeRecentlyFlushedUpdates(diagramId);
+            if (recent != null && recent.length > 0 && !roomManager.restoreUpdates(diagramId, recent)) {
+                log.error("최근 flush update 복원 실패 (diagramId={})", diagramId);
+            }
+        }
     }
 }
