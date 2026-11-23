@@ -40,6 +40,42 @@ export function buildDiagramDefinitionExportRequest(
   return { content: serializeDiagramDefinitionExportContent(nodes, edges), dictionaryVersion };
 }
 
+/** 정의서 다운로드 실행 결과 */
+export type DiagramDefinitionExportOutcome = 'downloaded' | 'not-ready' | 'dictionary-changed';
+
+/**
+ * 정의서 다운로드를 실행한다. 사전 버전이 없으면(첫 스냅샷 전) 요청하지 않고, 409(사전 버전 불일치)면
+ * 스냅샷을 다시 받아 그 버전으로 한 번만 재시도한다 — 재클릭 반복 실패를 막는다.
+ *
+ * @param request        요청 (저장 본문 + 표시 버전)
+ * @param download       실제 다운로드 (409면 Axios 오류를 던진다)
+ * @param refreshVersion 스냅샷 재조회 뒤 최신 버전 (없으면 null)
+ * @returns 결과
+ * @throws 409 외의 오류는 그대로 던진다
+ */
+export async function runDiagramDefinitionExport(
+  request: DiagramDefinitionExportRequest,
+  download: (request: DiagramDefinitionExportRequest) => Promise<void>,
+  refreshVersion: () => Promise<number | null>,
+): Promise<DiagramDefinitionExportOutcome> {
+  if (request.dictionaryVersion === null) return 'not-ready';
+  try {
+    await download(request);
+    return 'downloaded';
+  } catch (error) {
+    if (!isDictionaryVersionConflict(error)) throw error;
+  }
+  const dictionaryVersion = await refreshVersion();
+  if (dictionaryVersion === null) return 'dictionary-changed';
+  try {
+    await download({ ...request, dictionaryVersion });
+    return 'downloaded';
+  } catch (error) {
+    if (isDictionaryVersionConflict(error)) return 'dictionary-changed';
+    throw error;
+  }
+}
+
 /**
  * 정의서 요청 오류가 사전 버전 불일치(409)인지 판정한다.
  *

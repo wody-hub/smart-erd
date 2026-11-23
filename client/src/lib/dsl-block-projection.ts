@@ -63,9 +63,11 @@ function projectSnapshotNodes(snapshot: ProjectionSnapshot): ProjectionSnapshot[
 
 /** 반복 생성에서 공유할 순수 스냅샷 인덱스를 만든다. */
 function buildContext(snapshot: ProjectionSnapshot) {
-  const nodes = new Map(projectSnapshotNodes(snapshot).map((node) => [node.id, node]));
+  const projected = projectSnapshotNodes(snapshot);
+  const nodes = new Map(projected.map((node) => [node.id, node]));
+  // FK 참조 이름도 투영된 부모 컬럼에서 읽는다(QA: parent.옛번호).
   const columns = new Map(
-    snapshot.nodes.map((node) => [node.id, new Map(node.data.columns.map((col) => [col.id, col]))]),
+    projected.map((node) => [node.id, new Map(node.data.columns.map((col) => [col.id, col]))]),
   );
   const incoming = new Map<string, ProjectionSnapshot['edges']>();
   for (const edge of snapshot.edges) {
@@ -456,6 +458,18 @@ export function affectedTableIds(prev: ProjectionSnapshot, next: ProjectionSnaps
   ))
     termIds.add(id);
   const domainIds = changedIds(prev.dictionary.domains, next.dictionary.domains);
+  // 단어는 엄격 조합(자동 연결 판정)에 쓰이므로 바뀌면 ID 없는 컬럼이 있는 모든 테이블을 다시 만든다.
+  if (changedIds(prev.dictionary.words ?? [], next.dictionary.words ?? []).size) {
+    for (const snapshot of [prev, next]) {
+      for (const node of snapshot.nodes) {
+        if (
+          (node.data.tableTermId == null && node.data.logicalTableName) ||
+          node.data.columns.some((col) => col.termId == null && col.logicalName)
+        )
+          affected.add(node.id);
+      }
+    }
+  }
   if (termIds.size || domainIds.size) {
     for (const snapshot of [prev, next]) {
       const index = buildDictionaryTableIndex(snapshot);

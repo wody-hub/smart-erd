@@ -661,3 +661,31 @@ test('QA B2 (I4): 통합 모드 블록은 저장값이 아니라 현재 사전 �
   };
   assert.deepEqual([...affectedTableIds(snapshot, next)], ['e']);
 });
+
+test('Astra ⑥: 블록 FK 참조는 부모 컬럼의 투영 이름을 쓰고, 단어만 추가돼도 영향 테이블을 다시 만든다', () => {
+  const snapshot: ProjectionSnapshot = {
+    revision: 1,
+    nodes: [
+      { id: 'p', data: { label: 'parent', logicalTableName: '부모', columns: [
+        { id: 'pc', name: 'old_no', logicalName: '옛번호', type: 'INT', termId: 8, pk: true },
+      ] } },
+      { id: 'c', data: { label: 'child', logicalTableName: '자식', columns: [
+        { id: 'cc', name: 'parent_no', logicalName: '부모 번호', type: 'INT', fk: true },
+      ] } },
+    ],
+    edges: [{ id: 'e1', source: 'p', target: 'c', sourceHandle: 'p-pc-source-right', targetHandle: 'c-cc-target-left' } as never],
+    dictionary: {
+      terms: [{ id: 8, logicalName: '고객 번호', physicalName: 'cust_no', domainId: 12 }],
+      domains: [{ id: 12, logicalName: '번호', physicalType: 'BIGINT' }],
+      words: [] as never,
+    },
+  };
+  const text = generateProjection(snapshot).text;
+  assert.match(text, /'부모 번호' > 부모\.'고객 번호'/, 'FK 참조도 투영된 부모 컬럼 논리명');
+  const withWords: ProjectionSnapshot = {
+    ...snapshot,
+    revision: 2,
+    dictionary: { ...snapshot.dictionary, words: [{ id: 1, logicalName: '부모', physicalName: 'parent' }, { id: 2, logicalName: '번호', physicalName: 'no' }] as never },
+  };
+  assert.equal(affectedTableIds(snapshot, withWords).has('c'), true, '단어 추가로 자동 연결 판정이 바뀔 수 있는 테이블을 다시 만든다');
+});

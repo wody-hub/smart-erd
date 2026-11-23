@@ -2,6 +2,8 @@ import { memo, useMemo, type ReactNode } from 'react';
 import { type NodeProps, type NodeTypes } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useErdDictionary } from './ErdDictionaryContext';
+import { useDictionaryProjection } from './useDictionaryProjection';
+import { projectNodesForOutput } from '@/lib/dictionary-projection';
 import type { DslPreviewNode } from '@/lib/dsl-preview-graph';
 import { type WarningValidationStatus } from '@/hooks/useColumnValidation';
 import TableNodeHeader from './TableNodeHeader';
@@ -217,11 +219,17 @@ function PreviewTableRows({
  * @returns read-only preview 노드
  */
 function PreviewTableNode(props: NodeProps<DslPreviewNode>) {
+  // 미리보기도 캔버스·DDL·Excel과 같은 사전 투영값으로 그린다 (I4).
+  const { projectTable } = useDictionaryProjection();
+  const data = useMemo(
+    () => projectNodesForOutput([{ data: props.data }], projectTable)[0].data,
+    [props.data, projectTable],
+  );
   const node = {
     id: props.id,
     type: 'previewTable' as const,
     position: { x: props.positionAbsoluteX, y: props.positionAbsoluteY },
-    data: props.data,
+    data,
   };
   return (
     <PreviewTableNodeFrame node={node}>

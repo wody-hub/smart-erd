@@ -7,7 +7,7 @@ import {
   downloadDiagramIndexDefinition,
   downloadDiagramTableDefinition,
 } from '@/api/diagramApi';
-import { isDictionaryVersionConflict } from '@/lib/diagram-definition-export';
+import { runDiagramDefinitionExport } from '@/lib/diagram-definition-export';
 import type { DiagramDefinitionExportRequest } from '@/types/diagram';
 
 type UseDiagramPageControlsParams = {
@@ -15,6 +15,8 @@ type UseDiagramPageControlsParams = {
   projectId: string | undefined;
   t: TFunction;
   teamId: string | undefined;
+  /** 사전 스냅샷을 다시 받고 최신 버전을 돌려준다 (409 재시도용; 없으면 null) */
+  refreshDictionaryVersion?: () => Promise<number | null>;
 };
 
 type UseDiagramPageControlsResult = {
@@ -37,6 +39,7 @@ export function useDiagramPageControls({
   projectId,
   t,
   teamId,
+  refreshDictionaryVersion = async () => null,
 }: UseDiagramPageControlsParams): UseDiagramPageControlsResult {
   const [validationOpen, setValidationOpen] = useState(false);
   const [leftPanel, setLeftPanel] = useState<'sidebar' | 'code'>('sidebar');
@@ -63,21 +66,23 @@ export function useDiagramPageControls({
 
       setTableDefinitionExporting(true);
       try {
-        await downloadDiagramTableDefinition(teamId, projectId, diagramId, request);
-        toast.success(t('erd.tableDefinitionExport.downloaded'));
-      } catch (error) {
-        toast.error(
-          t(
-            isDictionaryVersionConflict(error)
-              ? 'erd.tableDefinitionExport.dictionaryChanged'
-              : 'erd.tableDefinitionExport.failed',
-          ),
+        const outcome = await runDiagramDefinitionExport(
+          request,
+          (next) => downloadDiagramTableDefinition(teamId, projectId, diagramId, next),
+          refreshDictionaryVersion,
         );
+        if (outcome === 'downloaded') toast.success(t('erd.tableDefinitionExport.downloaded'));
+        else if (outcome === 'not-ready')
+          toast.info(t('erd.tableDefinitionExport.dictionaryNotReady'));
+        else toast.error(t('erd.tableDefinitionExport.dictionaryChanged'));
+      } catch {
+        toast.error(t('erd.tableDefinitionExport.failed'));
       } finally {
         setTableDefinitionExporting(false);
       }
     },
     [
+      refreshDictionaryVersion,
       columnDefinitionExporting,
       diagramId,
       indexDefinitionExporting,
@@ -99,21 +104,23 @@ export function useDiagramPageControls({
 
       setColumnDefinitionExporting(true);
       try {
-        await downloadDiagramColumnDefinition(teamId, projectId, diagramId, request);
-        toast.success(t('erd.columnDefinitionExport.downloaded'));
-      } catch (error) {
-        toast.error(
-          t(
-            isDictionaryVersionConflict(error)
-              ? 'erd.columnDefinitionExport.dictionaryChanged'
-              : 'erd.columnDefinitionExport.failed',
-          ),
+        const outcome = await runDiagramDefinitionExport(
+          request,
+          (next) => downloadDiagramColumnDefinition(teamId, projectId, diagramId, next),
+          refreshDictionaryVersion,
         );
+        if (outcome === 'downloaded') toast.success(t('erd.columnDefinitionExport.downloaded'));
+        else if (outcome === 'not-ready')
+          toast.info(t('erd.columnDefinitionExport.dictionaryNotReady'));
+        else toast.error(t('erd.columnDefinitionExport.dictionaryChanged'));
+      } catch {
+        toast.error(t('erd.columnDefinitionExport.failed'));
       } finally {
         setColumnDefinitionExporting(false);
       }
     },
     [
+      refreshDictionaryVersion,
       columnDefinitionExporting,
       diagramId,
       indexDefinitionExporting,
@@ -135,21 +142,23 @@ export function useDiagramPageControls({
 
       setIndexDefinitionExporting(true);
       try {
-        await downloadDiagramIndexDefinition(teamId, projectId, diagramId, request);
-        toast.success(t('erd.indexDefinitionExport.downloaded'));
-      } catch (error) {
-        toast.error(
-          t(
-            isDictionaryVersionConflict(error)
-              ? 'erd.indexDefinitionExport.dictionaryChanged'
-              : 'erd.indexDefinitionExport.failed',
-          ),
+        const outcome = await runDiagramDefinitionExport(
+          request,
+          (next) => downloadDiagramIndexDefinition(teamId, projectId, diagramId, next),
+          refreshDictionaryVersion,
         );
+        if (outcome === 'downloaded') toast.success(t('erd.indexDefinitionExport.downloaded'));
+        else if (outcome === 'not-ready')
+          toast.info(t('erd.indexDefinitionExport.dictionaryNotReady'));
+        else toast.error(t('erd.indexDefinitionExport.dictionaryChanged'));
+      } catch {
+        toast.error(t('erd.indexDefinitionExport.failed'));
       } finally {
         setIndexDefinitionExporting(false);
       }
     },
     [
+      refreshDictionaryVersion,
       columnDefinitionExporting,
       diagramId,
       indexDefinitionExporting,
