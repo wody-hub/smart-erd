@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { formatDslPreservingSource } from '../../src/lib/dsl-canonical-format.js';
 
-const RANGE = [{ startLine: 1, endLine: 3 }];
+const RANGE = [{ tableKey: 't', startLine: 1, endLine: 3 }];
 
 /**
  * 한 테이블 블록 원문을 정렬한다.

@@ -478,10 +478,11 @@ export function useApplyToErd({
         return false;
       }
 
-      const {
-        approved: applicableResult,
-        violation,
-      } = planParsedSchemaWrite(parseResult, beforeNodes, dictionaryProjection.projectTable);
+      const { approved: applicableResult, violation } = planParsedSchemaWrite(
+        parseResult,
+        beforeNodes,
+        dictionaryProjection.projectTable,
+      );
       if (violation || !applicableResult) {
         if (source === 'manual' && violation) {
           const { table, column } = violation;
