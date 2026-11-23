@@ -8,7 +8,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smarterd.domain.diagram.service.DiagramSnapshotService;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
+import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +42,7 @@ class ApplyDiagramCompactedSnapshotUseCaseTest {
         final var snapshotService = mock(DiagramSnapshotService.class);
         final var useCase = new ApplyDiagramCompactedSnapshotUseCase(roomManager, snapshotService);
         final var flushLock = new Object();
-        final var drained = new byte[] { 0x11, 0x22 };
+        final var drained = DrainedUpdates.ofMerged(YjsUpdateFormat.encode(List.of(new byte[] { 0x11, 0x22 })));
         final var compacted = new byte[] { 0x01 };
 
         when(roomManager.getFlushLock(1L)).thenReturn(flushLock);
@@ -59,7 +62,7 @@ class ApplyDiagramCompactedSnapshotUseCaseTest {
         final var snapshotService = mock(DiagramSnapshotService.class);
         final var useCase = new ApplyDiagramCompactedSnapshotUseCase(roomManager, snapshotService);
         final var flushLock = new Object();
-        final var drained = new byte[] { 0x11, 0x22 };
+        final var drained = DrainedUpdates.ofMerged(YjsUpdateFormat.encode(List.of(new byte[] { 0x11, 0x22 })));
         final var compacted = new byte[] { 0x01 };
 
         when(roomManager.getFlushLock(1L)).thenReturn(flushLock);

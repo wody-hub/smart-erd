@@ -1,6 +1,7 @@
 package com.smarterd.domain.diagram.websocket.room;
 
 import com.smarterd.config.websocket.WebSocketProperties;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -45,9 +46,9 @@ final class DiagramRoomUpdateSupport {
      * 단독 접속 상태일 때만 누적 update를 drain한다.
      *
      * @param diagramId 다이어그램 ID
-     * @return drain된 update. 단독 접속이 아니면 {@code null}
+     * @return drain된 묶음(영속 표시 포함). 단독 접속이 아니면 {@code null}
      */
-    byte[] drainIfAlone(Long diagramId) {
+    DrainedUpdates drainIfAlone(Long diagramId) {
         final var sessions = sessionRegistry.getSessions(diagramId);
         if (sessions == null) {
             return null;
@@ -64,9 +65,9 @@ final class DiagramRoomUpdateSupport {
      * 누적된 Yjs update를 drain하고 병합한다.
      *
      * @param diagramId 다이어그램 ID
-     * @return 병합된 바이트 배열
+     * @return drain된 묶음(영속 표시 포함)
      */
-    byte[] drainAndMergeUpdates(Long diagramId) {
+    DrainedUpdates drainAndMergeUpdates(Long diagramId) {
         return updateBuffer.drainAndMergeUpdates(diagramId);
     }
 
@@ -83,7 +84,20 @@ final class DiagramRoomUpdateSupport {
     }
 
     /**
-     * drain된 update를 인메모리 버퍼에 복원한다.
+     * drain한 묶음을 영속 표시째 인메모리 버퍼에 복원한다.
+     *
+     * @param diagramId 다이어그램 ID
+     * @param drained drain한 묶음
+     * @return 복원 성공 여부
+     */
+    boolean restoreUpdates(Long diagramId, DrainedUpdates drained) {
+        synchronized (getFlushLock(diagramId)) {
+            return updateBuffer.restoreUpdates(diagramId, drained, webSocketProperties.getMaxAccumulatedUpdatesSize());
+        }
+    }
+
+    /**
+     * 영속 표시 없는 병합 바이트를 미flush 편집으로 복원한다 (퇴장 flush 등 바이트만 가진 경로).
      *
      * @param diagramId 다이어그램 ID
      * @param mergedUpdates drain된 병합 바이트 배열

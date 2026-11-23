@@ -2,6 +2,7 @@ package com.smarterd.domain.diagram.websocket.room;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.smarterd.domain.diagram.websocket.model.BufferedUpdate;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import java.lang.reflect.Field;
 import java.util.List;
@@ -50,7 +51,7 @@ class DiagramUpdateBufferTest {
         assertCounterMatchesActualSize(buffer, diagramId);
 
         // 마지막 drain 이후에도 카운터/리스트 일관성이 유지되는지 재확인
-        final var drained = buffer.drainAndMergeUpdates(diagramId);
+        final var drained = buffer.drainAndMergeUpdates(diagramId).merged();
         if (drained.length > 0) {
             YjsUpdateFormat.decode(drained);
         }
@@ -74,7 +75,7 @@ class DiagramUpdateBufferTest {
         final var restored = buffer.restoreUpdates(diagramId, mergedRestore, maxBufferBytes);
 
         assertThat(restored).isTrue();
-        final var drained = buffer.drainAndMergeUpdates(diagramId);
+        final var drained = buffer.drainAndMergeUpdates(diagramId).merged();
         final var decoded = YjsUpdateFormat.decode(drained);
         assertThat(decoded).hasSize(3);
         assertThat(decoded.get(0)).isEqualTo(existing);
@@ -125,7 +126,7 @@ class DiagramUpdateBufferTest {
         try {
             start.await();
             for (int i = 0; i < loops; i++) {
-                final var drained = buffer.drainAndMergeUpdates(diagramId);
+                final var drained = buffer.drainAndMergeUpdates(diagramId).merged();
                 if (drained.length > 0) {
                     YjsUpdateFormat.decode(drained);
                 }
@@ -151,7 +152,9 @@ class DiagramUpdateBufferTest {
         long actualSize = 0;
         synchronized (updates) {
             for (final var update : updates) {
-                actualSize += update.length;
+                if (!update.persisted()) {
+                    actualSize += update.bytes().length;
+                }
             }
         }
 
@@ -160,10 +163,10 @@ class DiagramUpdateBufferTest {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<Long, List<byte[]>> accumulatedUpdates(DiagramUpdateBuffer buffer) throws Exception {
+    private Map<Long, List<BufferedUpdate>> accumulatedUpdates(DiagramUpdateBuffer buffer) throws Exception {
         final Field field = DiagramUpdateBuffer.class.getDeclaredField("accumulatedUpdates");
         field.setAccessible(true);
-        return (Map<Long, List<byte[]>>) field.get(buffer);
+        return (Map<Long, List<BufferedUpdate>>) field.get(buffer);
     }
 
     @SuppressWarnings("unchecked")

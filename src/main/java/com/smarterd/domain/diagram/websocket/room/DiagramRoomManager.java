@@ -1,6 +1,7 @@
 package com.smarterd.domain.diagram.websocket.room;
 
 import com.smarterd.config.websocket.WebSocketProperties;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.model.JoinResult;
 import com.smarterd.domain.diagram.websocket.model.LeaveResult;
 import com.smarterd.domain.diagram.websocket.model.PresenceSnapshot;
@@ -134,12 +135,12 @@ public class DiagramRoomManager {
     }
 
     /** @param diagramId 다이어그램 ID @return 단독 접속이면 drain된 update, 아니면 null */
-    public byte[] drainIfAlone(Long diagramId) {
+    public DrainedUpdates drainIfAlone(Long diagramId) {
         return updateSupport.drainIfAlone(diagramId);
     }
 
     /** @param diagramId 다이어그램 ID @return drain된 병합 update */
-    public byte[] drainAndMergeUpdates(Long diagramId) {
+    public DrainedUpdates drainAndMergeUpdates(Long diagramId) {
         return updateSupport.drainAndMergeUpdates(diagramId);
     }
 
@@ -151,6 +152,11 @@ public class DiagramRoomManager {
     /** @param diagramId 다이어그램 ID @param mergedUpdates 병합 update @return 복원 성공 여부 */
     public boolean restoreUpdates(Long diagramId, byte[] mergedUpdates) {
         return updateSupport.restoreUpdates(diagramId, mergedUpdates);
+    }
+
+    /** @param diagramId 다이어그램 ID @param drained drain한 묶음(영속 표시 포함) @return 복원 성공 여부 */
+    public boolean restoreUpdates(Long diagramId, DrainedUpdates drained) {
+        return updateSupport.restoreUpdates(diagramId, drained);
     }
 
     /** @param diagramId 다이어그램 ID @param update 최신 update */

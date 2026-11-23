@@ -1,6 +1,7 @@
 package com.smarterd.domain.diagram.service;
 
 import com.smarterd.domain.diagram.repository.DiagramRepository;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import java.util.HashSet;
 import java.util.concurrent.atomic.AtomicLong;
@@ -73,15 +74,15 @@ final class DiagramSnapshotFlushSupport {
      */
     boolean flushSingleDiagram(Long id) {
         synchronized (roomManager.getFlushLock(id)) {
-            byte[] mergedUpdates = null;
+            DrainedUpdates drained = null;
             try {
-                mergedUpdates = roomManager.drainAndMergeUpdates(id);
-                if (mergedUpdates.length == 0) {
+                drained = roomManager.drainAndMergeUpdates(id);
+                if (drained.isEmpty()) {
                     return false;
                 }
-                return doFlushInTransaction(id, mergedUpdates);
+                return doFlushInTransaction(id, drained.merged());
             } catch (Exception e) {
-                handleSingleFlushFailure(id, mergedUpdates, e);
+                handleSingleFlushFailure(id, drained, e);
                 return false;
             }
         }
@@ -148,14 +149,14 @@ final class DiagramSnapshotFlushSupport {
      * 단일 flush 실패를 기록하고 drain된 update를 복원한다.
      *
      * @param id 다이어그램 ID
-     * @param mergedUpdates drain된 update
+     * @param drained drain된 묶음 (영속 표시 포함)
      * @param exception 발생 예외
      */
-    private void handleSingleFlushFailure(Long id, byte[] mergedUpdates, Exception exception) {
+    private void handleSingleFlushFailure(Long id, DrainedUpdates drained, Exception exception) {
         final var totalFailCount = addSnapshotFlushFailCount(1, "exception", id);
         log.error("주기적 스냅샷 저장 실패 (diagramId={})", id, exception);
         log.warn("snapshot_flush_fail_count={} reason=exception diagramId={}", totalFailCount, id);
-        final var restored = roomManager.restoreUpdates(id, mergedUpdates);
+        final var restored = roomManager.restoreUpdates(id, drained);
         if (!restored) {
             log.error("주기적 스냅샷 저장 실패 후 update 복원 실패 (diagramId={})", id);
         }

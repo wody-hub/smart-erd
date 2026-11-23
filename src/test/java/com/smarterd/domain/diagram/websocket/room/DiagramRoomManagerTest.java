@@ -36,7 +36,7 @@ class DiagramRoomManagerTest {
         roomManager.appendUpdate(diagramId, update2);
 
         // when
-        final var merged = roomManager.drainAndMergeUpdates(diagramId);
+        final var merged = roomManager.drainAndMergeUpdates(diagramId).merged();
 
         // then
         assertThat(merged).isNotEmpty();
@@ -47,7 +47,7 @@ class DiagramRoomManagerTest {
         assertThat(decoded.get(1)).isEqualTo(update2);
 
         // drain 후 다시 호출하면 빈 배열
-        final var secondDrain = roomManager.drainAndMergeUpdates(diagramId);
+        final var secondDrain = roomManager.drainAndMergeUpdates(diagramId).merged();
         assertThat(secondDrain).isEmpty();
     }
 
@@ -58,7 +58,7 @@ class DiagramRoomManagerTest {
         final var diagramId = 99L;
 
         // when
-        final var merged = roomManager.drainAndMergeUpdates(diagramId);
+        final var merged = roomManager.drainAndMergeUpdates(diagramId).merged();
 
         // then
         assertThat(merged).isEmpty();
@@ -75,15 +75,15 @@ class DiagramRoomManagerTest {
         roomManager.appendUpdate(diagramId, update2);
 
         // drain으로 추출
-        final var drained = roomManager.drainAndMergeUpdates(diagramId);
+        final var drained = roomManager.drainAndMergeUpdates(diagramId).merged();
         assertThat(drained).isNotEmpty();
-        assertThat(roomManager.drainAndMergeUpdates(diagramId)).isEmpty();
+        assertThat(roomManager.drainAndMergeUpdates(diagramId).merged()).isEmpty();
 
         // when - 복원
         roomManager.restoreUpdates(diagramId, drained);
 
         // then - 다시 drain 가능
-        final var restored = roomManager.drainAndMergeUpdates(diagramId);
+        final var restored = roomManager.drainAndMergeUpdates(diagramId).merged();
         assertThat(restored).isNotEmpty();
         final var decoded = YjsUpdateFormat.decode(restored);
         assertThat(decoded).hasSize(2);
@@ -98,10 +98,10 @@ class DiagramRoomManagerTest {
         final var diagramId = 1L;
 
         // when & then
-        roomManager.restoreUpdates(diagramId, null);
+        roomManager.restoreUpdates(diagramId, (byte[]) null);
         roomManager.restoreUpdates(diagramId, new byte[0]);
 
-        assertThat(roomManager.drainAndMergeUpdates(diagramId)).isEmpty();
+        assertThat(roomManager.drainAndMergeUpdates(diagramId).merged()).isEmpty();
     }
 
     @Test

@@ -261,7 +261,7 @@ class DiagramHandoffSnapshotResponderTest {
         try (final var executor = Executors.newFixedThreadPool(2)) {
             final var flushing = executor.submit(() -> {
                 synchronized (manager.getFlushLock(1L)) {
-                    final var updates = manager.drainAndMergeUpdates(1L);
+                    final var updates = manager.drainAndMergeUpdates(1L).merged();
                     drained.countDown();
                     assertThat(commit.await(5, TimeUnit.SECONDS)).isTrue();
                     committed.set(updates);

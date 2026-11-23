@@ -158,7 +158,7 @@ final class DiagramRoomLeaveSupport {
     ) {
         sessionRegistry.removeRoomIfSame(diagramId, sessions);
         presenceManager.removeRoom(diagramId);
-        final var drained = updateBuffer.drainAndMergeUpdates(diagramId);
+        final var drained = updateBuffer.drainAndMergeUpdates(diagramId).merged();
         updateBuffer.removeDiagram(diagramId);
         return new LeaveResult(
             true,

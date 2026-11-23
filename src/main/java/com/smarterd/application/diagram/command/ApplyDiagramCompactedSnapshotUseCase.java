@@ -1,6 +1,7 @@
 package com.smarterd.application.diagram.command;
 
 import com.smarterd.domain.diagram.service.DiagramSnapshotService;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,7 +55,7 @@ public class ApplyDiagramCompactedSnapshotUseCase {
         }
     }
 
-    private void restoreDrainedUpdates(Long diagramId, byte[] mergedUpdates, String failureMessage) {
+    private void restoreDrainedUpdates(Long diagramId, DrainedUpdates mergedUpdates, String failureMessage) {
         final var restored = roomManager.restoreUpdates(diagramId, mergedUpdates);
         if (!restored) {
             log.error("{} (diagramId={})", failureMessage, diagramId);

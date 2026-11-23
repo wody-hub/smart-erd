@@ -41,10 +41,12 @@ class DiagramSnapshotClientStateRaceTest {
     private final AtomicReference<byte[]> stored = new AtomicReference<>();
     private DiagramRoomManager roomManager;
     private DiagramSnapshotService service;
+    private DiagramRepository repositoryMock;
 
     @BeforeEach
     void setUp() {
         final var repository = mock(DiagramRepository.class);
+        repositoryMock = repository;
         when(repository.findContentRevisionForUpdate(DIAGRAM_ID)).thenReturn(5L);
         when(repository.findYdocSnapshotById(DIAGRAM_ID)).thenAnswer((invocation) -> Optional.ofNullable(stored.get()));
         when(repository.updateYdocSnapshotAndRevisionById(eq(DIAGRAM_ID), any(), anyLong())).thenAnswer(
@@ -213,5 +215,78 @@ class DiagramSnapshotClientStateRaceTest {
         roomManager.drainAndMergeUpdates(DIAGRAM_ID);
         assertThat(roomManager.appendUpdate(DIAGRAM_ID, new byte[10_485_760])).isTrue();
         assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).isFalse();
+    }
+
+    @Test
+    @DisplayName(
+        "리뷰 25(1): flush 전 서로 덮지 못하는 REST 전체 저장 3건(각 5,300,043B) 뒤에도 다음 26B 편집은 수락된다"
+    )
+    void threeConsecutiveRestSavesBeforeFlush_doNotCountTowardCap() {
+        for (var i = 1; i <= 3; i++) {
+            final var state = new byte[5_300_043];
+            state[0] = (byte) i;
+            assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", state, false)).isTrue();
+        }
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).hasSize(3);
+
+        final var nextEdit = new byte[26];
+        nextEdit[0] = 9;
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit))
+            .as("영속 완료 전체 상태들은 상한에 세지 않는다")
+            .isTrue();
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID)))
+            .hasSize(4)
+            .last()
+            .isEqualTo(nextEdit);
+    }
+
+    @Test
+    @DisplayName("리뷰 25(2): flush 실패 후 복원해도 영속 표시가 유지되어 리뷰 24의 21B 편집이 다시 거부되지 않는다")
+    void restoreAfterFlushFailure_keepsPersistedMarks() {
+        final var fullState = new byte[10_465_779];
+        fullState[0] = 7;
+        final var uncovered = new byte[32_786];
+        uncovered[0] = 8;
+        roomManager.appendUpdate(DIAGRAM_ID, uncovered);
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
+
+        // flush 1회 실패(행 잠금 조회 예외) → drain한 묶음이 표시째 복원된다
+        when(repositoryMock.findContentRevisionForUpdate(DIAGRAM_ID))
+            .thenThrow(new IllegalStateException("db down"))
+            .thenReturn(5L);
+        assertThat(service.flushDiagramSnapshotNow(DIAGRAM_ID)).isFalse();
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            fullState,
+            uncovered
+        );
+
+        final var nextEdit = new byte[21];
+        nextEdit[0] = 9;
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).as("복원된 전체 상태도 상한에 세지 않는다").isTrue();
+
+        // 압축 경로와 같은 drain/restore API로도 표시가 유지된다
+        final var drained = roomManager.drainAndMergeUpdates(DIAGRAM_ID);
+        assertThat(drained.items().getFirst().persisted()).isTrue();
+        assertThat(roomManager.restoreUpdates(DIAGRAM_ID, drained)).isTrue();
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, new byte[10_485_760 - 32_786 - 21])).isTrue();
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, new byte[1])).isFalse();
+    }
+
+    @Test
+    @DisplayName("리뷰 25(3): flush가 성공하면 영속 전체 상태는 DB에 다시 쓰이고 방에는 아무 참조도 남지 않는다")
+    void successfulFlush_leavesNoBufferedFullState() {
+        final var fullState = new byte[1_000];
+        fullState[0] = 7;
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
+
+        assertThat(service.flushDiagramSnapshotNow(DIAGRAM_ID)).isTrue();
+
+        assertThat(roomManager.hasUpdates(DIAGRAM_ID)).isFalse();
+        assertThat(roomManager.getAllDiagramIdsWithUpdates()).doesNotContain(DIAGRAM_ID);
+        assertThat(roomManager.peekMergedUpdates(DIAGRAM_ID)).isEmpty();
+        // DB: 저장분 + flush가 다시 쓴 복사본(멱등). 다음 REST 저장의 중복 제거로 1개가 된다.
+        assertThat(storedFrames()).containsExactly(SEED, fullState, fullState);
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
+        assertThat(storedFrames()).containsExactly(SEED, fullState);
     }
 }

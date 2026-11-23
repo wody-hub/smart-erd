@@ -105,7 +105,7 @@ class DiagramWebSocketFlowIntegrationTest {
         assertThat(s1.inbox()).isEmpty();
 
         // then - append
-        final var drained = fixture.roomManager().drainAndMergeUpdates(diagramId);
+        final var drained = fixture.roomManager().drainAndMergeUpdates(diagramId).merged();
         final var decoded = YjsUpdateFormat.decode(drained);
         assertThat(decoded).hasSize(1);
         assertThat(decoded.get(0)).isEqualTo(new byte[] { 0x11, 0x22 });
