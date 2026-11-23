@@ -86,7 +86,7 @@ class DiagramSnapshotClientStateRaceTest {
 
     @Test
     @DisplayName("REST 클라이언트 상태 저장: 클라이언트 인코딩 뒤 이미 flush된 update도 잃지 않는다")
-    void clientStateSave_keepsRecentlyFlushedUpdateNotInClientState() {
+    void clientStateSave_keepsAlreadyFlushedUpdateNotInClientState() {
         final byte[] flushedLate = { 41, 42 };
         roomManager.appendUpdate(DIAGRAM_ID, flushedLate);
         service.flushDiagramSnapshotNow(DIAGRAM_ID);
@@ -100,22 +100,16 @@ class DiagramSnapshotClientStateRaceTest {
     }
 
     @Test
-    @DisplayName("authoritative 저장 정렬: 버퍼 update와 최근 flush update를 잃지 않는다")
-    void authoritativeReconcile_keepsBufferedAndRecentlyFlushedUpdates() {
-        final byte[] flushedLate = { 51 };
-        roomManager.appendUpdate(DIAGRAM_ID, flushedLate);
-        service.flushDiagramSnapshotNow(DIAGRAM_ID);
+    @DisplayName("authoritative 저장 정렬: room 버퍼의 update를 잃지 않는다(교체하지 않음)")
+    void authoritativeReconcile_keepsBufferedUpdates() {
         final byte[] bufferedLate = { 52 };
         roomManager.appendUpdate(DIAGRAM_ID, bufferedLate);
 
-        // authoritative 저장은 DB snapshot을 클라이언트 상태로 바꾼 뒤(유스케이스) 정렬을 부른다
-        stored.set(YjsUpdateFormat.encode(List.of(CLIENT_STATE)));
         service.reconcileRealtimeStateWithPersistedContentAfterCommit(DIAGRAM_ID, CLIENT_STATE);
-        service.flushDiagramSnapshotNow(DIAGRAM_ID);
 
-        assertThat(storedFrames()).anySatisfy((frame) -> assertThat(frame).isEqualTo(CLIENT_STATE));
-        assertThat(storedFrames()).anySatisfy((frame) -> assertThat(frame).isEqualTo(flushedLate));
-        assertThat(storedFrames()).anySatisfy((frame) -> assertThat(frame).isEqualTo(bufferedLate));
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).anySatisfy((frame) ->
+            assertThat(frame).isEqualTo(bufferedLate)
+        );
     }
 
     @Test

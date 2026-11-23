@@ -55,8 +55,6 @@ final class DiagramSnapshotPersistenceSupport {
             return;
         }
         cacheSupport.cacheSnapshot(diagramId, combined);
-        final var savedUpdates = mergedUpdates.clone();
-        DiagramAfterCommit.run(() -> cacheSupport.recordFlushedUpdates(diagramId, savedUpdates));
         log.info(
             "Y.Doc 스냅샷 저장 완료: diagramId={}, size={}bytes, snapshotRevision={}",
             diagramId,
@@ -66,7 +64,7 @@ final class DiagramSnapshotPersistenceSupport {
     }
 
     /**
-     * 클라이언트가 보낸 전체 상태로 persisted snapshot을 즉시 교체한다.
+     * 클라이언트가 보낸 전체 상태를 persisted snapshot 뒤에 즉시 추가한다 (기존 영속 프레임은 대체하지 않는다).
      *
      * @param diagramId 다이어그램 ID
      * @param expectedContentRevision 기대 contentRevision
@@ -92,11 +90,19 @@ final class DiagramSnapshotPersistenceSupport {
         if (!String.valueOf(contentRevision).equals(expectedContentRevision)) {
             throw new ConflictException(MessageCode.ERROR_BUSINESS_DIAGRAM_SNAPSHOT_STALE.code());
         }
-        if (persistOnlyIfMissing && diagramRepository.findYdocSnapshotById(diagramId).orElse(new byte[0]).length > 0) {
+        final var existingSnapshot = diagramRepository.findYdocSnapshotById(diagramId).orElse(new byte[0]);
+        if (persistOnlyIfMissing && existingSnapshot.length > 0) {
             return false;
         }
 
-        final var snapshot = encodingSupport.encodeSingleUpdate(fullStateUpdate);
+        // 클라이언트 전체 상태는 기존 영속 데이터를 대체하지 않고 뒤에 추가만 한다. 클라이언트가 상태를 인코딩한 뒤
+        // 서버가 받아 영속한 다른 클라이언트의 update가 있을 수 있다(대체하면 사라져 이후 update가 미해결 참조가 된다 —
+        // QA r23). Yjs update는 중복 적용해도 안전하다. 행 잠금(findContentRevisionForUpdate) 아래 같은 트랜잭션에서 읽고 쓴다.
+        final var snapshot = encodingSupport.combineSnapshotAndUpdates(
+            diagramId,
+            existingSnapshot,
+            encodingSupport.encodeSingleUpdate(fullStateUpdate)
+        );
         final var updated = diagramRepository.updateYdocSnapshotAndRevisionById(diagramId, snapshot, contentRevision);
         if (updated == 0) {
             log.warn("클라이언트 snapshot 저장 실패: UPDATE 실패 (id={})", diagramId);
@@ -109,13 +115,10 @@ final class DiagramSnapshotPersistenceSupport {
         // DB·캐시에 기록했다면, 클라이언트 상태만으로 캐시를 덮어쓰면 캐시가 DB보다 과거로 돌아간다.
         // 비우면 다음 조회가 커밋된 DB를 읽는다.
         // room 버퍼는 교체하지 않는다: 클라이언트가 상태를 인코딩한 뒤 서버가 받은 다른 클라이언트의 update가
-        // 버퍼에 있을 수 있다(교체하면 사라져 이후 update가 미해결 참조가 된다 — QA r23). 클라이언트 상태는 DB에
-        // 들어갔으므로 버퍼는 그대로 두고, 같은 이유로 최근 flush한 update도 버퍼에 되돌려 다음 flush가 다시
-        // 이어 붙이게 한다(중복 적용 안전). 모두 flush와 같은 락 아래에서 수행한다.
+        // 버퍼에 있을 수 있다. 버퍼는 다음 flush가 DB 뒤에 이어 붙인다(중복 적용 안전). flush와 같은 락 아래에서 수행한다.
         DiagramAfterCommit.run(() -> {
             synchronized (roomManager.getFlushLock(diagramId)) {
                 cacheSupport.removeSnapshot(diagramId);
-                restoreRecentlyFlushed(diagramId);
             }
         });
         log.info(
@@ -125,17 +128,5 @@ final class DiagramSnapshotPersistenceSupport {
             contentRevision
         );
         return true;
-    }
-
-    /**
-     * 최근 flush한 update를 room 버퍼에 되돌린다 (클라이언트 상태에 없을 수 있는 update를 다음 flush가 다시 기록한다).
-     *
-     * @param diagramId 다이어그램 ID
-     */
-    private void restoreRecentlyFlushed(Long diagramId) {
-        final var recent = cacheSupport.takeRecentlyFlushedUpdates(diagramId);
-        if (recent != null && recent.length > 0 && !roomManager.restoreUpdates(diagramId, recent)) {
-            log.error("최근 flush update 복원 실패 (diagramId={})", diagramId);
-        }
     }
 }

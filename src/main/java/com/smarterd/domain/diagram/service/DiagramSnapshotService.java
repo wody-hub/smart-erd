@@ -165,7 +165,7 @@ public class DiagramSnapshotService implements SmartLifecycle {
     }
 
     /**
-     * 클라이언트가 보낸 현재 Y.Doc 전체 상태로 persisted snapshot을 즉시 교체한다.
+     * 클라이언트가 보낸 현재 Y.Doc 전체 상태를 persisted snapshot 뒤에 즉시 추가한다(대체하지 않는다).
      *
      * <p>코드 모드의 shared draft가 페이지 이탈 직전에도 세션 간 복원될 수 있도록
      * keepalive 요청에서 사용한다.</p>
