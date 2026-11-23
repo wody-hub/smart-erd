@@ -277,7 +277,8 @@ for (const negotiated of [undefined, 1, 2, 3, 4]) {
     if (negotiated !== undefined)
       socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, negotiated]));
     socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP2, 0, 0]));
-    const handoffOnly = negotiated === 3 || negotiated === 4;
+    // capability 없는 구 서버에 기본 요청(4)을 보내면 handoff 없이는 준비되지 않는다(명시 v1/v2만 기존 규칙).
+    const handoffOnly = negotiated === undefined || negotiated === 3 || negotiated === 4;
     assert.equal(provider.isSynced(), !handoffOnly);
     if (handoffOnly) {
       assert.equal(hydratedBaseline, null);
@@ -288,13 +289,24 @@ for (const negotiated of [undefined, 1, 2, 3, 4]) {
         socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.SNAPSHOT_REQUEST_V2).length,
         4,
       );
+      if (negotiated === undefined) {
+        // capability가 끝내 오지 않으면 handoff가 와도 문서 송신은 열지 않는다(협상 미확정).
+        doc.getMap('tables').set('local', 'edit');
+        assert.equal(socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.YJS_UPDATE).length, 0);
+      }
       const remote = new Y.Doc();
       remote.getMap('tables').set('server', 'hydrated');
       const update = Y.encodeStateAsUpdate(remote);
       socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...update]));
-      assert.equal(doc.getMap('tables').get('server'), 'hydrated');
-      assert.equal(provider.isSynced(), true);
-      assert.ok(hydratedBaseline);
+      assert.equal(doc.getMap('tables').get('server'), 'hydrated', '읽기용 문서 적용은 계속한다');
+      if (negotiated === undefined) {
+        // capability가 없으면 협상이 확정되지 않은 것이므로 handoff로도 ready를 열지 않는다.
+        assert.equal(provider.isSynced(), false);
+        assert.equal(hydratedBaseline, null);
+      } else {
+        assert.equal(provider.isSynced(), true);
+        assert.ok(hydratedBaseline);
+      }
       remote.destroy();
     }
     provider.destroy();
@@ -359,6 +371,7 @@ test('요청 4를 서버가 1로 강등하면 peer STEP2도 서버 snapshot도 �
   socket.onopen();
   socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 1]));
   assert.equal(issues.at(-1), 'server-protocol-unsupported', '강등은 사용자에게 보이는 연결 문제다');
+  assert.equal(socket.readyState, 3, '강등은 종결이라 소켓을 닫는다');
   socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP2, 0, 0]));
   assert.equal(provider.isSynced(), false, '강등된 연결의 peer STEP2는 편집을 열지 않는다');
   const remote = new Y.Doc();
@@ -366,9 +379,135 @@ test('요청 4를 서버가 1로 강등하면 peer STEP2도 서버 snapshot도 �
   socket.receive(
     new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(remote)]),
   );
-  assert.equal(doc.getMap('tables').get('server'), 'hydrated', '읽기용 문서 적용은 계속한다');
   assert.equal(provider.isSynced(), false, '강등된 연결의 서버 snapshot도 편집을 열지 않는다');
   remote.destroy();
+  provider.destroy();
+  doc.destroy();
+});
+
+test('Astra ⑤ 규칙: 요청 4 세션은 capability 확정 전 문서 송신(0x03)을 대기시키고 확정 후 보낸다', async () => {
+  const doc = new Y.Doc();
+  const clock = testClock();
+  class Socket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    static current: Socket;
+    readyState = 0;
+    sent: Uint8Array[] = [];
+    onopen = () => {};
+    onmessage = (_event: { data: ArrayBuffer }) => {};
+    constructor() {
+      Socket.current = this;
+    }
+    send(bytes: Uint8Array) {
+      this.sent.push(bytes);
+    }
+    close() {
+      this.readyState = 3;
+    }
+    receive(bytes: Uint8Array) {
+      this.onmessage({ data: bytes.buffer as ArrayBuffer });
+    }
+  }
+  const h = sourceHookHarness(
+    'src/collaboration/YjsProvider.ts',
+    {
+      yjs: Y,
+      'collaboration-protocol': { ...protocolConstants, collaborationProtocolGate: new ClientProtocolGate(), isProtocolTooOldError },
+      ws,
+      platform: { getWsBaseUrl: () => 'ws://local' },
+    },
+    { WebSocket: Socket, TextEncoder, ArrayBuffer, ...clock.globals },
+  );
+  const Provider = h.exports.YjsProvider as new (...args: unknown[]) => { connect: () => void; destroy: () => void };
+  const provider = new Provider(doc, { diagramId: 'd', getTicket: async () => ({ ticket: '' }) });
+  provider.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const socket = Socket.current;
+  socket.readyState = 1;
+  socket.onopen();
+  const updates = () => socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.YJS_UPDATE).length;
+  const step2 = () => socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.SYNC_STEP2).length;
+  doc.getMap('tables').set('before', 'capability');
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP1, ...Y.encodeStateVector(new Y.Doc())]));
+  assert.equal(updates(), 0, '협상 전 로컬 변경은 송신하지 않는다');
+  assert.equal(step2(), 0, '협상 전 peer STEP1에 응답하지 않는다');
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+  assert.equal(updates(), 1, '협상 확정 후 대기 변경을 보낸다');
+  const remote = new Y.Doc();
+  Y.applyUpdate(remote, socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.YJS_UPDATE)[0].subarray(1));
+  assert.equal(remote.getMap('tables').get('before'), 'capability');
+  remote.destroy();
+  provider.destroy();
+  doc.destroy();
+});
+
+test('Astra ⑤ 규칙: 4→1 강등은 종결 — 소켓을 닫고 이후 0x02/0x03을 보내지 않으며 자동 재연결하지 않는다', async () => {
+  const doc = new Y.Doc();
+  const clock = testClock();
+  const sockets: Socket[] = [];
+  class Socket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    sent: Uint8Array[] = [];
+    closed = false;
+    onopen = () => {};
+    onclose = (_event: unknown) => {};
+    onmessage = (_event: { data: ArrayBuffer }) => {};
+    constructor() {
+      sockets.push(this);
+    }
+    send(bytes: Uint8Array) {
+      this.sent.push(bytes);
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+      this.onclose({ code: 1000, reason: '' });
+    }
+    receive(bytes: Uint8Array) {
+      this.onmessage({ data: bytes.buffer as ArrayBuffer });
+    }
+  }
+  const h = sourceHookHarness(
+    'src/collaboration/YjsProvider.ts',
+    {
+      yjs: Y,
+      'collaboration-protocol': { ...protocolConstants, collaborationProtocolGate: new ClientProtocolGate(), isProtocolTooOldError },
+      ws,
+      platform: { getWsBaseUrl: () => 'ws://local' },
+    },
+    { WebSocket: Socket, TextEncoder, ArrayBuffer, ...clock.globals },
+  );
+  const Provider = h.exports.YjsProvider as new (...args: unknown[]) => {
+    connect: () => void;
+    destroy: () => void;
+    isSynced: () => boolean;
+    onConnectionStatusChange: ((status: string) => void) | null;
+    onConnectionIssueDetected: ((issue: string | null) => void) | null;
+  };
+  const provider = new Provider(doc, { diagramId: 'd', getTicket: async () => ({ ticket: '' }) });
+  const statuses: string[] = [];
+  const issues: (string | null)[] = [];
+  provider.onConnectionStatusChange = (status) => statuses.push(status);
+  provider.onConnectionIssueDetected = (issue) => issues.push(issue);
+  provider.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const socket = sockets[0];
+  socket.readyState = 1;
+  socket.onopen();
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 1]));
+  assert.equal(socket.closed, true, '강등된 연결은 닫는다');
+  assert.equal(statuses.at(-1), 'disconnected');
+  assert.equal(issues.at(-1), 'server-protocol-unsupported');
+  doc.getMap('tables').set('after', 'downgrade');
+  assert.equal(socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.YJS_UPDATE).length, 0);
+  assert.equal(socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.SYNC_STEP2).length, 0);
+  clock.advance(120_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 1, '강등은 자동 재연결 대상이 아니다');
+  assert.equal(provider.isSynced(), false);
   provider.destroy();
   doc.destroy();
 });

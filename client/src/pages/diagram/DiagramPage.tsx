@@ -1,9 +1,17 @@
 import DiagramLiveProjectionSlot from '@/components/erd/DiagramLiveProjectionSlot';
 import { resolveErdUnifiedEditRollout } from '@/lib/erd-unified-edit-rollout';
 import { useDiagramRejectedCommandToast } from '@/collaboration/channel/diagram/use-diagram-command-feedback';
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQueryClient, useQuery } from '@tanstack/react-query';
 import { collaborationProtocolGate } from '@/lib/collaboration-protocol';
 import { ReactFlowProvider } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +42,7 @@ import { Button } from '@/components/ui/button';
 import { isTextInputLikeTarget } from '@/constants/canvas-history';
 import { KEYBINDINGS } from '@/constants/keybindings';
 import { queryKeys } from '@/constants/query-keys';
+import type { DictionarySnapshotState } from '@/types/dictionary';
 import { ROUTES } from '@/constants/routes';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useRecentProjectContext } from '@/hooks/useRecentProjectContext';
@@ -113,6 +122,16 @@ export default function DiagramPage() {
     () => createDiagramWorkModeCapabilities(workMode),
     [workMode],
   );
+  const queryClient = useQueryClient();
+  /** 정의서 409 재시도용 사전 세트 ID (런타임 상태가 정해진 뒤 채운다) */
+  const dictionarySetIdRef = useRef<string | undefined>(undefined);
+  const refreshDictionaryVersion = useCallback(async () => {
+    const setId = dictionarySetIdRef.current;
+    if (!teamId || !setId) return null;
+    const key = queryKeys.dictionary.snapshot(teamId, setId);
+    await queryClient.refetchQueries({ queryKey: key });
+    return queryClient.getQueryData<DictionarySnapshotState>(key)?.snapshot.version ?? null;
+  }, [queryClient, teamId]);
   const {
     columnDefinitionExporting,
     handleExportColumnDefinition,
@@ -126,7 +145,7 @@ export default function DiagramPage() {
     setValidationOpen,
     tableDefinitionExporting,
     validationOpen,
-  } = useDiagramPageControls({ diagramId, projectId, t, teamId });
+  } = useDiagramPageControls({ diagramId, projectId, t, teamId, refreshDictionaryVersion });
   const {
     sidebarWidth,
     isSidebarResizing,
@@ -255,6 +274,7 @@ export default function DiagramPage() {
     canEdit,
     documentCommandReady: documentMutationSession?.ready ?? false,
     collaborationSetupErrorKind,
+    connectionIssue,
     diagram,
     diagramId,
     groups,
@@ -274,6 +294,7 @@ export default function DiagramPage() {
     workMode,
     writePreviewPositionOverrides,
   });
+  dictionarySetIdRef.current = dictionaryContextSetId;
 
   /** 코드 이동 컨텍스트 값 (참조 안정화: 값이 같으면 모든 TableNode의 리렌더링을 막는다) */
   const codeNavigationValue = useMemo(

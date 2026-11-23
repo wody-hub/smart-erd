@@ -234,6 +234,11 @@ export class YjsProvider {
         }
         return;
       }
+      if (!this.canSendDocument()) {
+        // 협상 확정 전(또는 강등)에는 문서를 보내지 않는다. 확정되면 전체 상태를 한 번에 보낸다.
+        this.hasPendingLocalStatePush = true;
+        return;
+      }
       const outboundUpdate =
         origin === DRAG_TRANSACTION_ORIGIN ? Y.encodeStateAsUpdate(this.doc) : update;
       this.sendMessage(WS_MSG_TYPE.YJS_UPDATE, outboundUpdate);
@@ -504,13 +509,17 @@ export class YjsProvider {
             negotiatedVersion: payload[0],
           });
           if (this.protocolDowngraded) {
-            this.onConnectionIssueDetected?.(SERVER_PROTOCOL_UNSUPPORTED);
+            this.blockForServerProtocol();
+            return;
           }
+          // 협상이 확정됐으니 대기 중인 로컬 변경을 보낸다.
+          this.flushPendingLocalState();
         }
         break;
       }
       case WS_MSG_TYPE.SYNC_STEP1: {
-        // 상대방의 state vector 수신 -> diff를 SYNC_STEP2로 응답
+        // 상대방의 state vector 수신 -> diff를 SYNC_STEP2로 응답 (협상 확정 전에는 응답하지 않는다)
+        if (!this.canSendDocument()) break;
         const stateVector = payload;
         const diff = Y.encodeStateAsUpdate(this.doc, stateVector);
         this.sendMessage(WS_MSG_TYPE.SYNC_STEP2, diff);
@@ -539,13 +548,12 @@ export class YjsProvider {
           this.reconnectAfterError();
           return;
         }
-        // 새 서버는 peer relay 전에 capability를 보낸다. 수락된 v3 이상에서는 서버 handoff만
-        // 준비 상태를 열며, capability가 없는 구 서버 또는 명시적 v1/v2는 기존 규칙을 쓴다.
-        // 요청(3 이상)을 강등한 연결은 peer STEP2로도 열지 않는다.
+        // 명시적 v1/v2 요청만 peer STEP2로 준비 상태를 연다. handoff 버전(3 이상)을 요청한 세션은
+        // 서버 capability로 협상이 확정되고 서버 handoff가 와야 열린다(capability 없는 구 서버 포함).
         if (
           messageType === WS_MSG_TYPE.SYNC_STEP2 &&
-          (this.negotiatedProtocolVersion ?? 1) < MIN_HANDOFF_PROTOCOL_VERSION &&
-          !this.protocolDowngraded
+          this.requestedProtocolVersion() < MIN_HANDOFF_PROTOCOL_VERSION &&
+          (this.negotiatedProtocolVersion ?? 1) < MIN_HANDOFF_PROTOCOL_VERSION
         ) {
           this.emitSyncState(true);
           this.clearSyncRetryTimer();
@@ -1029,14 +1037,43 @@ export class YjsProvider {
   }
 
   /**
-   * 서버 handoff(snapshot 응답)로 편집·저장 게이트를 연다. 강등된 연결은 문서만 읽고 게이트는 닫아 둔다.
+   * 서버 handoff(snapshot 응답)로 편집·저장 게이트를 연다. 협상이 확정되지 않았거나 강등된 연결은
+   * 문서만 읽고 게이트는 닫아 둔다(요청 3 이상은 capability가 와야 확정).
    */
   private openSyncFromServerHandoff(): void {
-    if (this.protocolDowngraded) {
+    if (!this.canSendDocument()) {
       return;
     }
     this.emitSyncState(true);
     this.clearSyncRetryTimer();
+  }
+
+  /**
+   * 이 연결에서 문서 프레임(0x02 peer 응답, 0x03 로컬 변경)을 보내도 되는지.
+   * 요청 3 미만(명시적 v1/v2)은 기존 규칙, 그 이상은 서버 capability로 협상이 확정되고 강등이 아닐 때만.
+   *
+   * @returns 송신 가능 여부
+   */
+  private canSendDocument(): boolean {
+    if (this.requestedProtocolVersion() < MIN_HANDOFF_PROTOCOL_VERSION) return true;
+    return this.negotiatedProtocolVersion !== null && !this.protocolDowngraded;
+  }
+
+  /**
+   * 서버가 요청 버전을 handoff 미만으로 강등했다. 종결 상태다: 소켓을 닫고 자동 재연결하지 않으며
+   * 사용자가 "다시 연결"을 눌러 새 provider로만 다시 시도한다.
+   */
+  private blockForServerProtocol(): void {
+    this.intentionalClose = true;
+    this.clearReconnectTimer();
+    this.clearPresenceBootstrapTimer();
+    this.clearSyncRetryTimer();
+    const socket = this.ws;
+    this.ws = null;
+    socket?.close();
+    this.emitSyncState(false);
+    this.emitConnectionStatus('disconnected');
+    this.onConnectionIssueDetected?.(SERVER_PROTOCOL_UNSUPPORTED);
   }
 
   /**

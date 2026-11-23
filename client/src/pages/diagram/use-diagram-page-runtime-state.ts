@@ -58,6 +58,8 @@ type UseDiagramPageRuntimeStateParams = {
   canEdit: boolean;
   documentCommandReady: boolean;
   collaborationSetupErrorKind: string | null;
+  /** 사용자에게 보이는 연결 문제 (강등 등 — 헤더 문구를 잠금 상태와 맞춘다) */
+  connectionIssue?: string | null;
   diagram: DiagramSummary | undefined;
   diagramId: string | undefined;
   groups: GroupSummary[];
@@ -114,6 +116,7 @@ export function useDiagramPageRuntimeState({
   canEdit,
   documentCommandReady,
   collaborationSetupErrorKind,
+  connectionIssue = null,
   diagram,
   diagramId,
   groups,
@@ -243,9 +246,11 @@ export function useDiagramPageRuntimeState({
   ]);
 
   const previewReadOnlyMessage =
-    isPreviewMode || (canEdit && !documentCommandReady)
-      ? t('diagram.previewSync.headerReadonly')
-      : undefined;
+    connectionIssue === 'server-protocol-unsupported'
+      ? t('diagram.previewSync.headerLockedProtocol')
+      : isPreviewMode || (canEdit && !documentCommandReady)
+        ? t('diagram.previewSync.headerReadonly')
+        : undefined;
   const canOpenDictionaryContext =
     !!dictionaryContextSetId && workModeRuntimeState.canOpenDictionaryManagement;
 

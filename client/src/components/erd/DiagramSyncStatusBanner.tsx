@@ -76,7 +76,11 @@ export default function DiagramSyncStatusBanner({
           </div>
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold">
-              <span>{t('diagram.previewSync.banner.title')}</span>
+              <span>
+                {connectionIssue === 'server-protocol-unsupported'
+                  ? t('diagram.previewSync.banner.titleIssue.server-protocol-unsupported')
+                  : t('diagram.previewSync.banner.title')}
+              </span>
               <span className="rounded-full border border-brand-warm/30 bg-card/80 px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.14em] text-brand-warm">
                 {t(`collaboration.status.${connectionStatus}`)}
               </span>
