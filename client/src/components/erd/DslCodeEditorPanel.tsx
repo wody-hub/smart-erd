@@ -297,6 +297,10 @@ export default function DslCodeEditorPanel({
   const generatedFallbackTextRef = useRef<string | null>(null);
   /** 마지막으로 공유 초안에 쓴 원문·필드 키 (같으면 쓰지 않는다 — 사전 변경만으로는 초안 쓰기 0) */
   const lastSharedDraftWriteKeyRef = useRef<string | null>(null);
+  /** 마지막으로 공유 초안 원문에 반영(또는 복원)한 사용자 입력 키 — 원문 재기록도 사용자 입력에만 연결한다(C2) */
+  const lastSharedDraftTextKeyRef = useRef<string | null>(null);
+  /** 마지막으로 승격을 판정한 레거시 원문 키 — 사전 등록만으로 같은 원문을 다시 승격하지 않는다(C2) */
+  const lastLegacyPromotionKeyRef = useRef<string | null>(null);
   const draftHydrationSourceRef = useRef<'shared' | 'local' | 'generated' | null>(null);
   const userStartedLocalEditRef = useRef(false);
   const finalizeRequestedRef = useRef(false);
@@ -1703,6 +1707,7 @@ export default function DslCodeEditorPanel({
         positions: migratedLegacySharedDraft?.positions ?? {},
         confirmedBlank: confirmedBlankDraftRef.current,
       });
+      lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1732,6 +1737,7 @@ export default function DslCodeEditorPanel({
           confirmedBlank: confirmedBlankDraftRef.current,
         },
       );
+      lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
       syncCodeChange(sharedSchemaDraftBootstrapText);
     } else if (storedDraft != null) {
       draftBaselineRevisionRef.current = storedDraft.baselineRevision ?? currentBaselineRevision;
@@ -1844,14 +1850,27 @@ export default function DslCodeEditorPanel({
       legacySharedDraft,
       dictionary,
     );
-    if (!migratedSnapshot) {
-      return;
-    }
+    // C2: 같은 레거시 원문의 승격 판정은 한 번이다. 파싱 오류로 막혔던 원문이 사전 등록으로 풀려도
+    // 다시 승격(구조 쓰기 + 원문 지우기)하지 않는다 — 원문이 바뀌면(사용자 입력) 새로 판정한다.
+    const gate = decideSharedDraftWrite({
+      inputKey: buildSharedDraftInputKey(legacySharedDraft.text, {
+        baselineRevision: legacySharedDraft.baselineRevision,
+        positions: {},
+        confirmedBlank: legacySharedDraft.isConfirmedBlank,
+      }),
+      lastConsumedInputKey: lastLegacyPromotionKeyRef.current,
+      parsePending: false,
+      snapshotReady: migratedSnapshot != null,
+    });
+    lastLegacyPromotionKeyRef.current = gate.consumedInputKey;
 
     const shouldPromoteLegacyDraft =
       !hasSharedSchemaDraftContent(currentSharedSchemaDraft) ||
       isLegacyCodeModeSharedDraftNewer(legacySharedDraft, currentSharedSchemaDraft);
     if (!shouldPromoteLegacyDraft) {
+      return;
+    }
+    if (gate.decision !== 'write' || !migratedSnapshot) {
       return;
     }
 
@@ -1975,6 +1994,16 @@ export default function DslCodeEditorPanel({
     setRequiresApplyBeforeFinalize(true);
     setRequiresPublishedSave(true);
     onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
+    // 공유 초안 복원은 사용자 입력이 아니다(C2): 원문·구조 쓰기 예약을 모두 소모한다.
+    lastSharedDraftWriteKeyRef.current = buildSharedDraftInputKey(
+      codeModeSharedDraftBootstrap.text,
+      {
+        baselineRevision: draftBaselineRevisionRef.current,
+        positions: migratedLegacySharedDraft?.positions ?? {},
+        confirmedBlank: confirmedBlankDraftRef.current,
+      },
+    );
+    lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
     syncCodeChange(codeModeSharedDraftBootstrap.text);
   }, [
     codeModeSharedDraftBootstrap,
@@ -2016,7 +2045,15 @@ export default function DslCodeEditorPanel({
         isConfirmedBlank: currentText.trim().length === 0 && confirmedBlankDraftRef.current,
       };
       let textChanged = false;
-      if (persistDraft && ydoc && isCodeEditable()) {
+      // C2: 원문 재기록도 사용자 입력이 있을 때만 한다(사전 등록으로 오류가 풀린 것만으로는 쓰지 않는다).
+      const textGate = decideSharedDraftWrite({
+        inputKey: buildDraftInputKey(currentText),
+        lastConsumedInputKey: lastSharedDraftTextKeyRef.current,
+        parsePending: false,
+        snapshotReady: true,
+      });
+      lastSharedDraftTextKeyRef.current = textGate.consumedInputKey;
+      if (textGate.decision === 'write' && persistDraft && ydoc && isCodeEditable()) {
         textChanged = writeCodeModeSharedDraftTextSnapshot(
           ydoc,
           currentText,
@@ -2033,6 +2070,7 @@ export default function DslCodeEditorPanel({
       }
     },
     [
+      buildDraftInputKey,
       draftHydrated,
       flushSharedSchemaDraftImmediately,
       hasPendingDraftChanges,

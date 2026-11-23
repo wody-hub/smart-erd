@@ -93,8 +93,8 @@ test('C2: 패널은 스냅샷을 만들기 전에 사용자 입력 게이트를 
   );
   assert.equal(
     (panel.match(/lastSharedDraftWriteKeyRef\.current = buildSharedDraftInputKey\(/g) ?? []).length,
-    2,
-    '공유 초안 복원 두 경로(원문·구조) 모두 복원 입력을 소모한다',
+    3,
+    '공유 초안 복원 세 경로(원문·구조·늦은 원문) 모두 복원 입력을 소모한다',
   );
 });
 

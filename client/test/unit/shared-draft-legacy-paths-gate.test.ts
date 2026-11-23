@@ -1,0 +1,167 @@
+/**
+ * [C2 잔여] 사전 등록으로 오류가 1→0이 될 때 같은 원문에서 원문 재기록 → 레거시 구조 승격 → 원문 지우기
+ * (Y.Doc update 3건)가 일어나지 않는다. 패널의 세 쓰기 경로가 모두 사용자 입력 게이트를 거친다.
+ */
+import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
+import * as Y from 'yjs';
+import {
+  buildSharedDraftInputKey,
+  decideSharedDraftWrite,
+} from '../../src/lib/shared-draft-write-key.js';
+import {
+  clearCodeModeSharedDraft,
+  readCodeModeSharedDraftSnapshot,
+  writeCodeModeSharedDraftTextSnapshot,
+} from '../../src/lib/code-mode-shared-draft.js';
+import {
+  buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft,
+  writeSharedSchemaDraftSnapshot,
+} from '../../src/lib/shared-schema-draft.js';
+import type { DslDictionary } from '../../src/lib/dsl-parser.js';
+import { buildWordMatchIndex } from '../../src/lib/word-composition.js';
+import type { Term, Word } from '../../src/types/dictionary.js';
+
+const WORDS: Word[] = [
+  ['주문', 'orders'],
+  ['미등록', 'unreg'],
+  ['항목', 'item'],
+].map(([logicalName, physicalName], index) => ({
+  id: index + 1,
+  logicalName,
+  physicalName,
+  description: null,
+  teamId: 1,
+  dictionarySetId: 7,
+  createdAt: '',
+  updatedAt: '',
+}));
+
+/** 테스트 용어. @param id ID @param logicalName 논리명 @param physicalName 물리명 @returns 용어 */
+function term(id: number, logicalName: string, physicalName: string): Term {
+  return {
+    id,
+    logicalName,
+    physicalName,
+    domainId: null,
+    description: null,
+    teamId: 1,
+    dictionarySetId: 7,
+    domainLogicalName: null,
+    createdAt: '',
+    updatedAt: '',
+  };
+}
+
+/** 사전. @param terms 등록 용어 @returns DSL 사전 */
+function dictionary(terms: Term[]): DslDictionary {
+  return {
+    termByName: new Map(terms.map((item) => [item.logicalName, item])),
+    domainByName: new Map(),
+    domainById: new Map(),
+    wordMatchIndex: buildWordMatchIndex(WORDS),
+  };
+}
+
+const TEXT = 'Table 주문 {\n  미등록 항목\n}';
+const BEFORE = dictionary([term(50, '주문', 'orders')]);
+const AFTER = dictionary([term(50, '주문', 'orders'), term(51, '미등록 항목', 'unreg_item')]);
+
+/** 패널의 게이트 상태 (입력 키 소모 기록) */
+interface GateState {
+  text: string | null;
+  promotion: string | null;
+}
+
+/**
+ * 패널의 유휴 저장 + 레거시 승격 효과를 같은 순서로 한 번 실행한다.
+ *
+ * @param doc        공유 문서
+ * @param dict       현재 사전
+ * @param state      게이트 소모 기록 (패널 ref)
+ * @param gated      false면 게이트 없이 기존 순서대로 실행 (대조군)
+ * @returns 없음
+ */
+function runPanelTick(doc: Y.Doc, dict: DslDictionary, state: GateState, gated: boolean): void {
+  const inputKey = buildSharedDraftInputKey(TEXT, {
+    baselineRevision: 'r1',
+    positions: {},
+    confirmedBlank: false,
+  });
+  // ① 유휴 저장: 원문 재기록
+  const textGate = decideSharedDraftWrite({
+    inputKey,
+    lastConsumedInputKey: state.text,
+    parsePending: false,
+    snapshotReady: true,
+  });
+  state.text = textGate.consumedInputKey;
+  if (!gated || textGate.decision === 'write') {
+    writeCodeModeSharedDraftTextSnapshot(doc, TEXT, 'r1', false, false, 'draft');
+  }
+  // ② 레거시 원문 → 구조 승격, ③ 원문 지우기
+  const legacy = readCodeModeSharedDraftSnapshot(doc);
+  if (!legacy.text) return;
+  const migrated = buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(legacy, dict);
+  const promotionGate = decideSharedDraftWrite({
+    inputKey: buildSharedDraftInputKey(legacy.text, {
+      baselineRevision: legacy.baselineRevision,
+      positions: {},
+      confirmedBlank: legacy.isConfirmedBlank,
+    }),
+    lastConsumedInputKey: state.promotion,
+    parsePending: false,
+    snapshotReady: migrated != null,
+  });
+  state.promotion = promotionGate.consumedInputKey;
+  if (!migrated || (gated && promotionGate.decision !== 'write')) return;
+  writeSharedSchemaDraftSnapshot(doc, migrated, 'draft');
+  clearCodeModeSharedDraft(doc, 'draft');
+}
+
+for (const gated of [false, true]) {
+  test(`C2 잔여 (${gated ? '게이트' : '대조군: 게이트 없음'}): 사용자 입력 뒤 다른 탭 용어 등록만으로는 공유 초안 쓰기 0`, () => {
+    const doc = new Y.Doc();
+    const state: GateState = { text: null, promotion: null };
+    // 사용자 입력(미등록 용어) → 원문 기록·레거시 승격(사용자 입력이므로 허용)
+    runPanelTick(doc, BEFORE, state, gated);
+    let updates = 0;
+    doc.on('update', () => updates++);
+    // 다른 탭에서 용어 등록 → 오류 1→0, 사용자 입력 없음
+    runPanelTick(doc, AFTER, state, gated);
+    runPanelTick(doc, AFTER, state, gated);
+    if (gated) {
+      assert.equal(updates, 0, '원문 재기록·승격·원문 지우기 모두 없음');
+    } else {
+      // Astra 재현과 같은 순서: 원문 재기록 → 레거시 구조 승격 → 원문 지우기 (사전 등록만으로 쓰기 발생)
+      assert.ok(updates >= 3, `대조군은 사전 등록만으로 쓴다(${updates}건)`);
+    }
+    doc.destroy();
+  });
+}
+
+test('C2 잔여: 패널의 원문 재기록·레거시 승격이 사용자 입력 게이트를 거친다', () => {
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  const flush = panel.slice(panel.indexOf('const flushPendingDraftImmediately'));
+  assert.ok(
+    flush.indexOf('lastConsumedInputKey: lastSharedDraftTextKeyRef.current') <
+      flush.indexOf('writeCodeModeSharedDraftTextSnapshot('),
+  );
+  assert.match(flush, /textGate\.decision === 'write' && persistDraft/);
+  const promotion = panel.slice(
+    panel.indexOf(
+      'buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(\n      legacySharedDraft,',
+    ),
+  );
+  assert.ok(
+    promotion.indexOf('lastConsumedInputKey: lastLegacyPromotionKeyRef.current') <
+      promotion.indexOf('writeSharedSchemaDraftSnapshot('),
+  );
+  assert.equal(
+    (panel.match(/lastSharedDraftTextKeyRef\.current = lastSharedDraftWriteKeyRef\.current/g) ?? [])
+      .length,
+    3,
+    '공유 초안 복원 세 경로 모두 원문 예약도 소모한다',
+  );
+});
