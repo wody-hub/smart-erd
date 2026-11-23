@@ -28,6 +28,10 @@ interface DbmsDialect {
 
 /** FK 관계 정보 */
 interface FkRelation {
+  /** 자식 테이블 노드 ID */
+  childId: string;
+  /** 부모 테이블 노드 ID */
+  parentId: string;
   /** 자식 테이블명 */
   childTable: string;
   /** 자식 컬럼명 */
@@ -119,31 +123,32 @@ function escapeQuote(text: string): string {
 }
 
 /**
- * 위상 정렬을 수행한다 (FK 참조 순서 기반).
+ * 위상 정렬을 수행한다 (FK 참조 순서 기반). 테이블은 노드 ID로 식별한다 —
+ * 투영 물리명이 같은 테이블이 있어도 어느 것도 빠지지 않는다(C1).
  *
- * @param tableNames 테이블 이름 배열
- * @param fkRelations FK 관계 배열
- * @returns 위상 정렬된 테이블 이름 배열
+ * @param tableIds   테이블 노드 ID 배열 (원래 순서)
+ * @param fkRelations FK 관계 배열 (노드 ID 포함)
+ * @returns 위상 정렬된 노드 ID 배열
  */
-function topologicalSort(tableNames: string[], fkRelations: FkRelation[]): string[] {
+function topologicalSort(tableIds: string[], fkRelations: FkRelation[]): string[] {
   const inDegree = new Map<string, number>();
   const adjacency = new Map<string, string[]>();
 
-  for (const name of tableNames) {
-    inDegree.set(name, 0);
-    adjacency.set(name, []);
+  for (const id of tableIds) {
+    inDegree.set(id, 0);
+    adjacency.set(id, []);
   }
 
   for (const fk of fkRelations) {
-    if (fk.parentTable !== fk.childTable && inDegree.has(fk.parentTable)) {
-      adjacency.get(fk.parentTable)!.push(fk.childTable);
-      inDegree.set(fk.childTable, (inDegree.get(fk.childTable) ?? 0) + 1);
+    if (fk.parentId !== fk.childId && inDegree.has(fk.parentId)) {
+      adjacency.get(fk.parentId)!.push(fk.childId);
+      inDegree.set(fk.childId, (inDegree.get(fk.childId) ?? 0) + 1);
     }
   }
 
   const queue: string[] = [];
-  for (const [name, degree] of inDegree) {
-    if (degree === 0) queue.push(name);
+  for (const [id, degree] of inDegree) {
+    if (degree === 0) queue.push(id);
   }
 
   const sorted: string[] = [];
@@ -158,9 +163,10 @@ function topologicalSort(tableNames: string[], fkRelations: FkRelation[]): strin
   }
 
   // 순환 참조가 있는 경우 나머지 테이블을 원래 순서대로 추가
-  for (const name of tableNames) {
-    if (!sorted.includes(name)) {
-      sorted.push(name);
+  const placed = new Set(sorted);
+  for (const id of tableIds) {
+    if (!placed.has(id)) {
+      sorted.push(id);
     }
   }
 
@@ -258,6 +264,8 @@ export function generateDdl(nodes: TableNode[], edges: ERDEdge[], dbms: DbmsType
 
     if (sourceCol && targetCol) {
       fkRelations.push({
+        parentId: sourceNode.id,
+        childId: targetNode.id,
         parentTable: sourceNode.data.label,
         parentColumn: sourceCol.name,
         childTable: targetNode.data.label,
@@ -266,13 +274,12 @@ export function generateDdl(nodes: TableNode[], edges: ERDEdge[], dbms: DbmsType
     }
   }
 
-  // 위상 정렬
-  const tableNames = nodes.map((n) => n.data.label);
-  const sortedNames = topologicalSort(tableNames, fkRelations);
-
-  // 정렬 순서에 따라 노드 정렬
-  const sortedNodes = sortedNames
-    .map((name) => nodes.find((n) => n.data.label === name))
+  // 위상 정렬 (노드 ID 기준 — 같은 물리명의 테이블도 모두 출력한다)
+  const sortedNodes = topologicalSort(
+    nodes.map((n) => n.id),
+    fkRelations,
+  )
+    .map((id) => nodeMap.get(id))
     .filter((n): n is TableNode => n !== undefined);
 
   // CREATE TABLE 문 생성
@@ -350,4 +357,67 @@ export function generateDdl(nodes: TableNode[], edges: ERDEdge[], dbms: DbmsType
   }
 
   return statements.join('\n').trimEnd() + '\n';
+}
+
+/** DDL 물리명 충돌 (대소문자 무시) */
+export type DdlNameCollision =
+  | {
+      /** 테이블 물리명 충돌 */
+      kind: 'table';
+      /** 충돌한 물리명 (소문자) */
+      name: string;
+      /** 충돌한 테이블 노드 ID (출현 순서) */
+      nodeIds: string[];
+    }
+  | {
+      /** 같은 테이블 안 컬럼 물리명 충돌 */
+      kind: 'column';
+      /** 충돌한 물리명 (소문자) */
+      name: string;
+      /** 테이블 노드 ID */
+      nodeIds: string[];
+      /** 테이블 물리명 */
+      table: string;
+      /** 충돌한 컬럼 ID (출현 순서) */
+      columnIds: string[];
+    };
+
+/**
+ * 이름별 항목을 묶어 2개 이상인 묶음만 출현 순서대로 돌려준다.
+ *
+ * @param items 이름과 ID
+ * @returns 소문자 이름과 ID 목록
+ */
+function groupDuplicates(items: { name: string; id: string }[]): [string, string[]][] {
+  const groups = new Map<string, string[]>();
+  for (const { name, id } of items) {
+    const key = name.toLowerCase();
+    groups.set(key, [...(groups.get(key) ?? []), id]);
+  }
+  return [...groups].filter(([, ids]) => ids.length > 1);
+}
+
+/**
+ * 출력할(투영된) 노드에서 DDL로 표현할 수 없는 물리명 충돌을 찾는다 (C1, I4).
+ * 충돌이 있으면 화면과 같은 DDL을 만들 수 없으므로 내려받기 전에 대상을 보여 주고 막는다.
+ *
+ * @param nodes 출력용(투영) 테이블 노드
+ * @returns 충돌 목록 (없으면 빈 배열)
+ */
+export function findDdlNameCollisions(nodes: readonly TableNode[]): DdlNameCollision[] {
+  const tables = groupDuplicates(nodes.map((node) => ({ name: node.data.label, id: node.id }))).map(
+    ([name, nodeIds]): DdlNameCollision => ({ kind: 'table', name, nodeIds }),
+  );
+  const columns = nodes.flatMap((node) =>
+    groupDuplicates(node.data.columns.map((column) => ({ name: column.name, id: column.id }))).map(
+      ([name, columnIds]): DdlNameCollision => ({
+        kind: 'column',
+        name,
+        nodeIds: [node.id],
+        table: node.data.label,
+        columnIds,
+      }),
+    ),
+  );
+  return [...tables, ...columns];
 }

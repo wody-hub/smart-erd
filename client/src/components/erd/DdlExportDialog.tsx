@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import useCanvasStore from '@/stores/erd/useCanvasStore';
-import { generateDdl } from '@/lib/ddl-generator';
+import { findDdlNameCollisions, generateDdl } from '@/lib/ddl-generator';
 import '@/lib/monaco-setup';
 import type { DbmsType, ERDEdge, TableNode } from '@/types/erd';
 
@@ -64,6 +64,24 @@ export default function DdlExportDialog({ open, onOpenChange, diagramName }: Ddl
   );
 
   const ddl = generateDdl(nodes, edges, dbms);
+  /** 화면(투영) 물리명 충돌: DDL로 같은 스키마를 표현할 수 없어 복사·다운로드를 막는다 (C1·I4) */
+  const collisions = useMemo(() => findDdlNameCollisions(nodes), [nodes]);
+  const hasCollisions = collisions.length > 0;
+  /** 충돌 대상 표시 문자열 (테이블: 물리명, 컬럼: 테이블.컬럼) */
+  const collisionTargets = collisions
+    .map((collision) =>
+      collision.kind === 'table'
+        ? t('erd.ddlExport.collisionTable', {
+            name: collision.name,
+            count: collision.nodeIds.length,
+          })
+        : t('erd.ddlExport.collisionColumn', {
+            table: collision.table,
+            name: collision.name,
+            count: collision.columnIds.length,
+          }),
+    )
+    .join(', ');
 
   /** 클립보드에 DDL을 복사한다. */
   const handleCopy = async () => {
@@ -119,6 +137,15 @@ export default function DdlExportDialog({ open, onOpenChange, diagramName }: Ddl
               </Select>
             </div>
 
+            {hasCollisions && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+              >
+                {t('erd.ddlExport.nameCollision', { targets: collisionTargets })}
+              </div>
+            )}
+
             {/* Preview label */}
             <Label className="mt-2">{t('erd.ddlExport.preview')}</Label>
 
@@ -142,11 +169,11 @@ export default function DdlExportDialog({ open, onOpenChange, diagramName }: Ddl
 
             {/* Actions */}
             <div className="flex justify-end gap-2 mt-2">
-              <Button variant="outline" onClick={handleCopy}>
+              <Button variant="outline" onClick={handleCopy} disabled={hasCollisions}>
                 <Copy className="h-4 w-4 mr-2" />
                 {t('erd.ddlExport.copy')}
               </Button>
-              <Button onClick={handleDownload}>
+              <Button onClick={handleDownload} disabled={hasCollisions}>
                 <Download className="h-4 w-4 mr-2" />
                 {t('erd.ddlExport.download')}
               </Button>

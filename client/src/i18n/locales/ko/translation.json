@@ -1845,7 +1845,10 @@
       "download": "파일 다운로드",
       "copied": "클립보드에 복사되었습니다",
       "copyFailed": "클립보드 복사에 실패했습니다",
-      "noTables": "내보낼 테이블이 없습니다"
+      "noTables": "내보낼 테이블이 없습니다",
+      "nameCollision": "화면에 보이는 물리명이 겹쳐 DDL을 만들 수 없습니다: {{targets}}. 이름을 고치거나 사전 연결을 해제한 뒤 다시 내보내세요.",
+      "collisionTable": "테이블 {{name}} ({{count}}개)",
+      "collisionColumn": "{{table}}.{{name}} ({{count}}개)"
     },
     "tableDefinitionExport": {
       "downloaded": "테이블 정의서를 내려받았습니다",

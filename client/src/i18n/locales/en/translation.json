@@ -1847,7 +1847,10 @@
       "download": "Download File",
       "copied": "Copied to clipboard",
       "copyFailed": "Failed to copy to clipboard",
-      "noTables": "No tables to export"
+      "noTables": "No tables to export",
+      "nameCollision": "Visible physical names collide, so the DDL cannot be generated: {{targets}}. Rename them or unlink the dictionary term, then export again.",
+      "collisionTable": "table {{name}} ({{count}})",
+      "collisionColumn": "{{table}}.{{name}} ({{count}})"
     },
     "tableDefinitionExport": {
       "downloaded": "Table definition downloaded",
