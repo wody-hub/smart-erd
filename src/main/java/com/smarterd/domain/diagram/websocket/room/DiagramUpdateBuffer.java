@@ -23,6 +23,13 @@ final class DiagramUpdateBuffer {
     /** 다이어그램 ID → 누적 update 총 크기 (바이트) */
     private final Map<Long, AtomicLong> accumulatedSizes = new ConcurrentHashMap<>();
 
+    /**
+     * 다이어그램 ID → {@link #supersedeUpdates}가 맨 앞에 둔 영속 완료 전체 상태 (동일 참조로 식별).
+     * 이미 DB에 있는 상태이므로 "아직 flush되지 않은 편집" 상한 계산에서 제외한다. 포함하면 전체 상태(≈10MB)만으로
+     * 상한을 채워 다음 정상 편집이 거부된다(리뷰 24). 메모리 상한은 dev의 버퍼 교체와 같이 "상한 + 전체 상태 1개"다.
+     */
+    private final Map<Long, byte[]> persistedHeadStates = new ConcurrentHashMap<>();
+
     /** 스냅샷이 변경되었지만 아직 DB에 저장되지 않은 다이어그램 ID 집합 */
     private final Set<Long> dirtyDiagramIds = ConcurrentHashMap.newKeySet();
 
@@ -47,7 +54,7 @@ final class DiagramUpdateBuffer {
         // drainAndMergeUpdates()와 동시 실행 시 카운터 불일치 방지
         synchronized (updates) {
             final var newSize = sizeCounter.addAndGet(update.length);
-            if (newSize > maxBufferBytes) {
+            if (newSize - persistedHeadBytes(diagramId, updates) > maxBufferBytes) {
                 sizeCounter.addAndGet(-update.length);
                 return false;
             }
@@ -232,11 +239,28 @@ final class DiagramUpdateBuffer {
             updates.add(0, fullStateUpdate);
             delta += fullStateUpdate.length;
             sizeCounter.addAndGet(delta);
+            persistedHeadStates.put(diagramId, fullStateUpdate);
         }
         synchronized (dirtyLock) {
             dirtyDiagramIds.add(diagramId);
         }
         return removedCount;
+    }
+
+    /**
+     * 버퍼 맨 앞에 아직 남아 있는 영속 완료 전체 상태의 바이트 수 (상한 계산에서 제외할 양).
+     *
+     * @param diagramId 다이어그램 ID
+     * @param updates 해당 다이어그램의 누적 update 리스트 (호출자가 락을 쥔 상태)
+     * @return 제외할 바이트 수. drain·교체 등으로 맨 앞에서 사라졌으면 0
+     */
+    private long persistedHeadBytes(Long diagramId, List<byte[]> updates) {
+        final var head = persistedHeadStates.get(diagramId);
+        if (head == null || updates.isEmpty() || updates.getFirst() != head) {
+            persistedHeadStates.remove(diagramId);
+            return 0;
+        }
+        return head.length;
     }
 
     /**
@@ -332,6 +356,7 @@ final class DiagramUpdateBuffer {
     void removeDiagram(Long diagramId) {
         accumulatedUpdates.remove(diagramId);
         accumulatedSizes.remove(diagramId);
+        persistedHeadStates.remove(diagramId);
         synchronized (dirtyLock) {
             dirtyDiagramIds.remove(diagramId);
         }

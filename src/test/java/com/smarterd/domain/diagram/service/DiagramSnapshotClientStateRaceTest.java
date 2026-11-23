@@ -184,4 +184,34 @@ class DiagramSnapshotClientStateRaceTest {
         assertThat(service.flushDiagramSnapshotNow(DIAGRAM_ID)).isTrue();
         assertThat(storedFrames()).containsExactly(scenario.fullState(), scenario.frames().get(2));
     }
+
+    @Test
+    @DisplayName(
+        "리뷰 24: 전체 상태(10,465,779B)+미포함 프레임(32,786B)이 상한을 넘어도 다음 21B 편집은 수락된다 (dev 동일)"
+    )
+    void hugeFullStateAtBufferHead_doesNotCountTowardCap() {
+        final var fullState = new byte[10_465_779];
+        fullState[0] = 7;
+        final var uncovered = new byte[32_786];
+        uncovered[0] = 8;
+        roomManager.appendUpdate(DIAGRAM_ID, uncovered);
+
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            fullState,
+            uncovered
+        );
+
+        final var nextEdit = new byte[21];
+        nextEdit[0] = 9;
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit))
+            .as("영속 완료 전체 상태는 상한에 세지 않는다")
+            .isTrue();
+        // 영속 완료 전체 상태를 제외한 미flush 편집은 여전히 상한을 지킨다
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, new byte[10_485_760])).isFalse();
+        // drain되어 맨 앞에서 사라지면 더는 제외하지 않는다
+        roomManager.drainAndMergeUpdates(DIAGRAM_ID);
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, new byte[10_485_760])).isTrue();
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).isFalse();
+    }
 }
