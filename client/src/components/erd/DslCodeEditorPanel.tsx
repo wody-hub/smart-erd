@@ -37,11 +37,7 @@ import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
 import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
-import {
-  exportBaselineIdentity,
-  importBaselineIdentity,
-  planParsedSchemaWrite,
-} from '@/collaboration/plugins/erd/erd-dictionary-writer';
+import { planParsedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
 import {
@@ -668,7 +664,6 @@ export default function DslCodeEditorPanel({
     canApply,
     markDocumentSyncedText,
     readBaseline: readApplyBaseline,
-    adoptBaseline,
   } = useApplyToErd({
     canEdit,
     parseResult: parseResult?.result ?? null,
@@ -805,24 +800,9 @@ export default function DslCodeEditorPanel({
    * 공유·로컬 초안 원문을 복원할 때 기준선은 그 시점 문서 생성문이다. 복원 원문이 생성문과 다르면 그 차이는
    * 사용자 변경으로 본다(작성기가 규칙 T·R2를 적용한다).
    */
-  const markRestoredDraftBaseline = useCallback(
-    (restoredText: string | null) => {
-      // 복원한 원문이 공유 초안과 같은 내용이면 그 초안에 실린 작성자 기준선을 쓴다 — 작성자 승인 = 오버레이 = 복원 후 승인.
-      const shared = ydoc && restoredText !== null ? readSharedSchemaDraftSnapshot(ydoc) : null;
-      if (shared?.baseline && restoredText !== null) {
-        const restored = parseDsl(restoredText, dictionary).result;
-        if (
-          JSON.stringify([restored.tables, restored.relations]) ===
-          JSON.stringify([shared.tables, shared.relations])
-        ) {
-          adoptBaseline(importBaselineIdentity(shared.baseline));
-          return;
-        }
-      }
-      markDocumentSyncedText(generateFromErd());
-    },
-    [adoptBaseline, dictionary, generateFromErd, markDocumentSyncedText, ydoc],
-  );
+  const markRestoredDraftBaseline = useCallback(() => {
+    markDocumentSyncedText(generateFromErd());
+  }, [generateFromErd, markDocumentSyncedText]);
   const handleUserCodeChangeRef = useRef<(value: string | undefined) => void>(() => {});
   const shouldIgnoreChangeRef = useRef(shouldIgnoreChange);
   const markLocalEditStartedRef = useRef(markLocalEditStarted);
@@ -885,8 +865,6 @@ export default function DslCodeEditorPanel({
       positions: previewPositionOverrides,
       isIntentionalBlank: false,
       isConfirmedBlank: false,
-      // 오버레이가 작성자 적용과 같은 작성기 입력을 쓰도록 편집 기준선을 함께 싣는다.
-      baseline: exportBaselineIdentity(readApplyBaseline()),
     };
   }, [
     errorCount,
@@ -894,7 +872,6 @@ export default function DslCodeEditorPanel({
     parseResult?.result,
     parsedSchemaHash,
     previewPositionOverrides,
-    readApplyBaseline,
     readCurrentDslText,
   ]);
 
@@ -1053,7 +1030,6 @@ export default function DslCodeEditorPanel({
         positions: currentSharedSchemaDraft.positions,
         isIntentionalBlank: currentSharedSchemaDraft.isIntentionalBlank,
         isConfirmedBlank: currentSharedSchemaDraft.isConfirmedBlank,
-        baseline: currentSharedSchemaDraft.baseline ?? null,
       },
       SHARED_SCHEMA_DRAFT_ORIGIN,
     );
@@ -1797,7 +1773,7 @@ export default function DslCodeEditorPanel({
       });
       consumeRestoredTextKey(legacySharedDraft.text, lastSharedDraftWriteKeyRef.current);
       restoredTextRef.current = legacySharedDraft.text;
-      markRestoredDraftBaseline(legacySharedDraft.text);
+      markRestoredDraftBaseline();
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1829,7 +1805,7 @@ export default function DslCodeEditorPanel({
         },
       );
       lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
-      markRestoredDraftBaseline(sharedSchemaDraftBootstrapText);
+      markRestoredDraftBaseline();
       syncCodeChange(sharedSchemaDraftBootstrapText);
     } else if (storedDraft != null) {
       draftBaselineRevisionRef.current = storedDraft.baselineRevision ?? currentBaselineRevision;
@@ -1848,7 +1824,7 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(storedDraft.previewPositions);
-      markRestoredDraftBaseline(null);
+      markRestoredDraftBaseline();
       syncCodeChange(storedDraft.text);
     } else {
       if (persistedDiagramHasContent && !hasNodes) {
@@ -2065,7 +2041,7 @@ export default function DslCodeEditorPanel({
     } else {
       lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
     }
-    markRestoredDraftBaseline(nextText);
+    markRestoredDraftBaseline();
     syncCodeChange(nextText);
   }, [
     codeModeSharedDraftBootstrap,

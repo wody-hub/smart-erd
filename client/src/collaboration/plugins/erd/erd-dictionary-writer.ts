@@ -14,7 +14,6 @@
  * 이 모듈은 협업 코어 밖(ERD 플러그인)에 있고, 화면용 투영 모듈을 직접 가져오지 않는다(투영 함수만 받는다).
  */
 import type { DdlParseResult, ParsedColumn, ParsedTable } from '@/lib/ddl-parser';
-import type { SharedDraftBaseline } from '@/lib/shared-schema-draft';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
 import { ddlIdentifierKey } from '@/lib/ddl-generator';
 import { buildFkPrefix, buildUniqueName } from '@/lib/erd-yjs-utils';
@@ -1100,53 +1099,6 @@ export function annotateBaseline(
   const annotated = { ...baseline, tables };
   annotatedBaselines.add(annotated);
   return annotated;
-}
-
-/**
- * 기준선과 그 문서 항목 표시를 공유 초안에 실을 수 있게 직렬화한다.
- *
- * @param baseline 편집 기준선 (모르면 null)
- * @returns 직렬화한 기준선 (모르면 null)
- */
-export function exportBaselineIdentity(
-  baseline: DdlParseResult | null,
-): SharedDraftBaseline | null {
-  if (!baseline || !annotatedBaselines.has(baseline)) return null;
-  return {
-    tables: baseline.tables,
-    ids: baseline.tables.map((table) => ({
-      table: baselineTableIds.get(table) ?? null,
-      columns: table.columns.map((column) => baselineColumnIds.get(column) ?? null),
-    })),
-  };
-}
-
-/**
- * 직렬화한 기준선을 작성기 입력(문서 항목 표시 포함)으로 되살린다.
- *
- * @param data 직렬화한 기준선
- * @returns 표시한 기준선
- */
-export function importBaselineIdentity(data: SharedDraftBaseline): DdlParseResult {
-  const tables = data.tables.map((table, tableIndex) => {
-    const copy = { ...table, columns: table.columns.map((column) => ({ ...column })) };
-    const ids = data.ids[tableIndex];
-    if (ids?.table) baselineTableIds.set(copy, ids.table);
-    copy.columns.forEach((column, index) => {
-      const id = ids?.columns[index];
-      if (id) baselineColumnIds.set(column, id);
-    });
-    return copy;
-  });
-  const restored: DdlParseResult = {
-    diagnostics: [],
-    errors: [],
-    relations: [],
-    tableRanges: [],
-    tables,
-  };
-  annotatedBaselines.add(restored);
-  return restored;
 }
 
 /**

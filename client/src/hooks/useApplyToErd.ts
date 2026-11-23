@@ -113,12 +113,6 @@ interface UseApplyToErdReturn {
    * @returns 기준선 (모르면 null)
    */
   readBaseline: () => DdlParseResult | null;
-  /**
-   * 이미 표시된 기준선(공유 초안에 실린 작성자 기준선 등)을 그대로 기준선으로 삼는다.
-   *
-   * @param baseline 표시한 기준선
-   */
-  adoptBaseline: (baseline: DdlParseResult) => void;
 }
 
 /** 빈 텍스트의 기준선 (빈 스키마) */
@@ -481,17 +475,6 @@ export function useApplyToErd({
    * @returns 기준선 (모르면 null)
    */
   const readBaseline = useCallback(() => baselineRef.current, []);
-  /**
-   * 표시한 기준선을 그대로 기준선으로 삼는다 (복원한 공유 초안의 작성자 기준선).
-   *
-   * @param baseline 표시한 기준선
-   */
-  const adoptBaseline = useCallback(
-    (baseline: DdlParseResult) => {
-      setBaseline(baseline);
-    },
-    [setBaseline],
-  );
   /** 다이어그램별 동기화 정책 */
   const syncPolicy = useMemo(
     () => loadSyncPolicy({ teamId, projectId, diagramId }),
@@ -882,6 +865,5 @@ export function useApplyToErd({
     canApply,
     markDocumentSyncedText,
     readBaseline,
-    adoptBaseline,
   };
 }

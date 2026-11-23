@@ -1393,300 +1393,6 @@ test('리뷰 16 (2) [R]: 해제 표식만 다른 초안도 오버레이에 보�
   assert.ok(overlayOf({ tableTermUnlinked: true }, {}), '테이블 해제 표식만 달라도 오버레이');
 });
 
-test('리뷰 16 (4): 공유 초안이 작성자의 편집 기준선을 함께 싣고, 오버레이는 그것으로 작성자 적용과 같은 결과를 낸다', () => {
-  const dict = dictionaryOf(V1);
-  const nodes: TableNode[] = [
-    {
-      id: 't',
-      type: 'table',
-      position: { x: 0, y: 0 },
-      data: {
-        label: '회원',
-        logicalTableName: '회원',
-        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
-      },
-    },
-  ];
-  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
-  const authorBaseline = writer.annotateBaseline(
-    parseDsl(generated, dict.dsl).result,
-    nodes,
-    PROJECT,
-  );
-  const draft = parseDsl(generated.replace(/\n}\s*$/, '\n  번호 ::TEXT\n}\n'), dict.dsl).result;
-  // 작성자가 초안을 쓸 때 기준선을 함께 싣는다 (Y.Doc 왕복)
-  const ydoc = new Y.Doc();
-  writeSharedSchemaDraftSnapshot(
-    ydoc,
-    {
-      mode: 'dsl',
-      baselineRevision: 'r1',
-      schemaHash: 'h1',
-      tables: draft.tables,
-      relations: draft.relations,
-      positions: {},
-      isIntentionalBlank: false,
-      isConfirmedBlank: false,
-      baseline: writer.exportBaselineIdentity(authorBaseline),
-    },
-    'test',
-  );
-  assert.ok(getSharedSchemaDraftMap(ydoc).size > 0);
-  const snapshot = readSharedSchemaDraftSnapshot(ydoc);
-  assert.ok(snapshot.baseline, '기준선이 실린다');
-  // 사전이 바뀐 뒤(도메인 타입 변경) 작성자 적용과 오버레이 비교
-  const changed = dictionaryOf(CHANGES['도메인 타입 변경']).project;
-  const author = writer.planParsedSchemaWrite(draft, nodes, changed, authorBaseline).result;
-  const overlay = writer.planParsedSchemaWrite(
-    { ...draft, tables: snapshot.tables, relations: snapshot.relations },
-    nodes,
-    changed,
-    writer.importBaselineIdentity(snapshot.baseline),
-  ).result;
-  assert.deepEqual(overlay, author, '오버레이 = 작성자 적용');
-  // 런타임: 실린 기준선이 있으면 그것을, 없으면 현재 문서 기준선을 쓴다
-  const runtime = readFileSync('src/pages/diagram/use-diagram-page-runtime-state.ts', 'utf8');
-  assert.match(runtime, /importBaselineIdentity\(sharedSchemaDraft\.baseline\)/);
-  ydoc.destroy();
-});
-
-/**
- * 공유 초안 오버레이 파이프라인(런타임과 같은 순서): 실린 작성자 기준선 → 작성기 → 미리보기 그래프 → 현재 사전 투영.
- *
- * @param draft    초안 파싱 결과
- * @param nodes    현재 문서
- * @param project  현재 사전 투영
- * @param baseline 실린 작성자 기준선
- * @returns 오버레이 노드의 화면 투영 [테이블 라벨, [컬럼 논리명, 물리명, 타입]]
- */
-function overlayShown(
-  draft: DdlParseResult,
-  nodes: TableNode[],
-  project: (data: TableNodeData) => ReturnType<typeof projectTableData>,
-  baseline: NonNullable<ReturnType<typeof writer.exportBaselineIdentity>>,
-) {
-  const reconciled = writer.planParsedSchemaWrite(
-    draft,
-    nodes,
-    project,
-    writer.importBaselineIdentity(baseline),
-  ).result;
-  return buildPreviewGraphFromDslParsedSchema(reconciled).nodes.map(({ data }) => {
-    const view = project(data);
-    return [view.label, view.columns.map((c) => [c.logicalName, c.name, c.type])] as const;
-  });
-}
-
-test('QA r20 (a): 사전 개명 뒤 오버레이는 현재 사전으로 투영한다 — 작성자 기준선은 줄 대응에만 쓴다', () => {
-  const dict = dictionaryOf(V1);
-  const nodes: TableNode[] = [
-    {
-      id: 't',
-      type: 'table',
-      position: { x: 0, y: 0 },
-      data: {
-        label: '회원',
-        logicalTableName: '회원',
-        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
-      },
-    },
-  ];
-  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
-  const authorBaseline = writer.exportBaselineIdentity(
-    writer.annotateBaseline(parseDsl(generated, dict.dsl).result, nodes, PROJECT),
-  );
-  assert.ok(authorBaseline);
-  const draft = parseDsl(generated.replace(/\n}\s*$/, '\n  번호\n}\n'), dict.dsl).result;
-  // 사전 개명(v6 → v7): 수량 qty → qty_v7, 번호 no → no_v7
-  const renamed = dictionaryOf({
-    ...V1,
-    terms: V1.terms.map((item) =>
-      item.id === 22
-        ? { ...item, physicalName: 'qty_v7' }
-        : item.id === 21
-          ? { ...item, physicalName: 'no_v7' }
-          : item,
-    ),
-  }).project;
-  const [[, columns]] = overlayShown(draft, nodes, renamed, authorBaseline);
-  assert.deepEqual(
-    columns.map(([logical, name]) => [logical, name]),
-    [
-      ['수량', 'qty_v7'],
-      ['번호', 'no_v7'],
-    ],
-  );
-});
-
-test('QA r20 (b): 다른 사용자가 문서에 테이블을 더해도 오버레이는 작성자 기준선으로 `번호 ::TEXT`의 TEXT를 유지한다', () => {
-  const dict = dictionaryOf(V1);
-  const nodes: TableNode[] = [
-    {
-      id: 't',
-      type: 'table',
-      position: { x: 0, y: 0 },
-      data: {
-        label: '회원',
-        logicalTableName: '회원',
-        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
-      },
-    },
-  ];
-  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
-  const authorBaseline = writer.exportBaselineIdentity(
-    writer.annotateBaseline(parseDsl(generated, dict.dsl).result, nodes, PROJECT),
-  );
-  assert.ok(authorBaseline);
-  const draft = parseDsl(generated.replace(/\n}\s*$/, '\n  번호 ::TEXT\n}\n'), dict.dsl).result;
-  // B가 문서에 테이블을 더하고 사전 도메인 타입도 바뀌었다
-  const later: TableNode[] = [
-    ...nodes,
-    {
-      id: 'b',
-      type: 'table',
-      position: { x: 300, y: 0 },
-      data: { label: 'extra', columns: [{ id: 'x', name: 'x', type: 'INT' }] },
-    },
-  ];
-  const changed = dictionaryOf(CHANGES['도메인 타입 변경']).project;
-  const shown = overlayShown(draft, later, changed, authorBaseline);
-  const member = shown.find(([label]) => label === 'mbr' || label === '회원');
-  assert.ok(member);
-  const added = member[1].find(([logical]) => logical === '번호');
-  assert.equal(added?.[2], 'TEXT');
-});
-
-/** 큰 초안(테이블 n개 × 컬럼 m개) */
-function largeDraft(tableCount: number, columnCount: number, changedType = 'BIGINT') {
-  return Array.from({ length: tableCount }, (_, t) => ({
-    name: `table_${t}`,
-    logicalTableName: `테이블${t}`,
-    columns: Array.from({ length: columnCount }, (__, c) => ({
-      name: `column_${c}`,
-      type: t === 0 && c === 0 ? changedType : 'BIGINT',
-      pk: c === 0,
-      nullable: c !== 0,
-      autoIncrement: false,
-      logicalName: `컬럼${c}`,
-    })),
-  }));
-}
-
-test('리뷰 17 (1) [R]: 기준선이 그대로면 한 줄 편집 초안 쓰기의 Yjs 업데이트 크기는 기준선 없는(dev) 쓰기와 같은 수준이다', () => {
-  const draftOf = (type: string) => ({
-    mode: 'dsl' as const,
-    baselineRevision: 'r1',
-    schemaHash: type,
-    tables: largeDraft(200, 20, type),
-    relations: [],
-    positions: {},
-    isIntentionalBlank: false,
-    isConfirmedBlank: false,
-  });
-  const baseline = { tables: largeDraft(200, 20), ids: [] };
-  /** 두 번째(한 줄 편집) 쓰기의 업데이트 바이트 @param withBaseline 기준선 동봉 @returns 바이트 */
-  const secondWriteBytes = (withBaseline: boolean) => {
-    const doc = new Y.Doc();
-    writeSharedSchemaDraftSnapshot(
-      doc,
-      { ...draftOf('BIGINT'), ...(withBaseline ? { baseline } : {}) },
-      'test',
-    );
-    let bytes = 0;
-    doc.on('update', (update: Uint8Array) => {
-      bytes += update.byteLength;
-    });
-    writeSharedSchemaDraftSnapshot(
-      doc,
-      { ...draftOf('TEXT'), ...(withBaseline ? { baseline } : {}) },
-      'test',
-    );
-    doc.destroy();
-    return bytes;
-  };
-  const dev = secondWriteBytes(false);
-  const head = secondWriteBytes(true);
-  assert.ok(head <= dev + 256, `기준선이 같으면 다시 쓰지 않는다: dev ${dev}B, HEAD ${head}B`);
-});
-
-test('리뷰 17 (2): 구형(dev) 작성기가 초안을 다시 쓰면 남은 기준선은 쓰지 않는다 (초안 해시 불일치 → 현재 문서 기준선 폴백)', () => {
-  const doc = new Y.Doc();
-  const tables = largeDraft(1, 2);
-  writeSharedSchemaDraftSnapshot(
-    doc,
-    {
-      mode: 'dsl',
-      baselineRevision: 'r1',
-      schemaHash: 'h1',
-      tables,
-      relations: [],
-      positions: {},
-      isIntentionalBlank: false,
-      isConfirmedBlank: false,
-      baseline: { tables, ids: [] },
-    },
-    'test',
-  );
-  assert.ok(readSharedSchemaDraftSnapshot(doc).baseline, '같은 초안이면 기준선을 쓴다');
-  // 구형 작성기: 기준선 키를 모르고 초안 키만 다시 쓴다
-  const map = getSharedSchemaDraftMap(doc);
-  doc.transact(() => {
-    map.set('tables', JSON.stringify(largeDraft(1, 3)));
-    map.set('schemaHash', 'h2');
-    map.set('updatedAt', Date.now());
-  });
-  assert.equal(
-    readSharedSchemaDraftSnapshot(doc).baseline,
-    undefined,
-    '다른 초안의 기준선은 버린다',
-  );
-  doc.destroy();
-});
-
-test('리뷰 17 (3): 복원 패널도 유효한 작성자 기준선을 쓴다 — 작성자 승인 = 오버레이 = 복원 후 승인', () => {
-  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
-  // 공유 초안 복원 경로는 복원 원문을 넘겨(같은 내용이면 실린 기준선 사용), 로컬 초안 복원은 문서 생성문을 쓴다
-  for (const text of ['legacySharedDraft.text', 'sharedSchemaDraftBootstrapText', 'nextText']) {
-    assert.ok(panel.includes(`markRestoredDraftBaseline(${text});\n`), `공유 복원 경로 ${text}`);
-  }
-  assert.match(panel, /markRestoredDraftBaseline\(null\);\n\s*syncCodeChange\(storedDraft\.text\)/);
-  assert.match(panel, /adoptBaseline\(importBaselineIdentity\(shared\.baseline\)\)/);
-  // 같은 입력이면 같은 결과: 복원은 실린 기준선을 그대로 되살린다
-  const dict = dictionaryOf(V1);
-  const nodes: TableNode[] = [
-    {
-      id: 't',
-      type: 'table',
-      position: { x: 0, y: 0 },
-      data: {
-        label: '회원',
-        logicalTableName: '회원',
-        columns: [{ id: 'n', name: 'no', type: 'TEXT', logicalName: '번호' }],
-      },
-    },
-  ];
-  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
-  const author = writer.annotateBaseline(parseDsl(generated, dict.dsl).result, nodes, PROJECT);
-  const draft = parseDsl(generated.replace(/\n}\s*$/, '\n  수량\n}\n'), dict.dsl).result;
-  const exported = writer.exportBaselineIdentity(author);
-  assert.ok(exported);
-  // 이후 문서의 번호에 정수 도메인 지정
-  const later: TableNode[] = [
-    {
-      ...nodes[0],
-      data: { ...nodes[0].data, columns: [{ ...nodes[0].data.columns[0], domainId: 12 }] },
-    },
-  ];
-  const byAuthor = writer.planParsedSchemaWrite(draft, later, PROJECT, author).result;
-  const byRestore = writer.planParsedSchemaWrite(
-    draft,
-    later,
-    PROJECT,
-    writer.importBaselineIdentity(exported),
-  ).result;
-  assert.deepEqual(byRestore, byAuthor);
-});
-
 test('리뷰 17 (4) [C]: 문서 ID 재표시는 살아 있는 ID를 먼저 예약하고, 남은 같은 키 후보가 유일할 때만 한다', () => {
   const dict = dictionaryOf(V1);
   const nodes: TableNode[] = [
@@ -1788,32 +1494,201 @@ test('리뷰 17 (5): 줄 0개 기준선에서도 명시 연결 테이블의 논�
   assert.equal(plan.violation?.reason, 'logical-name-override');
 });
 
-test('QA r21 1(a): 사전 개명 뒤 오버레이는 새로 쓴 `번호 ::TEXT`의 물리명도 현재 사전 이름으로 보인다 (초안 작성 시점 이름을 굳히지 않음)', () => {
-  const dict = dictionaryOf(V1);
-  const nodes: TableNode[] = [
+/**
+ * 공유 초안 오버레이 파이프라인(런타임과 같은 순서): 현재 문서로 만든 기준선 → 작성기 → 미리보기 그래프 → 현재 사전 투영.
+ *
+ * @param draft   초안 파싱 결과
+ * @param nodes   현재 문서
+ * @param version 현재 사전 판
+ * @returns 오버레이 노드의 화면 투영 [테이블 라벨, [컬럼 논리명, 물리명, 타입]]
+ */
+function overlayShown(draft: DdlParseResult, nodes: TableNode[], version: DictionaryVersion) {
+  const { project, dsl } = dictionaryOf(version);
+  const lookups = {
+    findTermById: (id: number) => version.terms.find((item) => item.id === id),
+    findDomainById: (id: number) => version.domains.find((item) => item.id === id),
+  };
+  const reconciled = writer.planParsedSchemaWrite(
+    draft,
+    nodes,
+    project,
+    buildDocumentDslBaseline(nodes, [], project, lookups, dsl),
+  ).result;
+  return buildPreviewGraphFromDslParsedSchema(reconciled).nodes.map(({ data }) => {
+    const view = project(data);
+    return [view.label, view.columns.map((c) => [c.logicalName, c.name, c.type])] as const;
+  });
+}
+
+/** 수량 컬럼 하나짜리 회원 문서 */
+const MEMBER_QTY: TableNode[] = [
+  {
+    id: 't',
+    type: 'table',
+    position: { x: 0, y: 0 },
+    data: {
+      label: '회원',
+      logicalTableName: '회원',
+      columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
+    },
+  },
+];
+
+/**
+ * 작성자가 문서 생성문에서 시작해 한 줄을 더한 초안 (V1 사전으로 파싱).
+ *
+ * @param line 더한 줄
+ * @returns 초안 파싱 결과
+ */
+function authorDraft(line: string) {
+  const generated = generateDsl(projectNodesForOutput(MEMBER_QTY, PROJECT), [], V1_LOOKUPS);
+  return parseDsl(generated.replace(/\n}\s*$/, `\n  ${line}\n}\n`), dictionaryOf(V1).dsl).result;
+}
+
+test('리뷰 18: 공유 초안 페이로드는 dev와 같은 구조다 — 작성자 기준선 키를 쓰지 않고, 남아 있는 구형 키도 읽지 않는다', () => {
+  const doc = new Y.Doc();
+  const draft = authorDraft('번호 ::TEXT');
+  writeSharedSchemaDraftSnapshot(
+    doc,
     {
-      id: 't',
+      mode: 'dsl',
+      baselineRevision: 'r1',
+      schemaHash: 'h1',
+      tables: draft.tables,
+      relations: draft.relations,
+      positions: {},
+      isIntentionalBlank: false,
+      isConfirmedBlank: false,
+    },
+    'test',
+  );
+  const map = getSharedSchemaDraftMap(doc);
+  assert.deepEqual([...map.keys()].sort(), [
+    'baselineRevision',
+    'mode',
+    'positions',
+    'relations',
+    'schemaHash',
+    'tables',
+    'updatedAt',
+  ]);
+  // 6522e757 클라이언트가 남긴 키가 있어도 스냅샷 모양은 같다(읽지 않음)
+  const before = readSharedSchemaDraftSnapshot(doc);
+  doc.transact(() => {
+    map.set('editBaseline', JSON.stringify({ tables: [], ids: [] }));
+    map.set('editBaselineDraftHash', 'x');
+  });
+  assert.deepEqual(readSharedSchemaDraftSnapshot(doc), before);
+  assert.equal('baseline' in readSharedSchemaDraftSnapshot(doc), false);
+  doc.destroy();
+});
+
+test('리뷰 18: 오버레이와 공유 초안 복원은 같은 현재 문서 기준선을 쓴다 — 관찰자 오버레이 = 복원 후 적용', () => {
+  const draft = authorDraft('번호 ::TEXT');
+  const { project, dsl } = dictionaryOf(V1);
+  // 복원 경로: 편집기에 문서 생성문을 넣었을 때의 기준선(적용 훅) = 파싱 + annotateBaseline
+  const generated = generateDsl(projectNodesForOutput(MEMBER_QTY, project), [], V1_LOOKUPS);
+  const restored = writer.planParsedSchemaWrite(
+    draft,
+    MEMBER_QTY,
+    project,
+    writer.annotateBaseline(parseDsl(generated, dsl).result, MEMBER_QTY, project),
+  ).result;
+  // 오버레이 경로
+  const overlay = writer.planParsedSchemaWrite(
+    draft,
+    MEMBER_QTY,
+    project,
+    buildDocumentDslBaseline(MEMBER_QTY, [], project, V1_LOOKUPS, dsl),
+  ).result;
+  assert.deepEqual(overlay, restored);
+  const added = overlay.tables[0].columns.find((column) => column.logicalName === '번호');
+  assert.deepEqual([added?.type, added?.termUnlinked], ['TEXT', true]);
+  // 패널: 모든 복원 경로가 현재 문서 생성문으로 기준선을 정한다
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  assert.equal(panel.match(/markRestoredDraftBaseline\(\);\n\s*syncCodeChange\(/g)?.length, 4);
+  assert.match(
+    panel,
+    /const markRestoredDraftBaseline = useCallback\(\(\) => \{\n\s*markDocumentSyncedText\(generateFromErd\(\)\);/,
+  );
+  const runtime = readFileSync('src/pages/diagram/use-diagram-page-runtime-state.ts', 'utf8');
+  assert.doesNotMatch(runtime, /sharedSchemaDraft\.baseline/);
+});
+
+test('QA r20 (a): 사전 개명 뒤 오버레이는 현재 사전으로 투영한다', () => {
+  const draft = authorDraft('번호');
+  const renamed: DictionaryVersion = {
+    ...V1,
+    terms: V1.terms.map((item) =>
+      item.id === 22
+        ? { ...item, physicalName: 'qty_v7' }
+        : item.id === 21
+          ? { ...item, physicalName: 'no_v7' }
+          : item,
+    ),
+  };
+  const [[, columns]] = overlayShown(draft, MEMBER_QTY, renamed);
+  assert.deepEqual(
+    columns.map(([logical, name]) => [logical, name]),
+    [
+      ['수량', 'qty_v7'],
+      ['번호', 'no_v7'],
+    ],
+  );
+});
+
+test('QA r20 (b): 다른 사용자가 문서에 테이블을 더하고 사전 도메인 타입이 바뀌어도 오버레이는 `번호 ::TEXT`의 TEXT를 유지한다', () => {
+  const draft = authorDraft('번호 ::TEXT');
+  const later: TableNode[] = [
+    ...MEMBER_QTY,
+    {
+      id: 'b',
       type: 'table',
-      position: { x: 0, y: 0 },
-      data: {
-        label: '회원',
-        logicalTableName: '회원',
-        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
-      },
+      position: { x: 300, y: 0 },
+      data: { label: 'extra', columns: [{ id: 'x', name: 'x', type: 'INT' }] },
     },
   ];
-  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
-  const authorBaseline = writer.exportBaselineIdentity(
-    writer.annotateBaseline(parseDsl(generated, dict.dsl).result, nodes, PROJECT),
+  const shown = overlayShown(draft, later, CHANGES['도메인 타입 변경']);
+  const member = shown.find(([label]) => label === 'mbr' || label === '회원');
+  assert.ok(member);
+  assert.equal(member[1].find(([logical]) => logical === '번호')?.[2], 'TEXT');
+});
+
+test('QA r21 1(a): 사전 개명 뒤 오버레이는 새로 쓴 `번호 ::TEXT`의 물리명도 현재 사전 이름으로 보인다 (초안 작성 시점 이름을 굳히지 않음)', () => {
+  const draft = authorDraft('번호 ::TEXT');
+  const renamed: DictionaryVersion = {
+    ...V1,
+    terms: V1.terms.map((item) => (item.id === 21 ? { ...item, physicalName: 'no_v7' } : item)),
+  };
+  const [[, columns]] = overlayShown(draft, MEMBER_QTY, renamed);
+  const added = columns.find(([logical]) => logical === '번호');
+  assert.deepEqual([added?.[1], added?.[2]], ['no_v7', 'TEXT']);
+});
+
+test('QA r22 1: 작성자 자신의 미리보기도 사전 개명 뒤 현재 사전 이름을 보인다 — 미리보기 = 적용 결과 (작성자 기준선·개명 전 파싱 유지)', () => {
+  const draft = authorDraft('번호 ::TEXT');
+  const { project, dsl } = dictionaryOf(V1);
+  // 작성자 편집기의 기준선: 개명 전(V1) 문서 생성문
+  const generated = generateDsl(projectNodesForOutput(MEMBER_QTY, project), [], V1_LOOKUPS);
+  const authorBaseline = writer.annotateBaseline(
+    parseDsl(generated, dsl).result,
+    MEMBER_QTY,
+    project,
   );
-  assert.ok(authorBaseline);
-  // 작성자가 v6(no) 사전으로 파싱한 초안이 공유돼 있다 — 사전 개명만으로는 초안을 다시 쓰지 않는다(I1·C2)
-  const draft = parseDsl(generated.replace(/\n}\s*$/, '\n  번호 ::TEXT\n}\n'), dict.dsl).result;
   const renamed = dictionaryOf({
     ...V1,
     terms: V1.terms.map((item) => (item.id === 21 ? { ...item, physicalName: 'no_v7' } : item)),
   }).project;
-  const [[, columns]] = overlayShown(draft, nodes, renamed, authorBaseline);
-  const added = columns.find(([logical]) => logical === '번호');
-  assert.deepEqual([added?.[1], added?.[2]], ['no_v7', 'TEXT']);
+  // 패널 미리보기와 적용은 같은 입력(초안 파싱·현재 투영·같은 기준선)으로 작성기를 부른다
+  const preview = writer.planParsedSchemaWrite(draft, MEMBER_QTY, renamed, authorBaseline).result;
+  const graph = buildPreviewGraphFromDslParsedSchema(preview);
+  const added = renamed(graph.nodes[0].data).columns.find((c) => c.logicalName === '번호');
+  assert.deepEqual([added?.name, added?.type], ['no_v7', 'TEXT']);
+  // 패널: 사전 투영이 바뀌면 미리보기를 다시 계산한다(의존성)
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  const effect = panel.slice(panel.indexOf('previewGraphBuildTimerRef.current = setTimeout'));
+  assert.match(
+    effect.slice(0, effect.indexOf('useEffect(')),
+    /\[\s*diagramErdStructureSnapshot\.currentNodes,\s*projectTable,/,
+  );
 });
