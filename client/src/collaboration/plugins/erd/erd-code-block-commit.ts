@@ -1,4 +1,5 @@
 import { tableNameCollision } from '@/lib/code-block-names';
+import { getStoredColumnFieldLock, getStoredTableFieldLock } from '@/lib/dictionary-link-lock';
 import * as Y from 'yjs';
 import { ensureColumnStorage, getColumnYMap, readColumnYMaps } from '@/collaboration/yjs-columns';
 import { getTablesMap } from '@/collaboration/yjsBridge';
@@ -121,6 +122,37 @@ export interface CodeBlockApplyOptions {
   stopHistoryCapture?: () => void;
 }
 
+/** 사전 없이 잠금을 판정할 때 쓰는 해석기 (자동 연결은 판정하지 않음) */
+const noDictionary = () => undefined;
+
+/**
+ * 테이블 Y.Map에서 잠금 판정에 필요한 저장값을 읽는다.
+ * @param body 테이블 Y.Map
+ * @returns 연결 관련 저장값
+ */
+function readStoredTableLink(body: Y.Map<unknown>) {
+  const termId = body.get('tableTermId');
+  return {
+    tableTermId: typeof termId === 'number' ? termId : undefined,
+    tableTermUnlinked: body.get('tableTermUnlinked') === true,
+  };
+}
+
+/**
+ * 컬럼 Y.Map에서 잠금 판정에 필요한 저장값을 읽는다.
+ * @param body 컬럼 Y.Map
+ * @returns 연결 관련 저장값
+ */
+function readStoredColumnLink(body: Y.Map<unknown>) {
+  const termId = body.get('termId');
+  const domainId = body.get('domainId');
+  return {
+    termId: typeof termId === 'number' ? termId : undefined,
+    domainId: typeof domainId === 'number' ? domainId : undefined,
+    termUnlinked: body.get('termUnlinked') === true,
+  };
+}
+
 /**
  * 모든 패치를 검증한 뒤에만 기존 ID의 변경 필드를 원자 적용한다.
  * 레거시 이관은 검증 완료 후 사용자 transaction 전에 기존 헬퍼로 수행한다.
@@ -173,12 +205,15 @@ export function applyCodeBlockCommit(
     const currentValue = readField(body, patch.field);
     if (!isFieldValue(patch.field, currentValue)) return reject('invalid', patchIndex);
     if (Object.is(currentValue, patch.nextValue)) continue;
-    const linked =
+    // 캔버스와 같은 잠금 규칙. 적용기에는 사전이 없어 저장값(명시 ID·해제 표식·도메인)만 본다.
+    // 자동 연결(논리명 해석) 잠금은 커밋 계산 단계(computeBlockCommit)가 사전으로 판정한다.
+    const locked =
       patch.target === 'table'
-        ? body.get('tableTermId') != null
-        : body.get('termId') != null || body.get('domainId') != null;
-    if (linked && patch.field !== 'pk' && patch.field !== 'nullable')
-      return reject('dictionary-linked', patchIndex);
+        ? getStoredTableFieldLock(readStoredTableLink(body), noDictionary).label
+        : patch.field === 'name' || patch.field === 'logicalName' || patch.field === 'type'
+          ? getStoredColumnFieldLock(readStoredColumnLink(body), noDictionary)[patch.field]
+          : false;
+    if (locked) return reject('dictionary-linked', patchIndex);
     if (!Object.is(currentValue, patch.baseValue))
       conflicts.push({
         patchIndex,

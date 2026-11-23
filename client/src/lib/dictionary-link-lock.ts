@@ -1,3 +1,4 @@
+import type { LogicalNameResolution } from './logical-name-resolution.js';
 import type { Column, ProjectedColumn, ProjectedTableData, TableNodeData } from '../types/erd.js';
 
 /** 컬럼 필드 잠금 상태 (결정 ②·⑥: 사전이 소유한 값은 문서에서 직접 고치지 않는다) */
@@ -132,4 +133,67 @@ export function buildTableUnlinkUpdates(
     label: table.label,
     logicalTableName: table.logicalTableName,
   };
+}
+
+/** 저장값 기준 잠금 판정에 쓰는 논리명 해석 (사전이 없으면 undefined를 돌려준다) */
+export type StoredLinkResolver = (
+  logicalName: string,
+) => Pick<LogicalNameResolution, 'isRegisteredTerm'> | undefined;
+
+/**
+ * 저장값과 논리명 해석만으로 연결 여부를 판정한다 (투영 객체가 없는 쓰기 경계용).
+ *
+ * 해제 표식이 있으면 연결 없음, 저장된 명시 ID가 있으면 연결(폐기 목록을 모르는 경계에서는 보수적으로 잠금),
+ * 아니면 논리명이 등록 용어로 해석될 때 자동 연결로 본다(투영과 같은 규칙).
+ *
+ * @param termId      저장된 용어 ID
+ * @param logicalName 저장된 논리명
+ * @param unlinked    해제 표식
+ * @param resolve     논리명 해석
+ * @returns 연결 종류 (자동 연결은 inferred)
+ */
+function storedLink(
+  termId: number | undefined,
+  logicalName: string | undefined,
+  unlinked: boolean | undefined,
+  resolve: StoredLinkResolver,
+): ProjectedColumn['link'] {
+  if (unlinked) return 'none';
+  if (termId != null) return 'explicit';
+  const name = logicalName?.trim();
+  return name && resolve(name)?.isRegisteredTerm ? 'inferred' : 'none';
+}
+
+/**
+ * 저장 컬럼의 필드 잠금 (DSL 블록 커밋·문서 적용기처럼 투영 객체가 없는 쓰기 경계용).
+ * 캔버스와 같은 `getColumnFieldLock` 규칙을 쓴다.
+ *
+ * @param column  저장 컬럼
+ * @param resolve 논리명 해석 (사전이 없으면 항상 undefined)
+ * @returns 필드 잠금
+ */
+export function getStoredColumnFieldLock(
+  column: Pick<Column, 'termId' | 'termUnlinked' | 'logicalName' | 'domainId'>,
+  resolve: StoredLinkResolver,
+): ColumnFieldLock {
+  return getColumnFieldLock({
+    link: storedLink(column.termId, column.logicalName, column.termUnlinked, resolve),
+    domainId: column.domainId,
+  });
+}
+
+/**
+ * 저장 테이블의 필드 잠금 (투영 객체가 없는 쓰기 경계용, 캔버스와 같은 규칙).
+ *
+ * @param data    저장 테이블 데이터
+ * @param resolve 논리명 해석 (사전이 없으면 항상 undefined)
+ * @returns 필드 잠금
+ */
+export function getStoredTableFieldLock(
+  data: Pick<TableNodeData, 'tableTermId' | 'tableTermUnlinked' | 'logicalTableName'>,
+  resolve: StoredLinkResolver,
+): TableFieldLock {
+  return getTableFieldLock({
+    tableLink: storedLink(data.tableTermId, data.logicalTableName, data.tableTermUnlinked, resolve),
+  });
 }

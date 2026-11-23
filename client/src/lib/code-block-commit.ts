@@ -19,6 +19,8 @@ import {
   type DslPhysicalNameHint,
 } from './dsl-parser.js';
 import { buildWordMatchIndex } from './word-composition.js';
+import { getStoredColumnFieldLock, getStoredTableFieldLock } from './dictionary-link-lock.js';
+import { resolveLogicalName } from './logical-name-resolution.js';
 import type { Domain, Term } from '../types/dictionary.js';
 
 export * from './code-block-commit-state.js';
@@ -478,14 +480,21 @@ export function computeBlockCommit(
   const after = tokenValues(parsed, base.metadata);
   const patches: CodeBlockFieldPatch[] = [];
   const table = parsed.result.tables[0];
+  // 캔버스와 같은 잠금 규칙(명시·자동 연결은 이름·논리명·타입 잠금, 도메인 컬럼은 타입 잠금).
+  const lockDictionary = registrationDictionary(currentSnapshot, input.dictionary);
+  const resolveForLock = (name: string) => resolveLogicalName(name, lockDictionary);
+  const tableLocked =
+    getStoredTableFieldLock(
+      { ...current.data, tableTermId: base.metadata.tableTermId ?? current.data.tableTermId },
+      resolveForLock,
+    ).label || getStoredTableFieldLock(current.data, resolveForLock).label;
   for (const field of tableFields) {
     if (
       before[fieldKey('table', base.tableId, field)] ===
       after[fieldKey('table', base.tableId, field)]
     )
       continue;
-    if (base.metadata.tableTermId != null || current.data.tableTermId != null)
-      return failure('unsupported', 'dictionary-linked', parsed);
+    if (tableLocked) return failure('unsupported', 'dictionary-linked', parsed);
     const patch: CodeBlockFieldPatch = {
       target: 'table',
       tableId: base.tableId,
@@ -509,11 +518,12 @@ export function computeBlockCommit(
       )
         continue;
       if (
-        ['name', 'logicalName', 'type'].includes(field) &&
-        (column.termId != null ||
-          column.domainId != null ||
-          currentColumn.termId != null ||
-          currentColumn.domainId != null)
+        (field === 'name' || field === 'logicalName' || field === 'type') &&
+        (getStoredColumnFieldLock(
+          { ...currentColumn, termId: column.termId ?? currentColumn.termId },
+          resolveForLock,
+        )[field] ||
+          getStoredColumnFieldLock(currentColumn, resolveForLock)[field])
       )
         return failure('unsupported', 'dictionary-linked', parsed, i);
       // 새 토큰이 사전 항목에 연결되더라도 이번 조각은 링크를 생성하지 않는다.

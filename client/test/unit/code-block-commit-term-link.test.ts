@@ -93,9 +93,21 @@ test('type, PK and NN edits on a block are not affected', () => {
   }
 });
 
-test('an unchanged name that already equals a registered term is not held when another field changes', () => {
+test('P1-4: 읽기 시 자동 연결(등록 논리명)된 컬럼의 타입 변경은 캔버스처럼 잠겨 거절된다', () => {
   const snapshot = fixture();
   snapshot.nodes[0].data.columns[0].logicalName = '신규 코드';
+  const result = rejected(
+    run(snapshot, (text) => text.replace("'신규 코드' ::VARCHAR(50)", "'신규 코드' ::BIGINT")),
+  );
+  assert.deepEqual(result.reasons, ['dictionary-linked']);
+});
+
+test('P1-4: 연결 해제 표식이 있는 컬럼은 등록 논리명이어도 타입을 고칠 수 있다', () => {
+  const snapshot = fixture();
+  Object.assign(snapshot.nodes[0].data.columns[0], {
+    logicalName: '신규 코드',
+    termUnlinked: true,
+  });
   const result = run(snapshot, (text) =>
     text.replace("'신규 코드' ::VARCHAR(50)", "'신규 코드' ::BIGINT"),
   );
@@ -104,6 +116,15 @@ test('an unchanged name that already equals a registered term is not held when a
     (result as CodeBlockCommit).patches.map((patch) => patch.field),
     ['type'],
   );
+});
+
+test('P1-4: 자동 연결된 테이블의 논리명·물리명 변경은 거절된다', () => {
+  const snapshot = fixture();
+  snapshot.nodes[0].data.logicalTableName = '신규 테이블';
+  const result = rejected(
+    run(snapshot, (text) => text.replace("Table '신규 테이블'", "Table '다른 테이블'")),
+  );
+  assert.deepEqual(result.reasons, ['dictionary-linked']);
 });
 
 test('a linked column keeps non-name edits (PK/NN) and an unchanged linked name never holds', () => {

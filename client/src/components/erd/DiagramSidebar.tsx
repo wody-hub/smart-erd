@@ -1,10 +1,14 @@
 import { memo, useMemo, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
+import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 import DiagramSidebarView from '@/components/erd/DiagramSidebarView';
 import GroupTableSelectDialog from '@/components/erd/GroupTableSelectDialog';
 import { useDiagramErdCrudActions } from '@/collaboration/channel/diagram/use-diagram-erd-crud-actions';
 import useCanvasStore from '@/stores/erd/useCanvasStore';
+import { getTableFieldLock } from '@/lib/dictionary-link-lock';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 
 /** 사이드바 엔트리 문자열 분리자 */
 const SIDEBAR_ENTRY_SEPARATOR = '\u001f';
@@ -33,14 +37,41 @@ function DiagramSidebar({
   onViewGroup,
   onBackToAll,
 }: DiagramSidebarProps) {
+  const { t } = useTranslation();
+  const { ready: dictionaryReady, projectTable } = useDictionaryProjection();
+  /** 사이드바 표시용 테이블 메타 (저장값의 연결 참조·해제 표식 포함, 컬럼 제외) */
   const tableEntries = useCanvasStore(
     useShallow((state) =>
-      state.nodes.map(
-        (node) =>
-          `${node.id}${SIDEBAR_ENTRY_SEPARATOR}${node.data.label}${SIDEBAR_ENTRY_SEPARATOR}${node.data.logicalTableName ?? ''}`,
+      state.nodes.map((node) =>
+        [
+          node.id,
+          node.data.label,
+          node.data.logicalTableName ?? '',
+          node.data.tableTermId ?? '',
+          node.data.tableTermUnlinked ? '1' : '',
+        ].join(SIDEBAR_ENTRY_SEPARATOR),
       ),
     ),
   );
+  /** 테이블 ID → 화면용 투영 (물리명·논리명·잠금) */
+  const projectedTables = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof projectTable>>();
+    for (const entry of tableEntries) {
+      const [id, label, logicalTableName, tableTermId, unlinked] =
+        entry.split(SIDEBAR_ENTRY_SEPARATOR);
+      map.set(
+        id,
+        projectTable({
+          label,
+          logicalTableName: logicalTableName || undefined,
+          tableTermId: tableTermId ? Number(tableTermId) : undefined,
+          tableTermUnlinked: unlinked === '1' || undefined,
+          columns: [],
+        }),
+      );
+    }
+    return map;
+  }, [projectTable, tableEntries]);
   const groups = useCanvasStore((s) => s.groups);
   const reactFlowInstance = useReactFlow();
   const crudActions = useDiagramErdCrudActions();
@@ -52,21 +83,19 @@ function DiagramSidebar({
 
   const tableMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const entry of tableEntries) {
-      const [id, label] = entry.split(SIDEBAR_ENTRY_SEPARATOR);
-      map.set(id, label);
+    for (const [id, view] of projectedTables) {
+      map.set(id, view.label);
     }
     return map;
-  }, [tableEntries]);
+  }, [projectedTables]);
 
   const visibleTableEntries = useMemo(() => {
-    const entries = tableEntries.map((entry) => {
-      const [id, label, logicalTableName] = entry.split(SIDEBAR_ENTRY_SEPARATOR);
-      const logical = logicalTableName?.trim();
+    const entries = [...projectedTables].map(([id, view]) => {
+      const logical = view.logicalTableName?.trim();
       return {
         id,
-        label,
-        displayLabel: logical ? `${logical} (${label})` : label,
+        label: view.label,
+        displayLabel: logical ? `${logical} (${view.label})` : view.label,
       };
     });
 
@@ -76,7 +105,7 @@ function DiagramSidebar({
 
     const activeTableIds = new Set(activeGroup.tableIds);
     return entries.filter((entry) => activeTableIds.has(entry.id));
-  }, [activeGroup, tableEntries]);
+  }, [activeGroup, projectedTables]);
 
   const tableSelectGroup = tableSelectGroupId
     ? (groups.find((group) => group.id === tableSelectGroupId) ?? null)
@@ -96,6 +125,12 @@ function DiagramSidebar({
     const trimmed = newName.trim();
     if (!trimmed) {
       return;
+    }
+    const view = projectedTables.get(tableId);
+    // 캔버스와 같은 잠금 규칙: 사전 용어 연결 테이블은 이름을 직접 바꾸지 않는다(연결 해제 후 편집).
+    if (view && getTableFieldLock(view, dictionaryReady).label) {
+      toast.info(t('erd.tableNode.title.linkedField'));
+      return 'rejected' as const;
     }
     return crudActions.renameTable(tableId, trimmed);
   };

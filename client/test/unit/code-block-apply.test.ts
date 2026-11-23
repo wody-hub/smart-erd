@@ -227,6 +227,29 @@ for (const link of ['termId', 'domainId', 'tableTermId']) {
   });
 }
 
+test('P1-4: 연결 해제 표식이 있으면 저장된 termId가 남아 있어도 이름·타입 편집을 받는다', () => {
+  const h = harness();
+  const column = getColumnYMap(h.table, 'id')!;
+  column.set('termId', 7);
+  column.set('termUnlinked', true);
+  h.table.set('tableTermId', 9);
+  h.table.set('tableTermUnlinked', true);
+  h.commit.patches.push(columnPatch('id', 'type', 'INT', 'TEXT'));
+  assert.equal(h.apply().applied, true);
+  assert.equal(getColumnYMap(h.table, 'id')!.get('type'), 'TEXT');
+  assert.equal(h.table.get('label'), 'people');
+  h.doc.destroy();
+});
+
+test('P1-4: 도메인만 지정한 컬럼은 캔버스처럼 타입만 잠기고 물리명은 고칠 수 있다', () => {
+  const h = harness();
+  getColumnYMap(h.table, 'id')!.set('domainId', 7);
+  h.commit.patches = [columnPatch('id', 'name', 'id', 'user_id')];
+  assert.equal(h.apply().applied, true);
+  assert.equal(getColumnYMap(h.table, 'id')!.get('name'), 'user_id');
+  h.doc.destroy();
+});
+
 test('linked columns still accept PK/NN patches and exact value echoes are noops', () => {
   const h = harness();
   getColumnYMap(h.table, 'id')!.set('termId', 7);

@@ -32,6 +32,7 @@ export function sourceHookHarness(
     useRef: (initial: unknown) => refs[refCursor++] ?? (refs[refCursor - 1] = { current: initial }),
     useMemo: (fn: () => unknown) => fn(),
     useCallback: (fn: unknown) => fn,
+    memo: (component: unknown) => component,
     useEffect: (effect: () => void | (() => void)) => {
       effects.push(effect);
     },
