@@ -360,6 +360,60 @@ export function writeTableRename(
   return write(trimmed);
 }
 
+/** 컬럼 논리명 편집 세션의 잠금 기준 (편집을 시작할 때의 화면 연결 상태) */
+export type ColumnEditBasis = Pick<ProjectedColumn, 'link' | 'domainId'>;
+
+/** 테이블 논리명 편집 세션의 잠금 기준 */
+export type TableEditBasis = Pick<ProjectedTableData, 'tableLink'>;
+
+/**
+ * 컬럼 논리명 입력을 판정한다 (R2: 조합·편집 확정 후에만 잠금).
+ *
+ * 편집을 시작할 때 논리명이 잠기지 않았다면, 그 세션의 입력은 시작 시점 기준으로 판정한다. 중간값
+ * (`회원 번호`를 치다 멈춘 `회원`)이 등록 용어로 읽기 시 자동 연결돼도 같은 세션의 다음 입력은 막지 않는다.
+ * 시작부터 잠긴 기준이나 기준이 없으면 현재 화면 상태로 판정한다.
+ *
+ * @param sessionBasis       편집 시작 시점 기준 (편집 세션이 아니면 undefined)
+ * @param view               현재 화면용 컬럼
+ * @param updates            사용자 조작 의도
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeLogicalNameEdit(
+  sessionBasis: ColumnEditBasis | undefined,
+  view: ColumnEditBasis | undefined,
+  updates: Partial<Column>,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<Partial<Column>> {
+  const basis =
+    sessionBasis && !getColumnFieldLock(sessionBasis, dictionaryVerified).logicalName
+      ? sessionBasis
+      : view;
+  return writeColumnUpdate(basis, updates, dictionaryVerified);
+}
+
+/**
+ * 테이블 논리명 입력을 판정한다 (R2, 컬럼과 같은 규칙).
+ *
+ * @param sessionBasis       편집 시작 시점 기준 (편집 세션이 아니면 undefined)
+ * @param view               현재 화면용 테이블
+ * @param updates            사용자 조작 의도
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeTableLogicalNameEdit(
+  sessionBasis: TableEditBasis | undefined,
+  view: TableEditBasis,
+  updates: TableMetaWrite,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<TableMetaWrite> {
+  const basis =
+    sessionBasis && !getTableFieldLock(sessionBasis, dictionaryVerified).logicalTableName
+      ? sessionBasis
+      : view;
+  return writeTableMeta(basis, updates, dictionaryVerified);
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // ② FK 관계 생성 (명령 시점의 투영된 부모 PK 기준)
 // ────────────────────────────────────────────────────────────────────────────

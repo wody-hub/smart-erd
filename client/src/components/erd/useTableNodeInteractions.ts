@@ -17,12 +17,16 @@ import {
   writeColumnPin,
   writeColumnUnlink,
   writeColumnUpdate,
+  writeLogicalNameEdit,
+  writeTableLogicalNameEdit,
   writeTableMeta,
   writeTablePin,
   writeTableRename,
   writeTableUnlink,
+  type ColumnEditBasis,
   type DictionaryWriteApproved,
   type DictionaryWriteDecision,
+  type TableEditBasis,
   type TableMetaWrite,
 } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import type { TermSelectResult } from './ColumnAutocomplete';
@@ -175,14 +179,23 @@ export function useTableNodeInteractions({
    * 단어 조합 물리명 자동 채움은 유지하고, 해제 표식은 건드리지 않는다.
    * @param newValue 입력 값
    */
-  const handleTableLogicalNameChange = (newValue: string) => {
+  const handleTableLogicalNameChange = (newValue: string, editBasis?: TableEditBasis) => {
     const trimmed = newValue.trim();
     const resolution = resolveLogicalName(newValue);
-    return applyTableMetaUpdates({
-      logicalTableName: trimmed || undefined,
-      label: resolution.isWordCompleteMatch ? resolution.physicalName : label,
-      tableTermId: undefined,
-    });
+    // 편집 세션 중에는 시작 시점 잠금 기준으로 판정한다(R2: 확정 전 중간값의 자동 연결로 막지 않음).
+    return dispatchDecision(
+      writeTableLogicalNameEdit(
+        editBasis,
+        view,
+        {
+          logicalTableName: trimmed || undefined,
+          label: resolution.isWordCompleteMatch ? resolution.physicalName : label,
+          tableTermId: undefined,
+        },
+        dictionaryVerified,
+      ),
+      (value) => crudActions.updateTableMeta(nodeId, value),
+    );
   };
 
   const handleTableSelectTerm = (result: TermSelectResult) => {
@@ -217,10 +230,15 @@ export function useTableNodeInteractions({
   /**
    * 컬럼 논리명 일반 입력. 용어 ID는 쓰지 않는다(결정 ⑤ — 연결은 읽을 때 해석, 명시 선택·고정만 기록).
    * 단어 조합 물리명 자동 채움은 유지하고, 해제 표식은 건드리지 않는다.
-   * @param colId    컬럼 ID
-   * @param newValue 입력 값
+   * @param colId     컬럼 ID
+   * @param newValue  입력 값
+   * @param editBasis 편집 세션 시작 시점의 잠금 기준 (R2)
    */
-  const handleLogicalNameChange = (colId: string, newValue: string) => {
+  const handleLogicalNameChange = (
+    colId: string,
+    newValue: string,
+    editBasis?: ColumnEditBasis,
+  ) => {
     const column = columns.find((item) => item.id === colId);
     const resolution = resolveLogicalName(newValue);
     const updates: Partial<Column> = { logicalName: newValue || undefined };
@@ -236,7 +254,15 @@ export function useTableNodeInteractions({
         updates.type = revertedType;
       }
     }
-    return applyColumnUpdates(colId, updates);
+    return dispatchDecision(
+      writeLogicalNameEdit(
+        editBasis,
+        view.columns.find((item) => item.id === colId),
+        updates,
+        dictionaryVerified,
+      ),
+      (value) => crudActions.updateColumn(nodeId, colId, value),
+    );
   };
 
   const handleSelectTerm = (colId: string, result: TermSelectResult) => {

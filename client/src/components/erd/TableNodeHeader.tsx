@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeftRight, FileCode2, Palette, Pin, Unlink } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
@@ -41,8 +42,11 @@ export interface TableNodeHeaderProps {
   onPin?: () => 'applied' | 'rejected' | void;
   /** 테이블 용어 연결 해제 핸들러 (미리보기 등 편집 불가 화면은 생략) */
   onUnlink?: () => 'applied' | 'rejected' | void;
-  /** 테이블 논리명 변경 핸들러 */
-  onLogicalNameChange: (value: string) => 'applied' | 'rejected' | void;
+  /** 테이블 논리명 변경 핸들러 (편집 세션 중이면 시작 시점 잠금 기준을 함께 넘긴다, R2) */
+  onLogicalNameChange: (
+    value: string,
+    editBasis?: { tableLink: 'none' },
+  ) => 'applied' | 'rejected' | void;
   /** 용어 선택 핸들러 */
   onSelectTerm: (result: TermSelectResult) => 'applied' | 'rejected' | void;
   /** 단어사전 기반 해석 결과 적용 핸들러 */
@@ -93,6 +97,11 @@ export default function TableNodeHeader({
   const { t } = useTranslation();
   /** `ie` 변형이면 물리명(위) + 논리명(아래)을 중앙 정렬로 쌓는다 */
   const isIe = useErdCardVariant() === 'ie';
+  /**
+   * 논리명 편집이 잠기지 않은 상태에서 시작됐는지 (포커스 이탈 시 해제).
+   * 입력 중 중간값의 자동 연결로 입력기를 바꾸거나 다음 입력을 막지 않는다(R2).
+   */
+  const [logicalEditStartedUnlocked, setLogicalEditStartedUnlocked] = useState(false);
 
   /** 헤더 색상 설정 */
   const normalizedHeaderColor = normalizeTableHeaderColor(headerColor);
@@ -200,11 +209,24 @@ export default function TableNodeHeader({
               style={{
                 minWidth: `${Math.max((logicalTableName?.length ?? 0) + 2, 12)}ch`,
               }}
+              onFocus={() => {
+                if (!linkLocked) setLogicalEditStartedUnlocked(true);
+              }}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setLogicalEditStartedUnlocked(false);
+                }
+              }}
             >
-              {isEditing && !linkLocked ? (
+              {isEditing && (!linkLocked || logicalEditStartedUnlocked) ? (
                 <ColumnAutocomplete
                   value={logicalTableName ?? ''}
-                  onChange={onLogicalNameChange}
+                  onChange={(value) =>
+                    onLogicalNameChange(
+                      value,
+                      logicalEditStartedUnlocked ? { tableLink: 'none' } : undefined,
+                    )
+                  }
                   onSelectTerm={onSelectTerm}
                   onSelectDerived={onSelectDerived}
                   onRegisterNew={onRegisterNew}

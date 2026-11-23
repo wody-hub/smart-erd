@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Handle } from '@xyflow/react';
 import { X, AlertTriangle, Pin, Unlink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -53,8 +54,12 @@ export interface EditableColumnRowProps {
   onUpdateColumn: (colId: string, updates: Partial<Column>) => void;
   /** 컬럼 삭제 핸들러 */
   onDeleteColumn: (colId: string) => void;
-  /** 논리명 변경 핸들러 */
-  onLogicalNameChange: (colId: string, value: string) => 'applied' | 'rejected' | void;
+  /** 논리명 변경 핸들러 (편집 세션 중이면 시작 시점 잠금 기준을 함께 넘긴다, R2) */
+  onLogicalNameChange: (
+    colId: string,
+    value: string,
+    editBasis?: Pick<ProjectedColumn, 'link' | 'domainId'>,
+  ) => 'applied' | 'rejected' | void;
   /** 용어 선택 핸들러 */
   onSelectTerm: (colId: string, result: TermSelectResult) => 'applied' | 'rejected' | void;
   /** 단어사전 기반 해석 결과 적용 핸들러 */
@@ -112,6 +117,14 @@ export default function EditableColumnRow({
   const { t } = useTranslation();
   /** 사전 소유 필드 잠금 (화면용 투영 연결 상태 기준) */
   const lock = getColumnFieldLock(col, dictionaryVerified);
+  /**
+   * 논리명 편집 세션의 잠금 기준 (편집을 시작할 때 잠기지 않았던 화면 상태, null이면 편집 중 아님).
+   * 입력 중 중간값이 등록 용어로 자동 연결돼도 확정(포커스 이탈) 전에는 입력기를 바꾸지 않는다(R2).
+   */
+  const [logicalEditBasis, setLogicalEditBasis] = useState<Pick<
+    ProjectedColumn,
+    'link' | 'domainId'
+  > | null>(null);
   const termLocked = lock.name;
   const linkedFieldTitle = termLocked ? t('erd.tableNode.title.linkedField') : undefined;
   const typeLockedTitle = termLocked
@@ -232,11 +245,23 @@ export default function EditableColumnRow({
         <div
           className="flex-[1.2] whitespace-nowrap"
           style={{ minWidth: `${Math.max((col.logicalName?.length ?? 0) + 2, 10)}ch` }}
+          onFocus={() => {
+            if (!lock.logicalName && !logicalEditBasis) {
+              setLogicalEditBasis({ link: col.link, domainId: col.domainId });
+            }
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setLogicalEditBasis(null);
+            }
+          }}
         >
-          {canEdit && !lock.logicalName ? (
+          {canEdit && (!lock.logicalName || logicalEditBasis) ? (
             <ColumnAutocomplete
               value={col.logicalName ?? ''}
-              onChange={(newValue) => onLogicalNameChange(col.id, newValue)}
+              onChange={(newValue) =>
+                onLogicalNameChange(col.id, newValue, logicalEditBasis ?? undefined)
+              }
               onSelectTerm={(result) => onSelectTerm(col.id, result)}
               onSelectDerived={(resolution) => onSelectDerived(col.id, resolution)}
               onRegisterNew={(logicalName) => onRegisterNew(col.id, logicalName)}
