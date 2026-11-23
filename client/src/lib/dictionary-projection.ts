@@ -252,12 +252,14 @@ export function projectColumn(
     });
   }
   const domain = column.domainId != null ? source.findDomainById(column.domainId) : undefined;
-  // 확인되지 않은 사전에서 못 찾은 도메인 참조도 지우지 않는다(저장값 유지, 타입 잠금 유지).
-  const keepStoredDomain = options.verified === false && !domain;
+  // 확인되지 않은 사전에서 못 찾은 도메인 단독 참조도 unverified다 — 저장값을 보이고 잠근다(I3).
+  if (options.verified === false && column.domainId != null && !domain) {
+    return brandProjected<ProjectedColumn>({ ...column, link: 'unverified', retired: false });
+  }
   return brandProjected<ProjectedColumn>({
     ...column,
     termId: undefined,
-    domainId: keepStoredDomain ? column.domainId : domain?.id,
+    domainId: domain?.id,
     type: domain?.physicalType ?? column.type,
     link: 'none',
     retired: false,

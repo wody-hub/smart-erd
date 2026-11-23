@@ -116,6 +116,7 @@ test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입�
   base.tables[0].columns[1].domainId = 13; // :다른도메인 (타입 VARCHAR(10) ≠ BIGINT)
   base.tables[0].columns[1].type = 'VARCHAR(10)';
   assert.deepEqual(reconcileParsedDictionaryState(base, CURRENT, projectTable).violation, {
+    reason: 'type-override',
     table: '회원',
     column: '회원 번호',
   });
@@ -123,6 +124,7 @@ test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입�
   typed.tables[1].columns[0].domainId = undefined; // ::TYPE (새 컬럼, 용어 20은 도메인 11 소유)
   typed.tables[1].columns[0].type = 'TIMESTAMP';
   assert.deepEqual(reconcileParsedDictionaryState(typed, CURRENT, projectTable).violation, {
+    reason: 'type-override',
     table: '자식',
     column: '등록 일시',
   });

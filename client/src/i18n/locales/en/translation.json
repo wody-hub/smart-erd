@@ -1718,9 +1718,13 @@
       "snapshotDelayed": "Document initialization is taking longer than expected. Editing remains locked. Retry the connection.",
       "retrySnapshot": "Retry loading snapshot",
       "headerReadonly": "Real-time sync in progress",
+      "headerLockedProtocol": "Server protocol unsupported — editing locked",
       "sharedDraftOverlaySuppressed": "Large diagrams hide the shared draft preview to keep the canvas responsive. Code-first drafts will appear on the ERD after they are applied.",
       "banner": {
         "title": "Preview is already visible",
+        "titleIssue": {
+          "server-protocol-unsupported": "Server protocol unsupported — editing locked"
+        },
         "description": "Editing will unlock automatically once real-time sync finishes.",
         "descriptionDisconnected": "Real-time sync is delayed. Editing will unlock automatically once the connection recovers.",
         "descriptionIssue": {
@@ -1848,17 +1852,20 @@
     "tableDefinitionExport": {
       "downloaded": "Table definition downloaded",
       "failed": "Failed to download table definition",
-      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the table definition was not generated. Try again after the dictionary refreshes."
+      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the table definition was not generated. Try again after the dictionary refreshes.",
+      "dictionaryNotReady": "The dictionary is not loaded yet, so the table definition was not requested. Try again shortly."
     },
     "columnDefinitionExport": {
       "downloaded": "Column definition downloaded",
       "failed": "Failed to download column definition",
-      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the column definition was not generated. Try again after the dictionary refreshes."
+      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the column definition was not generated. Try again after the dictionary refreshes.",
+      "dictionaryNotReady": "The dictionary is not loaded yet, so the column definition was not requested. Try again shortly."
     },
     "indexDefinitionExport": {
       "downloaded": "Index definition downloaded",
       "failed": "Failed to download index definition",
-      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the index definition was not generated. Try again after the dictionary refreshes."
+      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the index definition was not generated. Try again after the dictionary refreshes.",
+      "dictionaryNotReady": "The dictionary is not loaded yet, so the index definition was not requested. Try again shortly."
     },
     "codeEditor": {
       "placeholder": "-- Enter SQL DDL here...\n-- Example:\n-- CREATE TABLE users (\n--   id SERIAL PRIMARY KEY,\n--   name VARCHAR(100) NOT NULL\n-- );",
@@ -1899,7 +1906,8 @@
       "refreshConfirmDescriptionRemotePending": "To reconcile remote changes, your local draft will be discarded and the code will be regenerated from the ERD. Continue?",
       "refreshConfirmDescriptionInvalidDraft": "Your current draft has syntax errors. It will be discarded and regenerated from the ERD. Continue?",
       "refreshConfirmDescriptionStaleDraft": "Your stale shared draft will be discarded and the code will be reset to the saved ERD state. Continue?",
-      "termOwnsDomainApply": "{{table}}.{{column}} is linked to a dictionary term, so its domain and type come from the term. Remove the domain/type from the DSL or unlink the column on the canvas."
+      "termOwnsDomainApply": "{{table}}.{{column}} is linked to a dictionary term, so its domain and type come from the term. Remove the domain/type from the DSL or unlink the column on the canvas.",
+      "ambiguousApply": "{{table}}.{{column}} could not be matched unambiguously, so nothing was applied. Keep either the logical or the physical name of tables/columns with dictionary links or unlink markers, make overlapping names distinct, then apply again."
     },
     "lock": {
       "lockedBy": "{{name}} is editing",

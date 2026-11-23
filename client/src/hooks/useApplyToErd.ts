@@ -448,11 +448,11 @@ export function useApplyToErd({
       );
       if (violation) {
         if (source === 'manual') {
+          const args = { table: violation.table, column: violation.column ?? '' };
           toast.error(
-            t('erd.codeEditor.termOwnsDomainApply', {
-              table: violation.table,
-              column: violation.column,
-            }),
+            violation.reason === 'ambiguous'
+              ? t('erd.codeEditor.ambiguousApply', args)
+              : t('erd.codeEditor.termOwnsDomainApply', args),
           );
         }
         return false;

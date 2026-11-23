@@ -224,3 +224,42 @@ test('통합 모드 블록 편집은 사전이 쓰기용으로 확인된 뒤에�
   const panel = readFileSync('src/components/erd/DslEditableProjectionPanel.tsx', 'utf8');
   assert.match(panel, /const ready =\s*commandReady && runtime\.ready && projection\.status === 'ready' && isDictionaryComplete;/);
 });
+
+test('Astra ③: 미확인 사전에서 못 찾은 도메인 단독 참조도 unverified로 잠겨 일반 논리명 입력이 지우지 못한다', () => {
+  const view = projectColumn({ id: 'd1', name: 'amt', type: 'DECIMAL', logicalName: '금액', domainId: 91 }, STALE_SOURCE, { verified: false });
+  assert.equal(view.link, 'unverified');
+  assert.equal(view.domainId, 91);
+  assert.equal(isLockedColumnUpdate(view, { logicalName: '금액2', domainId: undefined }), true);
+  const verified = projectColumn({ id: 'd1', name: 'amt', type: 'DECIMAL', logicalName: '금액', domainId: 91 }, STALE_SOURCE, { verified: true });
+  assert.equal(verified.link, 'none');
+});
+
+test('QA F 규칙: 미확인 사전에서 저장 참조가 없는 행(자동 연결 후보 포함)은 편집할 수 있고 추론 결과를 쓰지 않는다', () => {
+  const applied: Array<{ colId: string; updates: Partial<Column> }> = [];
+  const h = sourceHookHarness('src/components/erd/useTableNodeInteractions.ts', {
+    core: { useSensor: () => ({}), useSensors: () => [], PointerSensor: class {}, KeyboardSensor: class {} },
+    sortable: { sortableKeyboardCoordinates: () => ({}) },
+    'use-diagram-erd-crud-actions': {
+      useDiagramErdCrudActions: () => ({
+        updateColumn: (_n: string, colId: string, updates: Partial<Column>) => {
+          applied.push({ colId, updates });
+          return 'applied';
+        },
+      }),
+    },
+    'use-diagram-erd-edge-actions': { useDiagramErdEdgeActions: () => ({}) },
+    'dictionary-link-lock': linkLock,
+    erdDictionaryData: { revertDomainTypeIfNeeded: () => undefined },
+  });
+  const hook = h.exports.useTableNodeInteractions as (options: unknown) => {
+    handleLogicalNameChange: (colId: string, value: string) => string | undefined;
+  };
+  const data: TableNodeData = { label: 't', columns: [{ id: 'i1', name: 'reg_dt', type: 'DATE', logicalName: '등록 일시' }] };
+  // 스냅샷 abort: 캐시 없음 → pending 투영 (추론 불가)
+  const view = projectTableDataPending(data);
+  assert.equal(view.columns[0].link, 'none');
+  const result = h.render(() => hook({ nodeId: 'n', label: 't', columns: data.columns, view, dictionaryVerified: false, resolveLogicalName: STALE_SOURCE.resolveLogicalName, findDomainById: () => undefined, canNavigateToCode: false }));
+  assert.equal(result.handleLogicalNameChange('i1', '등록 일시 2'), 'applied');
+  assert.equal(applied[0].updates.termId, undefined, '추론 결과(termId)를 쓰지 않는다');
+  assert.equal('termId' in applied[0].updates && applied[0].updates.termId === undefined, true);
+});

@@ -51,6 +51,7 @@ import {
   shouldClearSharedSchemaDraftAfterPersistedApply,
   writeSharedSchemaDraftSnapshot,
   type SharedSchemaDraftSnapshot,
+  type SharedSchemaDraftWriteInput,
 } from '@/lib/shared-schema-draft';
 import {
   clearCodeModeSharedDraft,
@@ -789,53 +790,53 @@ export default function DslCodeEditorPanel({
    *
    * @returns 저장할 shared schema draft snapshot. 반영 대상이 없으면 null
    */
-  const buildCurrentSharedSchemaDraftSnapshot = useCallback((): Omit<
-    SharedSchemaDraftSnapshot,
-    'updatedAt'
-  > | null => {
-    const currentText = readCurrentDslText();
-    const isIntentionalBlank = currentText.trim().length === 0;
-    const isConfirmedBlank = isIntentionalBlank && confirmedBlankDraftRef.current;
+  const buildCurrentSharedSchemaDraftSnapshot =
+    useCallback((): SharedSchemaDraftWriteInput | null => {
+      const currentText = readCurrentDslText();
+      const isIntentionalBlank = currentText.trim().length === 0;
+      const isConfirmedBlank = isIntentionalBlank && confirmedBlankDraftRef.current;
 
-    if (isConfirmedBlank) {
+      if (isConfirmedBlank) {
+        return {
+          mode: 'dsl',
+          baselineRevision: draftBaselineRevisionRef.current,
+          schemaHash: null,
+          tables: [],
+          relations: [],
+          positions: previewPositionOverrides,
+          isIntentionalBlank: true,
+          isConfirmedBlank: true,
+          sourceText: currentText,
+        };
+      }
+
+      if (parsedText !== currentText) {
+        return null;
+      }
+
+      if (!parseResult?.result || errorCount > 0 || !parsedSchemaHash) {
+        return null;
+      }
+
       return {
         mode: 'dsl',
         baselineRevision: draftBaselineRevisionRef.current,
-        schemaHash: null,
-        tables: [],
-        relations: [],
+        schemaHash: parsedSchemaHash,
+        tables: parseResult.result.tables,
+        relations: parseResult.result.relations,
         positions: previewPositionOverrides,
-        isIntentionalBlank: true,
-        isConfirmedBlank: true,
+        isIntentionalBlank: false,
+        isConfirmedBlank: false,
+        sourceText: currentText,
       };
-    }
-
-    if (parsedText !== currentText) {
-      return null;
-    }
-
-    if (!parseResult?.result || errorCount > 0 || !parsedSchemaHash) {
-      return null;
-    }
-
-    return {
-      mode: 'dsl',
-      baselineRevision: draftBaselineRevisionRef.current,
-      schemaHash: parsedSchemaHash,
-      tables: parseResult.result.tables,
-      relations: parseResult.result.relations,
-      positions: previewPositionOverrides,
-      isIntentionalBlank: false,
-      isConfirmedBlank: false,
-    };
-  }, [
-    errorCount,
-    parsedText,
-    parseResult?.result,
-    parsedSchemaHash,
-    previewPositionOverrides,
-    readCurrentDslText,
-  ]);
+    }, [
+      errorCount,
+      parsedText,
+      parseResult?.result,
+      parsedSchemaHash,
+      previewPositionOverrides,
+      readCurrentDslText,
+    ]);
 
   /**
    * 현재 shared schema draft를 즉시 Y.Doc에 반영한다.
@@ -905,8 +906,12 @@ export default function DslCodeEditorPanel({
       snapshot.positions,
     );
 
+    // 초안 테이블은 파싱 당시 값이다. 텍스트를 만들 때는 현재 사전 투영을 거쳐 화면과 같은 값을 보인다(QA N2).
     return generateDsl(
-      normalizePreviewNodesForDslGeneration(graphForGenerate.nodes),
+      projectNodesForOutput(
+        normalizePreviewNodesForDslGeneration(graphForGenerate.nodes),
+        projectTable,
+      ),
       graphForGenerate.edges,
       {
         findTermById,

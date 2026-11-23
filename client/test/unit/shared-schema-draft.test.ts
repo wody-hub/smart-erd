@@ -244,6 +244,7 @@ test('clearSharedSchemaDraft 는 snapshot 전체를 제거한다', () => {
     isIntentionalBlank: false,
     isConfirmedBlank: false,
     updatedAt: readSharedSchemaDraftSnapshot(doc).updatedAt,
+    sourceTextHash: null,
   });
 });
 

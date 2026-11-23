@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { djb2 } from './hash.js';
 import type { ParsedRelation, ParsedTable, DdlParseResult } from './ddl-parser.js';
 import type { DiagramPreviewPositionRecord } from './diagram-code-draft.js';
 import { buildParsedSchemaHash } from './code-sync-schema-hash.js';
@@ -27,6 +28,8 @@ const SHARED_SCHEMA_DRAFT_UPDATED_AT_KEY = 'updatedAt';
 const SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY = 'isIntentionalBlank';
 /** shared schema draft confirmed blank 키 */
 const SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY = 'isConfirmedBlank';
+/** 초안의 원문 텍스트 해시. 파생 테이블이 아니라 이 값이 "초안이 바뀌었는지"의 기준이다(I1). */
+const SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY = 'sourceTextHash';
 
 /** code 모드 shared schema draft snapshot */
 export interface SharedSchemaDraftSnapshot {
@@ -48,7 +51,18 @@ export interface SharedSchemaDraftSnapshot {
   isConfirmedBlank: boolean;
   /** 마지막 갱신 시각 (epoch ms) */
   updatedAt: number | null;
+  /** 초안 원문 텍스트 해시 (구 초안·읽기 전 값은 null) */
+  sourceTextHash?: string | null;
 }
+
+/** 쓰기 입력: 저장 필드 + 원문 텍스트(해시로 저장) */
+export type SharedSchemaDraftWriteInput = Omit<
+  SharedSchemaDraftSnapshot,
+  'updatedAt' | 'sourceTextHash'
+> & {
+  /** 초안 원문 텍스트. 같은 텍스트면 사전 변경으로 파생 테이블이 달라져도 쓰지 않는다. */
+  sourceText?: string;
+};
 
 /**
  * legacy shared code draft graph에서 위치 정보만 추출한다.
@@ -168,8 +182,10 @@ export function readSharedSchemaDraftSnapshot(doc: Y.Doc): SharedSchemaDraftSnap
   const mode = draftMap.get(SHARED_SCHEMA_DRAFT_MODE_KEY);
   const baselineRevision = draftMap.get(SHARED_SCHEMA_DRAFT_BASELINE_KEY);
   const schemaHash = draftMap.get(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY);
+  const sourceTextHash = draftMap.get(SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY);
 
   return {
+    sourceTextHash: typeof sourceTextHash === 'string' ? sourceTextHash : null,
     mode: mode === 'dsl' ? 'dsl' : 'dsl',
     baselineRevision: typeof baselineRevision === 'string' ? baselineRevision : null,
     schemaHash: typeof schemaHash === 'string' ? schemaHash : null,
@@ -240,24 +256,36 @@ export function shouldClearSharedSchemaDraftAfterPersistedApply(
  */
 export function writeSharedSchemaDraftSnapshot(
   doc: Y.Doc,
-  snapshot: Omit<SharedSchemaDraftSnapshot, 'updatedAt'>,
+  snapshot: SharedSchemaDraftWriteInput,
   origin: unknown,
 ): boolean {
   const draftMap = getSharedSchemaDraftMap(doc);
   const nextTables = JSON.stringify(snapshot.tables);
   const nextRelations = JSON.stringify(snapshot.relations);
   const nextPositions = JSON.stringify(snapshot.positions);
+  const nextSourceTextHash = snapshot.sourceText === undefined ? null : djb2(snapshot.sourceText);
   const current = readSharedSchemaDraftSnapshot(doc);
-
-  if (
+  const userInputsUnchanged =
     current.mode === snapshot.mode &&
     current.baselineRevision === snapshot.baselineRevision &&
+    JSON.stringify(current.positions) === nextPositions &&
+    current.isIntentionalBlank === snapshot.isIntentionalBlank &&
+    current.isConfirmedBlank === snapshot.isConfirmedBlank;
+
+  // 텍스트 키: 원문 텍스트·위치·공백 플래그가 같으면 파생값(테이블·관계·해시)이 달라도 쓰지 않는다(I1).
+  if (
+    userInputsUnchanged &&
+    nextSourceTextHash !== null &&
+    current.sourceTextHash === nextSourceTextHash
+  ) {
+    return false;
+  }
+  if (
+    userInputsUnchanged &&
     current.schemaHash === snapshot.schemaHash &&
     JSON.stringify(current.tables) === nextTables &&
     JSON.stringify(current.relations) === nextRelations &&
-    JSON.stringify(current.positions) === nextPositions &&
-    current.isIntentionalBlank === snapshot.isIntentionalBlank &&
-    current.isConfirmedBlank === snapshot.isConfirmedBlank
+    current.sourceTextHash === nextSourceTextHash
   ) {
     return false;
   }
@@ -292,6 +320,11 @@ export function writeSharedSchemaDraftSnapshot(
       draftMap.delete(SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY);
     }
 
+    if (nextSourceTextHash) {
+      draftMap.set(SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY, nextSourceTextHash);
+    } else {
+      draftMap.delete(SHARED_SCHEMA_DRAFT_SOURCE_TEXT_HASH_KEY);
+    }
     draftMap.set(SHARED_SCHEMA_DRAFT_UPDATED_AT_KEY, Date.now());
   }, origin);
   return true;
@@ -388,7 +421,7 @@ export function buildParseResultFromSharedSchemaDraft(
 export function buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(
   snapshot: CodeModeSharedDraftSnapshot,
   dictionary: DslDictionary,
-): Omit<SharedSchemaDraftSnapshot, 'updatedAt'> | null {
+): SharedSchemaDraftWriteInput | null {
   const positions = extractLegacyDraftPositions(snapshot);
 
   if (snapshot.isIntentionalBlank && snapshot.isConfirmedBlank) {
