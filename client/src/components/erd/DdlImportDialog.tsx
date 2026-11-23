@@ -19,6 +19,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useDiagramErdCrudActions } from '@/collaboration/channel/diagram/use-diagram-erd-crud-actions';
+import { planParsedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { useDarkMode } from '@/hooks/useDarkMode';
 import { useDdlParse } from '@/hooks/useDdlParse';
 import '@/lib/monaco-setup';
@@ -44,6 +46,7 @@ interface DdlImportDialogProps {
 export default function DdlImportDialog({ open, onOpenChange }: DdlImportDialogProps) {
   const { t } = useTranslation();
   const crudActions = useDiagramErdCrudActions();
+  const { projectTable } = useDictionaryProjection();
 
   const { dbms, ddlText, parseResult, parsing, handleDdlChange, handleDbmsChange, resetParse } =
     useDdlParse();
@@ -53,7 +56,18 @@ export default function DdlImportDialog({ open, onOpenChange }: DdlImportDialogP
     if (!parseResult || parseResult.tables.length === 0) return;
 
     try {
-      if (crudActions.importDdl(parseResult) !== 'applied') return;
+      // 가져오기는 기존 항목과 대응하지 않는 새 키만 만든다(R3). 판정은 저장 모델 작성기가 한다.
+      const plan = planParsedSchemaWrite(parseResult, [], projectTable);
+      if (!plan.approved) {
+        const { table, column } = plan.violation ?? { table: '' };
+        toast.error(
+          column
+            ? t('erd.codeEditor.duplicatePhysicalNameApply', { table, column })
+            : t('erd.codeEditor.duplicateTablePhysicalNameApply', { table }),
+        );
+        return;
+      }
+      if (crudActions.importDdl(plan.approved) !== 'applied') return;
       toast.success(t('erd.ddlImport.success', { count: parseResult.tables.length }));
       handleClose();
     } catch (err) {

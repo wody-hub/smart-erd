@@ -2006,7 +2006,8 @@
       "identifying": "식별 관계",
       "identifyingDesc": "부모 PK가 자식 복합키에 포함됩니다. 자식은 부모 없이 존재할 수 없습니다.",
       "nonIdentifying": "비식별 관계",
-      "nonIdentifyingDesc": "부모 PK가 자식의 일반 FK 컬럼으로 추가됩니다. 자식은 독립적으로 존재할 수 있습니다."
+      "nonIdentifyingDesc": "부모 PK가 자식의 일반 FK 컬럼으로 추가됩니다. 자식은 독립적으로 존재할 수 있습니다.",
+      "dictionaryPending": "사전을 확인하는 중이라 아직 FK를 만들 수 없습니다. 잠시 후 다시 시도하세요."
     },
     "edge": {
       "deleteTitle": "연결 삭제",

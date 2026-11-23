@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { formatDslPreservingSource } from '../../src/lib/dsl-canonical-format.js';
 import { parseDsl } from '../../src/lib/dsl-parser.js';
-import { reconcileParsedDictionaryState } from '../../src/lib/dsl-dictionary-ownership.js';
+import { planParsedSchemaWrite } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectTableData,
@@ -46,7 +46,7 @@ test('적용·포맷은 원문 기준: 자동 연결 컬럼에 원문에 없던 
     ] } },
   ];
   const reparsed = parseDsl(formatted, DICT);
-  const { violation } = reconcileParsedDictionaryState(reparsed.result, current, projectTable);
+  const { violation } = planParsedSchemaWrite(reparsed.result, current, projectTable);
   assert.equal(violation, undefined);
   // 멱등: 포맷된 원문을 다시 포맷해도 같다
   assert.equal(formatDslPreservingSource(formatted, reparsed.result.tableRanges), formatted);

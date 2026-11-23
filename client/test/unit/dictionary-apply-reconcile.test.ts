@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import * as Y from 'yjs';
-import { reconcileParsedDictionaryState } from '../../src/lib/dsl-dictionary-ownership.js';
+import { planParsedSchemaWrite } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectNodesForOutput,
@@ -177,7 +177,7 @@ test('I2: DSL 재적용은 파서가 해석한 용어 ID를 쓰지 않고 저장
   const parsed = parseDsl(dsl, DSL_DICTIONARY);
   assert.equal(parsed.result.tables[0].columns[0].termId, 2, '파서는 같은 이름의 활성 용어 2로 해석한다');
   assert.equal(parsed.result.tables[0].columns[2].termId, 20, '파서는 추론 컬럼에도 ID를 준다');
-  const reconciled = reconcileParsedDictionaryState(parsed.result, current, projectTable);
+  const reconciled = planParsedSchemaWrite(parsed.result, current, projectTable);
   assert.equal(reconciled.violation, undefined);
   const [table] = reconciled.result.tables;
   assert.equal(table.tableTermId, undefined);
@@ -192,13 +192,13 @@ test('I2: DSL 재적용은 파서가 해석한 용어 ID를 쓰지 않고 저장
 
 test('I2: 새 컬럼도 파서의 용어 ID를 기록하지 않는다(읽을 때 추론) — 단 용어 도메인과 다른 타입은 거절', () => {
   const parsed = parseDsl("Table 회원 {\n  '등록 일시'\n}", DSL_DICTIONARY);
-  const reconciled = reconcileParsedDictionaryState(parsed.result, [], projectTable);
+  const reconciled = planParsedSchemaWrite(parsed.result, [], projectTable);
   assert.equal(reconciled.violation, undefined);
   assert.equal(reconciled.result.tables[0].columns[0].termId, undefined);
   assert.equal(reconciled.result.tables[0].columns[0].name, '등록 일시', '저장 이름은 DSL의 입력 이름');
   assert.equal(reconciled.result.tables[0].tableTermId, undefined);
   const override = parseDsl("Table 회원 {\n  '등록 일시' ::DATE\n}", DSL_DICTIONARY);
-  const rejected = reconcileParsedDictionaryState(override.result, [], projectTable);
+  const rejected = planParsedSchemaWrite(override.result, [], projectTable);
   assert.deepEqual(rejected.violation, { reason: 'type-override', table: '회원', column: '등록 일시' });
 });
 
@@ -209,13 +209,13 @@ test('결정(메인 세션): 연결 컬럼의 :도메인/::타입 덮어쓰기�
     "Table 회원 {\n  수량 ::INT\n  '고객 번호' ::INT [PK]\n  '등록 일시'\n  비고 ::VARCHAR(10)\n}",
     DSL_DICTIONARY,
   );
-  const reconciled = reconcileParsedDictionaryState(parsed.result, current, projectTable);
+  const reconciled = planParsedSchemaWrite(parsed.result, current, projectTable);
   assert.deepEqual(reconciled.violation, { reason: 'type-override', table: '회원', column: '고객 번호' }, '투영 BIGINT 연결 컬럼에 INT');
   const ok = parseDsl(
     "Table 회원 {\n  수량 ::INT\n  '고객 번호' ::BIGINT [PK]\n  '등록 일시'\n  비고 ::VARCHAR(10)\n}",
     DSL_DICTIONARY,
   );
-  const accepted = reconcileParsedDictionaryState(ok.result, current, projectTable);
+  const accepted = planParsedSchemaWrite(ok.result, current, projectTable);
   assert.equal(accepted.violation, undefined);
   assert.equal(accepted.result.tables[0].columns[3].type, 'VARCHAR(10)', '해제 컬럼 타입은 사용자 값');
   assert.equal(accepted.result.tables[0].columns[3].termUnlinked, true);
@@ -239,7 +239,7 @@ test('I2: 생성 DDL 재가져오기(물리명 대응)도 참조·표식·저장
   const current = storedNodes();
   const parsed = await parsedDdlOf(current);
   assert.equal(parsed.tables[0].columns[1].name, 'cust_no');
-  const reconciled = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const reconciled = planParsedSchemaWrite(parsed, current, projectTable);
   assert.equal(reconciled.violation, undefined);
   const [table] = reconciled.result.tables;
   assert.equal(table.name, 'my_member');
@@ -253,8 +253,8 @@ test('Astra 공백 3: DSL 증분·전체 적용과 DDL 재가져오기 뒤 Y.Doc
   const current = storedNodes();
   const dsl = generateDsl(projectNodesForOutput(current, projectTable), [], { findTermById, findDomainById });
   const cases = [
-    { name: 'dsl', result: reconcileParsedDictionaryState(parseDsl(dsl, DSL_DICTIONARY).result, current, projectTable).result },
-    { name: 'ddl', result: reconcileParsedDictionaryState(await parsedDdlOf(current), current, projectTable).result },
+    { name: 'dsl', result: planParsedSchemaWrite(parseDsl(dsl, DSL_DICTIONARY).result, current, projectTable).result },
+    { name: 'ddl', result: planParsedSchemaWrite(await parsedDdlOf(current), current, projectTable).result },
   ];
   for (const { name, result } of cases) {
     // 증분(diff) 경로
@@ -361,7 +361,7 @@ test('QA B3: 주석만 바뀐 레거시 DSL "ERD만 반영"은 자동 연결 컬
       ],
     },
   ]);
-  const { result, violation } = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
   assert.equal(violation, undefined);
   assert.deepEqual(linkFields(result.tables[0].columns[0] as Column), linkFields(current[0].data.columns[0]));
 });
@@ -380,7 +380,7 @@ test('Astra ② 일대일: 같은 논리명의 두 컬럼은 물리명으로 각
   ];
   // DDL: qty INT COMMENT '수량', custom INT COMMENT '수량' (투영 물리명 qty = 용어 2)
   const parsed = parsedResult([{ name: 'order', comment: '주문', columns: [col('qty', '수량', { type: 'BIGINT' }), col('custom', '수량')] }]);
-  const { result, violation } = reconcileParsedDictionaryState({ ...parsed, dialect: 'mysql' }, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite({ ...parsed, dialect: 'mysql' }, current, projectTable);
   assert.equal(violation, undefined);
   const [a, b] = result.tables[0].columns;
   assert.deepEqual([a.name, a.termId, a.termUnlinked], ['old', 2, undefined]);
@@ -396,7 +396,7 @@ test('Astra ② 논리명 없는 테이블은 DSL 식별자(물리명)로 대응
   const dsl = generateDsl(projectNodesForOutput(current, projectTable), [], { findTermById, findDomainById });
   const parsed = parseDsl(dsl, DSL_DICTIONARY);
   assert.equal(parsed.result.tables[0].name, 'mbr', '파서는 회원을 단어 조합으로 재해석한다');
-  const { result, violation } = reconcileParsedDictionaryState(parsed.result, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed.result, current, projectTable);
   assert.equal(violation, undefined);
   assert.equal(result.tables[0].name, '회원', '저장 라벨 유지');
   assert.equal(result.tables[0].columns[0].termUnlinked, true);
@@ -415,7 +415,7 @@ test('R1/R4 결정적 키: 다른 테이블로 옮긴 컬럼은 새 항목(상�
     { name: 'a', logicalTableName: 'A', columns: [col('memo', '비고', { type: 'TEXT' })] },
     { name: 'b', logicalTableName: 'B', columns: [col('cust_no', '고객 번호', { type: 'BIGINT', termId: 8, domainId: 12 })] },
   ]);
-  const { result, violation } = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
   assert.equal(violation, undefined, '모호 거절 없음');
   assert.equal(result.tables[1].columns[0].termId, undefined, '새 키의 컬럼은 상태 없음(읽을 때 자동 연결)');
   assert.equal(result.tables[1].columns[0].domainId, undefined, '명시하지 않은 도메인은 기록하지 않는다(R3)');
@@ -433,7 +433,7 @@ test('R4: 연결·해제 컬럼의 이름을 텍스트로 바꾸면 삭제+추�
     col('other', '다른 이름', { type: 'BIGINT' }),
     col('reg_dt', '등록 일시', { type: 'TIMESTAMP', termId: 20, domainId: 13 }),
   ] }]);
-  const { result, violation } = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
   assert.equal(violation, undefined);
   assert.deepEqual(result.tables[0].columns.map((c) => [c.termId, c.termUnlinked, c.domainId]), [
     [undefined, undefined, undefined],
@@ -450,7 +450,7 @@ test('R1 순번: 같은 논리명 두 컬럼(QA N2)은 출현 순서로 각자 �
     ] } },
   ];
   const parsed = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('qty', '수량', { type: 'BIGINT', termId: 2, domainId: 11 }), col('qty', '수량', { type: 'BIGINT', termId: 2, domainId: 11 })] }]);
-  const { result, violation } = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
   assert.equal(violation, undefined);
   assert.deepEqual(result.tables[0].columns.map((c) => [c.name, c.termId, c.termUnlinked]), [['old', 2, undefined], ['custom', undefined, true]]);
 });
@@ -462,7 +462,7 @@ test('R1: 테이블 논리명과 라벨을 둘 다 바꾸면 새 테이블이고
     ] } },
   ];
   const parsed = parsedResult([{ name: 'z', logicalTableName: 'Z', columns: [col('cust_no', '고객 번호', { type: 'BIGINT', termId: 8 })] }]);
-  const { result, violation } = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
   assert.equal(violation, undefined);
   assert.equal(result.tables[0].tableTermUnlinked, undefined);
   assert.equal(result.tables[0].columns[0].termId, undefined);
@@ -475,7 +475,7 @@ test('저장명 충돌: 승계한 저장 물리명과 새 컬럼의 물리명이
     ] } },
   ];
   const parsed = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('qty', '수량', { type: 'BIGINT', termId: 2, domainId: 11 }), col('old', '옛값', { type: 'INT' })] }]);
-  const { violation } = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const { violation } = planParsedSchemaWrite(parsed, current, projectTable);
   assert.deepEqual(violation, { reason: 'duplicate-name', table: 'A', column: '옛값' });
 });
 
@@ -490,7 +490,7 @@ test('R3/R5: 새 컬럼은 텍스트에 명시한 :도메인만 기록하고, �
     col('amt', '금액', { type: 'BIGINT', domainId: 12, domainExplicit: true }),
     col('cnt', '건수', { type: 'INT', domainId: 11 }),
   ] }]);
-  const { result, violation } = reconcileParsedDictionaryState(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
   assert.equal(violation, undefined);
   const [no, amt, cnt] = result.tables[0].columns;
   assert.deepEqual([no.domainId, no.type], [11, 'INTEGER'], '다른 도메인 명시: domainId만 바꾸고 타입은 도메인 소유(저장값 유지)');
@@ -507,19 +507,19 @@ test('QA B / Astra ③: 도메인 단독 컬럼의 타입은 도메인이 정하
   ];
   // DSL 재적용: 같은 도메인 → 타입은 도메인 소유, 저장값 유지
   const same = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('no', '번호', { type: 'BIGINT', domainId: 12, domainExplicit: true })] }]);
-  const r1 = reconcileParsedDictionaryState(same, current, projectTable);
+  const r1 = planParsedSchemaWrite(same, current, projectTable);
   assert.equal(r1.violation, undefined);
   assert.deepEqual([r1.result.tables[0].columns[0].type, r1.result.tables[0].columns[0].domainId], ['INTEGER', 12]);
   // DDL 왕복(도메인 표현 불가): 도메인 단독 참조 보존
   const ddl = parsedResult([{ name: 'a', comment: 'A', columns: [col('no', '번호', { type: 'BIGINT' })] }]);
-  const r2 = reconcileParsedDictionaryState({ ...ddl, dialect: 'postgresql' }, current, projectTable);
+  const r2 = planParsedSchemaWrite({ ...ddl, dialect: 'postgresql' }, current, projectTable);
   assert.deepEqual([r2.result.tables[0].columns[0].type, r2.result.tables[0].columns[0].domainId], ['INTEGER', 12]);
   // DSL에서 도메인을 바꾸면 새 도메인과 그 타입을 쓴다
   const changed = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('no', '번호', { type: 'BIGINT', domainId: 11, domainExplicit: true })] }]);
-  const r3 = reconcileParsedDictionaryState(changed, current, projectTable);
+  const r3 = planParsedSchemaWrite(changed, current, projectTable);
   assert.deepEqual([r3.result.tables[0].columns[0].type, r3.result.tables[0].columns[0].domainId], ['INTEGER', 11], 'R5: 타입은 도메인 소유라 쓰지 않는다');
   // DSL ::타입은 도메인 해제(사용자 값)
   const typed = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('no', '번호', { type: 'VARCHAR(10)', typeExplicit: true })] }]);
-  const r4 = reconcileParsedDictionaryState(typed, current, projectTable);
+  const r4 = planParsedSchemaWrite(typed, current, projectTable);
   assert.deepEqual([r4.result.tables[0].columns[0].type, r4.result.tables[0].columns[0].domainId], ['VARCHAR(10)', undefined]);
 });

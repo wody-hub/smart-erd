@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { getColumnFieldLock, getTableFieldLock } from '../../src/lib/dictionary-link-lock.js';
 import {
   buildColumnUnlinkUpdates,
   buildTableUnlinkUpdates,
-  getColumnFieldLock,
-  getTableFieldLock,
   isLockedColumnUpdate,
-} from '../../src/lib/dictionary-link-lock.js';
+} from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectColumn,

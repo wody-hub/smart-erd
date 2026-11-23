@@ -1,10 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import {
-  getColumnFieldLock,
-  getTableFieldLock,
-  isLockedColumnUpdate,
-} from '../../src/lib/dictionary-link-lock.js';
+import { getColumnFieldLock, getTableFieldLock } from '../../src/lib/dictionary-link-lock.js';
+import { isLockedColumnUpdate } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectColumn,
@@ -13,6 +10,7 @@ import {
 } from '../../src/lib/dictionary-projection.js';
 import { sourceHookHarness } from '../helpers/source-hook-harness.js';
 import * as linkLock from '../../src/lib/dictionary-link-lock.js';
+import * as erdDictionaryWriter from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import type { Term, Domain, Word } from '../../src/types/dictionary.js';
 import type { Column, TableNodeData } from '../../src/types/erd.js';
 
@@ -168,6 +166,7 @@ function interactionHarness(verified: boolean) {
     },
     'use-diagram-erd-edge-actions': { useDiagramErdEdgeActions: () => ({}) },
     'dictionary-link-lock': linkLock,
+    'erd-dictionary-writer': erdDictionaryWriter,
     // 실제 모듈은 API·i18n까지 끌어온다. 이 테스트의 컬럼은 도메인이 없어 되돌릴 타입이 없다.
     erdDictionaryData: { revertDomainTypeIfNeeded: () => undefined },
   });
@@ -255,6 +254,7 @@ test('C: 미확인 사전에서 캐시에 있는 도메인 컬럼의 논리명�
     },
     'use-diagram-erd-edge-actions': { useDiagramErdEdgeActions: () => ({}) },
     'dictionary-link-lock': linkLock,
+    'erd-dictionary-writer': erdDictionaryWriter,
     erdDictionaryData: { revertDomainTypeIfNeeded: () => 'VARCHAR(255)' },
   });
   const hook = h.exports.useTableNodeInteractions as (options: unknown) => {
@@ -282,6 +282,7 @@ test('QA F 규칙: 미확인 사전에서 저장 참조가 없는 행(자동 연
     },
     'use-diagram-erd-edge-actions': { useDiagramErdEdgeActions: () => ({}) },
     'dictionary-link-lock': linkLock,
+    'erd-dictionary-writer': erdDictionaryWriter,
     erdDictionaryData: { revertDomainTypeIfNeeded: () => undefined },
   });
   const hook = h.exports.useTableNodeInteractions as (options: unknown) => {

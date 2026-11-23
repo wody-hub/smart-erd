@@ -23,9 +23,9 @@ import type { DiagramWorkModeCapabilities } from '@/lib/diagram-work-mode';
 import { buildPreviewDraftOverlayGraph } from '@/lib/preview-draft-merge';
 import { buildParseResultFromSharedSchemaDraft } from '@/lib/shared-schema-draft';
 import {
-  reconcileParsedDictionaryState,
+  planParsedSchemaWrite,
   type ProjectTableFn,
-} from '@/lib/dsl-dictionary-ownership';
+} from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import type { ERDEdge, TableNode } from '@/types/erd';
 
 /**
@@ -204,7 +204,7 @@ export function useDiagramPageRuntimeState({
     // 표시만 한다(쓰기 없음): 적용 규칙(R2)대로 저장 참조·해제 표식을 승계한 뒤 미리보기 노드가 투영한다.
     const draftParseResult = buildParseResultFromSharedSchemaDraft(sharedSchemaDraft);
     const displayedParseResult = draftProjectTable
-      ? reconcileParsedDictionaryState(draftParseResult, persistedNodes, draftProjectTable).result
+      ? planParsedSchemaWrite(draftParseResult, persistedNodes, draftProjectTable).result
       : draftParseResult;
     const previewGraph = buildPreviewGraphFromDslParsedSchema(
       displayedParseResult,

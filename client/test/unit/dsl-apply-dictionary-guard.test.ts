@@ -15,7 +15,7 @@ import * as erdDiffPlan from '../../src/lib/erd-diff-plan.js';
 import * as erdScopedDiffBuilder from '../../src/lib/erd-scoped-diff-builder.js';
 import * as erdFallbackGroupRemap from '../../src/lib/erd-fallback-group-remap.js';
 import * as codeSyncApplyGate from '../../src/lib/code-sync-apply-gate.js';
-import * as dslDictionaryOwnership from '../../src/lib/dsl-dictionary-ownership.js';
+import * as dslDictionaryOwnership from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectTableData,
@@ -161,7 +161,7 @@ function createApplyHarness(isDictionaryComplete: boolean | undefined) {
     'erd-scoped-diff-builder': erdScopedDiffBuilder,
     'erd-fallback-group-remap': erdFallbackGroupRemap,
     'code-sync-apply-gate': codeSyncApplyGate,
-    'dsl-dictionary-ownership': dslDictionaryOwnership,
+    'erd-dictionary-writer': dslDictionaryOwnership,
     'sync-policy': {
       loadSyncPolicy: () => ({ layoutMode: 'none', largeDiagramThreshold: 100 }),
       resolveLayoutMode: () => 'none',

@@ -1,0 +1,969 @@
+/**
+ * ERD 저장 모델 작성기 (사전 소유 필드의 유일한 쓰기 판정 지점).
+ *
+ * 문서에 쓰는 모든 ERD 경로(캔버스·사이드바 CRUD와 빠른 등록·고정·해제, FK 생성, 통합 DSL 블록 패치,
+ * 전체 DSL·DDL 증분·교체·가져오기, 레거시 초안 미리보기)는 이 모듈이 승인한 값만 문서 명령으로 보낸다.
+ *
+ * 입력 = 현재 저장값 + 확인된 사전(투영 함수·확인 여부) + 사용자 조작 의도.
+ * 출력 = 승인된 저장 패치(`DictionaryWriteApproved`) 또는 거절 사유.
+ *
+ * 규칙(R1~R5): 식별 키 = (DSL 투영 논리명 | DDL 투영 물리명) + 같은 키 순번. 같은 키는 저장 상태를 승계하고
+ * 사전 소유 필드 변경은 거절한다. 새 키는 상태 없음(텍스트에 명시한 `:도메인`만 기록). 사라진 키는 삭제.
+ * 투영값·추론값을 저장 사전 소유 필드에 쓰지 않는다. 해제 표식은 termId보다 우선한다.
+ *
+ * 이 모듈은 협업 코어 밖(ERD 플러그인)에 있고, 화면용 투영 모듈을 직접 가져오지 않는다(투영 함수만 받는다).
+ */
+import type { DdlParseResult, ParsedColumn, ParsedTable } from '@/lib/ddl-parser';
+import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
+import {
+  getColumnFieldLock,
+  getStoredColumnFieldLock,
+  getStoredTableFieldLock,
+  getTableFieldLock,
+  type StoredLinkResolver,
+} from '@/lib/dictionary-link-lock';
+import type {
+  Column,
+  DbmsType,
+  ProjectedColumn,
+  ProjectedTableData,
+  RelationType,
+  TableNode,
+  TableNodeData,
+} from '@/types/erd';
+
+/** 작성기 승인 표식 (타입 전용, 런타임 값 없음) */
+declare const dictionaryWriteApproval: unique symbol;
+
+/**
+ * 작성기가 승인한 저장 값. 사전에 영향을 주는 문서 명령(컬럼·테이블 메타 갱신, 테이블 개명, FK 생성,
+ * DDL 가져오기·교체, 증분 계획)은 이 타입만 받는다. 이 모듈 밖에서는 만들 수 없다(구조 테스트가 캐스팅을 막는다).
+ */
+export type DictionaryWriteApproved<T> = T & { readonly [dictionaryWriteApproval]: true };
+
+/**
+ * 값을 승인 표식으로 감싼다 (이 모듈 내부 전용).
+ *
+ * @param value 판정을 통과한 저장 값
+ * @returns 승인된 값
+ */
+function approve<T>(value: T): DictionaryWriteApproved<T> {
+  return value as DictionaryWriteApproved<T>;
+}
+
+/** 작성기 판정 결과 */
+export type DictionaryWriteDecision<T> =
+  | {
+      /** 쓰기 승인 */
+      status: 'write';
+      /** 승인된 저장 패치 */
+      value: DictionaryWriteApproved<T>;
+    }
+  | {
+      /** 쓰기 거절 */
+      status: 'reject';
+      /** 거절 사유 */
+      reason: DictionaryWriteRejectReason;
+    };
+
+/** 캔버스·사이드바·FK 쓰기 거절 사유 */
+export type DictionaryWriteRejectReason =
+  /** 사전이 소유한 필드를 연결 해제 없이 바꾸려 함 */
+  | 'dictionary-linked'
+  /** 확인되지 않은 사전으로 연결 조작을 하려 함 (I3) */
+  | 'dictionary-unverified'
+  /** 해제·고정할 연결이 없음 */
+  | 'no-link'
+  /** 대상이 없음 (부모 PK 없음 등) */
+  | 'missing-target';
+
+/**
+ * 거절 판정을 만든다.
+ *
+ * @param reason 거절 사유
+ * @returns 거절 판정
+ */
+function reject<T>(reason: DictionaryWriteRejectReason): DictionaryWriteDecision<T> {
+  return { status: 'reject', reason };
+}
+
+/**
+ * 승인 판정을 만든다.
+ *
+ * @param value 저장 패치
+ * @returns 승인 판정
+ */
+function write<T>(value: T): DictionaryWriteDecision<T> {
+  return { status: 'write', value: approve(value) };
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// ① 캔버스·사이드바 CRUD, 빠른 등록·고정·해제
+// ────────────────────────────────────────────────────────────────────────────
+
+/** 테이블 메타 저장 갱신 */
+export type TableMetaWrite = Partial<
+  Pick<
+    TableNodeData,
+    | 'label'
+    | 'logicalTableName'
+    | 'tableTermId'
+    | 'tableTermUnlinked'
+    | 'headerColor'
+    | 'handleLayout'
+  >
+>;
+
+/** 잠금 대상 컬럼 필드와 그 잠금 키 */
+const LOCKED_COLUMN_FIELDS = [
+  ['name', 'name'],
+  ['logicalName', 'logicalName'],
+  ['type', 'type'],
+  ['domainId', 'domain'],
+] as const;
+
+/**
+ * 컬럼 갱신이 잠긴 필드를 직접 바꾸려는지 판정한다 (순수 함수).
+ *
+ * 명시 연결 조작(용어 선택 = termId 지정, 연결 해제 = termUnlinked 표식)이 함께 오면 허용한다.
+ * termId만 지우는 갱신(표식 없는 해제)은 잠긴 필드를 바꾸면 거절한다.
+ * 도메인 해제(domainId: undefined)는 비연결 컬럼에서 허용된다(잠금 대상이 아님).
+ * 미확인 참조(`unverified`)는 연결 조작까지 거절한다 — 확인되지 않은 사전으로 참조를 바꾸지 않는다.
+ *
+ * @param column             화면용 컬럼
+ * @param updates            저장 갱신
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 잠긴 필드를 직접 바꾸면 true
+ */
+export function isLockedColumnUpdate(
+  column: Pick<ProjectedColumn, 'link' | 'domainId'>,
+  updates: Partial<Column>,
+  dictionaryVerified = true,
+): boolean {
+  if (!dictionaryVerified && column.domainId != null && column.link === 'none') {
+    // 미확인 사전: 도메인 참조를 건드리는 갱신(해제 포함)과 도메인 소유 타입 변경을 거절한다.
+    return 'domainId' in updates || 'type' in updates;
+  }
+  if (column.link === 'unverified') {
+    return (
+      'termId' in updates ||
+      'termUnlinked' in updates ||
+      LOCKED_COLUMN_FIELDS.some(([field]) => field in updates)
+    );
+  }
+  if (updates.termId != null || updates.termUnlinked === true) {
+    return false;
+  }
+  const lock = getColumnFieldLock(column, dictionaryVerified);
+  // 비연결 컬럼에서 도메인을 바꾸거나 해제하면 타입은 그 변경을 따른다(타입 잠금은 도메인 소유 표시일 뿐).
+  const typeFollowsDomainChange = 'domainId' in updates && !lock.domain;
+  return LOCKED_COLUMN_FIELDS.some(([field, lockKey]) => {
+    if (!(field in updates) || !lock[lockKey]) return false;
+    return !(field === 'type' && typeFollowsDomainChange);
+  });
+}
+
+/**
+ * 컬럼 갱신 의도를 판정한다. 잠긴 필드 직접 변경은 거절하고, 명시 연결(termId 지정)은 해제 표식을 지운다.
+ *
+ * @param view               화면용 컬럼 (없으면 잠금 없음)
+ * @param updates            사용자 조작 의도
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeColumnUpdate(
+  view: Pick<ProjectedColumn, 'link' | 'domainId'> | undefined,
+  updates: Partial<Column>,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<Partial<Column>> {
+  if (view && isLockedColumnUpdate(view, updates, dictionaryVerified)) {
+    return reject('dictionary-linked');
+  }
+  return write(updates.termId != null ? { ...updates, termUnlinked: undefined } : updates);
+}
+
+/**
+ * "연결 해제" 저장 갱신을 만든다. 지금 보이는 값을 사용자 값으로 고정하고 termId를 지우며
+ * 해제 표식을 남겨 논리명 자동 연결이 되살리지 않게 한다. 한 번의 사용자 쓰기(undo 가능)다.
+ *
+ * 해제 뒤 컬럼은 비연결 컬럼이 되어 명시 도메인이 있으면 타입을 도메인에서 다시 읽는다. 그래서
+ * 도메인은 지금 도메인 타입이 보이는 타입과 같을 때만 남긴다(폐기 용어의 동결 타입이 현재 도메인과
+ * 다르면 도메인 없이 동결 타입을 고정해 해제 직후 화면값이 바뀌지 않게 한다).
+ *
+ * @param column         화면용 컬럼 (사전 투영값)
+ * @param findDomainById 현재 사전의 도메인 조회
+ * @returns 저장 갱신 (명시 필드 복사 — 투영 객체를 그대로 쓰지 않는다)
+ */
+export function buildColumnUnlinkUpdates(
+  column: ProjectedColumn,
+  findDomainById: (id: number) => { physicalType: string } | undefined,
+): Partial<Column> {
+  const keepDomain =
+    column.domainId != null && findDomainById(column.domainId)?.physicalType === column.type;
+  return {
+    termId: undefined,
+    termUnlinked: true,
+    name: column.name,
+    logicalName: column.logicalName,
+    type: column.type,
+    domainId: keepDomain ? column.domainId : undefined,
+  };
+}
+
+/**
+ * 컬럼 "연결 해제"를 판정한다. 확인된 사전에서 찾은 연결에만 허용한다(I3).
+ *
+ * @param view               화면용 컬럼
+ * @param findDomainById     현재 사전의 도메인 조회
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeColumnUnlink(
+  view: ProjectedColumn | undefined,
+  findDomainById: (id: number) => { physicalType: string } | undefined,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<Partial<Column>> {
+  if (!view || !getColumnFieldLock(view, dictionaryVerified).canUnlink) return reject('no-link');
+  return write(buildColumnUnlinkUpdates(view, findDomainById));
+}
+
+/**
+ * "연결 고정" 저장 갱신을 만든다 (결정 ⑤). 읽기 시 자동 연결된 용어 ID를 문서에 기록하고 해제 표식을 지운다.
+ * 자동 연결이 아니면 고정할 것이 없다.
+ *
+ * @param column 화면용 컬럼 (사전 투영값)
+ * @returns 저장 갱신 또는 null
+ */
+export function buildColumnPinUpdates(column: ProjectedColumn): Partial<Column> | null {
+  if (column.link !== 'inferred' || column.termId == null) return null;
+  return { termId: column.termId, termUnlinked: undefined };
+}
+
+/**
+ * 컬럼 "연결 고정"을 판정한다.
+ *
+ * @param view               화면용 컬럼
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeColumnPin(
+  view: ProjectedColumn | undefined,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<Partial<Column>> {
+  if (!dictionaryVerified) return reject('dictionary-unverified');
+  const updates = view ? buildColumnPinUpdates(view) : null;
+  return updates ? write(updates) : reject('no-link');
+}
+
+/**
+ * 테이블 메타 갱신 의도를 판정한다. 연결 테이블의 이름·논리명 직접 변경은 거절하고, 명시 연결은 해제 표식을 지운다.
+ *
+ * @param view               화면용 테이블
+ * @param updates            사용자 조작 의도
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeTableMeta(
+  view: Pick<ProjectedTableData, 'tableLink'>,
+  updates: TableMetaWrite,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<TableMetaWrite> {
+  const relinks = updates.tableTermId != null;
+  const isLinkOperation = relinks || updates.tableTermUnlinked === true;
+  const touchesLockedField = 'label' in updates || 'logicalTableName' in updates;
+  if (getTableFieldLock(view, dictionaryVerified).label && touchesLockedField && !isLinkOperation) {
+    return reject('dictionary-linked');
+  }
+  return write(relinks ? { ...updates, tableTermUnlinked: undefined } : updates);
+}
+
+/**
+ * 테이블 "연결 고정" 저장 갱신을 만든다.
+ *
+ * @param table 화면용 테이블 (사전 투영값)
+ * @returns 저장 갱신 또는 null
+ */
+export function buildTablePinUpdates(
+  table: ProjectedTableData,
+): Partial<Pick<TableNodeData, 'tableTermId' | 'tableTermUnlinked'>> | null {
+  if (table.tableLink !== 'inferred' || table.tableTermId == null) return null;
+  return { tableTermId: table.tableTermId, tableTermUnlinked: undefined };
+}
+
+/**
+ * 테이블 "연결 고정"을 판정한다.
+ *
+ * @param view               화면용 테이블
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeTablePin(
+  view: ProjectedTableData,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<TableMetaWrite> {
+  if (!dictionaryVerified) return reject('dictionary-unverified');
+  const updates = buildTablePinUpdates(view);
+  return updates ? write(updates) : reject('no-link');
+}
+
+/**
+ * 테이블 "연결 해제" 저장 갱신을 만든다 (보이는 값 고정 + 해제 표식).
+ * 적용기는 해제 갱신의 물리명을 충돌 처리(`_1`) 없이 그대로 쓴다(보이던 이름 유지).
+ *
+ * @param table 화면용 테이블 (사전 투영값)
+ * @returns 저장 갱신
+ */
+export function buildTableUnlinkUpdates(
+  table: ProjectedTableData,
+): Partial<
+  Pick<TableNodeData, 'tableTermId' | 'tableTermUnlinked' | 'label' | 'logicalTableName'>
+> {
+  return {
+    tableTermId: undefined,
+    tableTermUnlinked: true,
+    label: table.label,
+    logicalTableName: table.logicalTableName,
+  };
+}
+
+/**
+ * 테이블 "연결 해제"를 판정한다.
+ *
+ * @param view               화면용 테이블
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 저장 갱신 또는 거절
+ */
+export function writeTableUnlink(
+  view: ProjectedTableData,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<TableMetaWrite> {
+  if (!getTableFieldLock(view, dictionaryVerified).canUnlink) return reject('no-link');
+  return write(buildTableUnlinkUpdates(view));
+}
+
+/**
+ * 테이블 물리명 직접 변경을 판정한다 (사이드바·헤더 인라인 편집).
+ *
+ * @param view               화면용 테이블 (없으면 잠금 없음)
+ * @param label              새 물리명
+ * @param dictionaryVerified 사전 스냅샷이 쓰기용으로 확인됐는지
+ * @returns 승인된 물리명 또는 거절
+ */
+export function writeTableRename(
+  view: Pick<ProjectedTableData, 'tableLink'> | undefined,
+  label: string,
+  dictionaryVerified: boolean,
+): DictionaryWriteDecision<string> {
+  const trimmed = label.trim();
+  if (!trimmed) return reject('missing-target');
+  if (view && getTableFieldLock(view, dictionaryVerified).label) return reject('dictionary-linked');
+  return write(trimmed);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// ② FK 관계 생성 (명령 시점의 투영된 부모 PK 기준)
+// ────────────────────────────────────────────────────────────────────────────
+
+/** FK 자식 컬럼이 복사할 부모 PK 값 (명령 시점 화면값) */
+export interface FkParentKey {
+  /** 부모 PK 컬럼 ID */
+  columnId: string;
+  /** 투영 물리명 */
+  name: string;
+  /** 투영 타입 */
+  type: string;
+  /** 부모 논리명 (저장 또는 투영) */
+  logicalName?: string;
+  /** 부모 도메인 (투영) */
+  domainId?: number;
+}
+
+/** FK 관계 생성 명령 입력 */
+export interface FkRelationWrite {
+  /** 부모 테이블 ID */
+  parentTableId: string;
+  /** 자식 테이블 ID */
+  childTableId: string;
+  /** 관계 유형 */
+  relationType: RelationType;
+  /** 투영 부모 테이블 물리명 (FK 접두어) */
+  parentLabel: string;
+  /** 투영 부모 PK 목록 */
+  parentKeys: FkParentKey[];
+}
+
+/**
+ * FK 관계 생성을 판정한다. 자식 FK 컬럼의 이름·타입은 **명령 시점에 화면에 보이는** 부모 PK(투영값)를 따른다.
+ * 적용기는 문서의 부모 PK 집합이 명령과 같을 때만 쓴다(그사이 PK가 바뀌면 거절).
+ *
+ * @param parentId     부모 테이블 ID
+ * @param parentView   투영 부모 테이블
+ * @param childId      자식 테이블 ID
+ * @param relationType 관계 유형
+ * @returns 승인된 FK 명령 입력 또는 거절
+ */
+export function writeFkRelation(
+  parentId: string,
+  parentView: ProjectedTableData,
+  childId: string,
+  relationType: RelationType,
+): DictionaryWriteDecision<FkRelationWrite> {
+  const parentPks = parentView.columns.filter((column) => column.pk);
+  // 확인되지 않은 사전의 연결 PK는 화면값을 확정할 수 없다(I3) — 옛 저장값을 복사하지 않는다.
+  if (parentPks.some((column) => column.link === 'unverified')) {
+    return reject('dictionary-unverified');
+  }
+  const parentKeys = parentPks.map(
+    (column): FkParentKey => ({
+      columnId: column.id,
+      name: column.name,
+      type: column.type,
+      logicalName: column.logicalName,
+      domainId: column.domainId,
+    }),
+  );
+  if (parentKeys.length === 0) return reject('missing-target');
+  return write({
+    parentTableId: parentId,
+    childTableId: childId,
+    relationType,
+    parentLabel: parentView.label,
+    parentKeys,
+  });
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// ③ 통합 DSL 블록 필드 패치 (계산 단계·적용기 공통 잠금)
+// ────────────────────────────────────────────────────────────────────────────
+
+/** 블록 패치 잠금 판정 대상 컬럼 필드 */
+export type CodeBlockColumnLockField = 'name' | 'logicalName' | 'type';
+
+/**
+ * 블록 패치가 저장 테이블의 잠긴 필드를 바꾸는지 판정한다.
+ *
+ * @param stored  저장 테이블 연결값
+ * @param resolve 논리명 해석 (적용기처럼 사전이 없으면 항상 undefined)
+ * @returns 이름·논리명이 잠겼으면 true
+ */
+export function isCodeBlockTableLocked(
+  stored: Pick<TableNodeData, 'tableTermId' | 'tableTermUnlinked' | 'logicalTableName'>,
+  resolve: StoredLinkResolver,
+): boolean {
+  return getStoredTableFieldLock(stored, resolve).label;
+}
+
+/**
+ * 블록 패치가 저장 컬럼의 잠긴 필드를 바꾸는지 판정한다.
+ *
+ * @param stored  저장 컬럼 연결값
+ * @param field   패치 필드
+ * @param resolve 논리명 해석 (적용기처럼 사전이 없으면 항상 undefined)
+ * @returns 잠겼으면 true
+ */
+export function isCodeBlockColumnFieldLocked(
+  stored: Pick<Column, 'termId' | 'termUnlinked' | 'logicalName' | 'domainId'>,
+  field: CodeBlockColumnLockField,
+  resolve: StoredLinkResolver,
+): boolean {
+  return getStoredColumnFieldLock(stored, resolve)[field];
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// ④ 전체 DSL·DDL 증분 적용·전체 교체·가져오기, ⑤ 초안 미리보기
+// ────────────────────────────────────────────────────────────────────────────
+
+/** 적용 거절 사유 */
+export type DictionaryReconcileViolationReason =
+  | 'type-override'
+  | 'domain-override'
+  | 'physical-name-override'
+  /** 연결 테이블·컬럼의 논리명을 SQL COMMENT로 바꿈 (사전 소유 필드) */
+  | 'logical-name-override'
+  | 'duplicate-name';
+
+/** 적용을 거절한 위치 */
+export interface TermOwnedOverride {
+  /** 거절 사유 */
+  reason: DictionaryReconcileViolationReason;
+  /** 테이블 식별자 (논리명 우선) */
+  table: string;
+  /** 컬럼 식별자 */
+  column?: string;
+}
+
+/** 적용 후 사라질 저장 사전 상태 */
+export interface LostDictionaryState {
+  /** 용어·도메인 참조 수 */
+  references: number;
+  /** 테이블·컬럼 연결 해제 표식 수 */
+  unlinkMarkers: number;
+}
+
+/** 저장 테이블 데이터를 화면용으로 투영하는 함수 (현재 사전 스냅샷 기준) */
+export type ProjectTableFn = (data: TableNodeData) => ProjectedTableData;
+
+/** 파싱 결과 적용 판정 */
+export interface ParsedSchemaWritePlan {
+  /** 저장 참조·해제 표식·사전 소유 값을 되살린 파싱 결과 (위반이 있어도 미리보기에 쓴다) */
+  result: DdlParseResult;
+  /** 위반이 없을 때만 있는 승인된 결과 (문서 명령 입력) */
+  approved?: DictionaryWriteApproved<DdlParseResult>;
+  /** 첫 위반 (없으면 undefined) */
+  violation?: TermOwnedOverride;
+  /** 적용 확인에 표시할 삭제·교체 영향 */
+  lostState: LostDictionaryState;
+}
+
+/** DBMS 공통 동의어와 PostgreSQL 타입 별칭. 정밀도·길이·부호 등은 비교에서 유지한다. */
+const SQL_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  INTEGER: 'INT',
+  DEC: 'DECIMAL',
+  NUMERIC: 'DECIMAL',
+};
+const POSTGRES_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  'CHARACTER VARYING': 'VARCHAR',
+  CHARACTER: 'CHAR',
+  INT2: 'SMALLINT',
+  INT4: 'INT',
+  INT8: 'BIGINT',
+  FLOAT4: 'REAL',
+  FLOAT8: 'DOUBLE PRECISION',
+  BOOL: 'BOOLEAN',
+};
+
+/**
+ * 타입을 비교한다. DDL에서는 방언의 동의어와 파서가 펼친 SERIAL 표현을 정규화한다.
+ *
+ * @param value 타입 문자열
+ * @param dialect SQL 방언 (DSL이면 undefined)
+ * @returns 비교 키
+ */
+function typeKey(value: string, dialect: DbmsType | undefined): string {
+  const tokens = /'(?:''|[^'])*'|[^']+/g;
+  let normalized = value
+    .trim()
+    .replace(tokens, (token) =>
+      token.startsWith("'") ? token : token.replace(/\s+/g, ' ').toUpperCase(),
+    );
+  if (dialect) {
+    if (dialect === 'postgresql') {
+      normalized = normalized
+        .replace(/^SMALLSERIAL$/, 'SMALLINT')
+        .replace(/^BIGSERIAL$/, 'BIGINT')
+        .replace(/^SERIAL$/, 'INT')
+        .replace(/^(TIMESTAMP|TIME)\s*(\(\d+\))? WITH TIME ZONE$/, '$1TZ$2')
+        .replace(/^(TIMESTAMP|TIME)\s*(\(\d+\))? WITHOUT TIME ZONE$/, '$1$2')
+        .replace(
+          /^(CHARACTER(?: VARYING)?|INT[248]|FLOAT[48]|BOOL)\b/,
+          (base) => POSTGRES_TYPE_ALIASES[base],
+        );
+    }
+    normalized = normalized.replace(/^(INTEGER|DEC|NUMERIC)\b/, (base) => SQL_TYPE_ALIASES[base]);
+  }
+  return normalized.replace(tokens, (token) =>
+    token.startsWith("'") ? token : token.replace(/\s+/g, ''),
+  );
+}
+
+/**
+ * 결정적 식별 키를 만든다 (R1).
+ *
+ * @param names DSL 논리명(없으면 라벨) 또는 SQL 물리명 목록
+ * @returns 이름과 같은 이름 사이의 순번을 결합한 키 목록
+ */
+function ordinalKeys(names: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    const ordinal = seen.get(name) ?? 0;
+    seen.set(name, ordinal + 1);
+    return `${name}#${ordinal}`;
+  });
+}
+
+/**
+ * 같은 키 컬럼에 텍스트가 제공한 필드만 사전 소유 값과 비교한다 (R2).
+ *
+ * - 용어 연결 컬럼: 명시 도메인 변경, (DDL 또는 명시 타입·도메인이 있을 때) 타입 변경은 거절.
+ * - 도메인 단독 컬럼(DDL): 도메인이 소유한 타입을 바꾸면 거절한다(C5). DDL에는 도메인 표기가 없으므로
+ *   타입을 바꾸면 저장 도메인 승계로 조용히 원래 타입이 되돌아온다 — 성공으로 보고하지 않는다.
+ *
+ * @param column  파싱 컬럼
+ * @param stored  저장 컬럼
+ * @param view    현재 투영 컬럼
+ * @param dialect SQL 방언 (DSL이면 undefined)
+ * @returns 최초 잠금 위반 사유
+ */
+function sameKeyColumnViolation(
+  column: ParsedColumn,
+  stored: Column,
+  view: ProjectedColumn,
+  dialect: DbmsType | undefined,
+): DictionaryReconcileViolationReason | undefined {
+  if (view.link !== 'none') {
+    if (column.domainExplicit && column.domainId !== view.domainId) return 'domain-override';
+    if (
+      (dialect || column.typeExplicit || column.domainExplicit) &&
+      typeKey(column.type, dialect) !== typeKey(view.type, dialect)
+    ) {
+      return 'type-override';
+    }
+    return undefined;
+  }
+  if (
+    dialect &&
+    stored.domainId != null &&
+    typeKey(column.type, dialect) !== typeKey(view.type, dialect)
+  ) {
+    return 'type-override';
+  }
+  return undefined;
+}
+
+/**
+ * 같은 키의 컬럼에 저장 상태를 승계한다. SQL 주석이 없으면 저장 논리명을 사용한다.
+ *
+ * @param column  파싱 컬럼
+ * @param stored  저장 컬럼
+ * @param view    현재 투영 컬럼
+ * @param dialect SQL 방언 (DSL이면 undefined)
+ * @returns 저장용 컬럼
+ */
+function inheritColumn(
+  column: ParsedColumn,
+  stored: Column,
+  view: ProjectedColumn,
+  dialect: DbmsType | undefined,
+): ParsedColumn {
+  const logicalName = columnLabel(column);
+  const useDdlComment = dialect && view.link === 'none' && logicalName !== view.logicalName;
+  const next: ParsedColumn = {
+    ...column,
+    name: stored.name,
+    comment: undefined,
+    logicalName: (useDdlComment && logicalName) || stored.logicalName,
+    termId: stored.termId,
+    termUnlinked: stored.termUnlinked,
+    type: stored.type,
+    domainId: stored.domainId,
+  };
+  if (view.link !== 'none') return next;
+
+  if (dialect) {
+    if (stored.domainId == null && typeKey(column.type, dialect) !== typeKey(view.type, dialect)) {
+      next.type = column.type;
+    }
+  } else if (column.typeExplicit) {
+    next.type = column.type;
+    next.domainId = undefined;
+  } else if (column.domainExplicit) {
+    next.domainId = column.domainId;
+  }
+  return next;
+}
+
+/**
+ * 새 DSL 컬럼에서 사전 추론값을 제외한다 (R3·R5). 명시한 도메인 또는 자유 타입만 사용자 입력이다.
+ *
+ * @param column 파싱 컬럼
+ * @param view 새 테이블에 넣었을 때의 투영 컬럼
+ * @returns 저장용 컬럼
+ */
+function newDslColumn(column: ParsedColumn, view: ProjectedColumn): ParsedColumn {
+  return {
+    ...column,
+    name: view.link === 'none' ? column.name : (columnLabel(column) ?? column.name),
+    type: column.typeExplicit && view.domainId == null ? column.type : DEFAULT_COLUMN_TYPE,
+    domainId: column.domainExplicit ? column.domainId : undefined,
+  };
+}
+
+/** 저장 컬럼과 투영의 대응 */
+interface CurrentColumn {
+  stored: Column;
+  view: ProjectedColumn;
+}
+
+/**
+ * 이름이 중복된 첫 항목의 위치를 찾는다 (대소문자 무시).
+ *
+ * @param names 이름 목록
+ * @returns 첫 중복 위치 (-1이면 없음)
+ */
+function firstDuplicateIndex(names: readonly string[]): number {
+  const seen = new Set<string>();
+  return names.findIndex((name) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
+}
+
+/**
+ * 파싱 결과에 현재 문서의 사전 상태를 되살리고 쓰기를 판정한다.
+ * 이름과 순번이 같은 항목만 저장 상태를 승계한다(R1·R2). DDL은 투영 물리명을, DSL은 투영 논리명(없으면
+ * 라벨)을 비교한다. 다른 키의 추가·삭제는 위치로 개명을 추정하지 않고 허용한다(R3·R4). 같은 논리 주석으로
+ * 연결 컬럼의 물리명만 바꾼 DDL은 텍스트에 드러난 개명이므로 거절한다. FK에도 저장 이름을 반영한다.
+ *
+ * @param result 파싱 결과 (DSL 또는 SQL DDL)
+ * @param currentNodes 현재 문서의 저장 노드 (가져오기는 빈 배열 — 모든 항목이 새 키)
+ * @param projectTable 현재 사전으로 투영하는 함수
+ * @returns 조정된 결과, 승인 결과(위반 없을 때), 첫 위반 및 사라질 저장 상태 개수
+ */
+export function planParsedSchemaWrite(
+  result: DdlParseResult,
+  currentNodes: readonly TableNode[],
+  projectTable: ProjectTableFn,
+): ParsedSchemaWritePlan {
+  const { dialect } = result;
+  let violation: TermOwnedOverride | undefined;
+  const lostState: LostDictionaryState = { references: 0, unlinkMarkers: 0 };
+  const currentTables = currentNodes.map(({ data }) => {
+    lostState.references += Number(data.tableTermId != null);
+    lostState.unlinkMarkers += Number(data.tableTermUnlinked === true);
+    for (const column of data.columns) {
+      lostState.references += Number(column.termId != null) + Number(column.domainId != null);
+      lostState.unlinkMarkers += Number(column.termUnlinked === true);
+    }
+    return { data, view: projectTable(data) };
+  });
+  const currentTableKeys = ordinalKeys(
+    currentTables.map(({ view }) =>
+      dialect ? view.label : view.logicalTableName?.trim() || view.label.trim(),
+    ),
+  );
+  const currentTableByKey = new Map(
+    currentTableKeys.map((key, index) => [key, currentTables[index]]),
+  );
+  const parsedTableKeys = ordinalKeys(
+    result.tables.map((table) => (dialect ? table.name : tableLabel(table).trim())),
+  );
+  const tableRenames = new Map<string, string>();
+  const columnRenames = new Map<string, Map<string, string>>();
+  const projectedTableLabels: string[] = [];
+
+  const tables = result.tables.map((table, tableIndex): ParsedTable => {
+    const current = currentTableByKey.get(parsedTableKeys[tableIndex]);
+    const currentColumnKeys = ordinalKeys(
+      (current?.view.columns ?? []).map((column) =>
+        dialect ? column.name : column.logicalName?.trim() || column.name.trim(),
+      ),
+    );
+    const parsedColumnKeys = ordinalKeys(
+      table.columns.map((column) =>
+        dialect ? column.name : columnLabel(column)?.trim() || column.name.trim(),
+      ),
+    );
+    const parsedColumnKeySet = new Set(parsedColumnKeys);
+    const storedColumnByKey = new Map<string, CurrentColumn>();
+    const vanishedLinkedByLogicalName = new Map<string, CurrentColumn>();
+    currentColumnKeys.forEach((key, index) => {
+      if (!current) return;
+      const view = current.view.columns[index];
+      const match = { stored: current.data.columns[index], view };
+      storedColumnByKey.set(key, match);
+      if (dialect && view.link !== 'none' && !parsedColumnKeySet.has(key) && view.logicalName) {
+        vanishedLinkedByLogicalName.set(view.logicalName, match);
+      }
+    });
+
+    const tableName =
+      table.logicalTableName ?? table.comment ?? current?.view.logicalTableName ?? table.name;
+    const renames = new Map<string, string>();
+    const columns = table.columns.map((column, index): ParsedColumn => {
+      const base: ParsedColumn = {
+        ...column,
+        termId: undefined,
+        termUnlinked: undefined,
+        domainId: column.domainExplicit ? column.domainId : undefined,
+      };
+      const match = storedColumnByKey.get(parsedColumnKeys[index]);
+      const columnName = columnLabel(column) ?? match?.view.logicalName ?? column.name;
+      let next = base;
+      if (match) {
+        const parsedLogical = columnLabel(column);
+        const reason =
+          sameKeyColumnViolation(column, match.stored, match.view, dialect) ??
+          (match.view.link !== 'none' &&
+          dialect &&
+          parsedLogical &&
+          parsedLogical !== match.view.logicalName
+            ? 'logical-name-override'
+            : undefined);
+        if (reason) violation ??= { reason, table: tableName, column: columnName };
+        next = inheritColumn(column, match.stored, match.view, dialect);
+        lostState.references -= Number(match.stored.termId != null);
+        if (next.domainId === match.stored.domainId) {
+          lostState.references -= Number(match.stored.domainId != null);
+        }
+        lostState.unlinkMarkers -= Number(match.stored.termUnlinked === true);
+      } else if (dialect) {
+        // 새 물리 키 (R3). 위치로 개명을 추정하지 않는다. 텍스트가 같은 논리 주석으로 사라진 연결 컬럼을
+        // 가리킬 때만 사전 소유 물리명의 개명으로 보고 거절한다.
+        const logicalName = columnLabel(column);
+        const renamed = logicalName ? vanishedLinkedByLogicalName.get(logicalName) : undefined;
+        if (renamed) {
+          violation ??= {
+            reason: 'physical-name-override',
+            table: tableName,
+            column: renamed.view.logicalName ?? renamed.view.name,
+          };
+        }
+      } else {
+        const view = projectTable({
+          label: table.name,
+          columns: [
+            {
+              id: column.name,
+              name: column.name,
+              type: column.type,
+              logicalName: columnLabel(column),
+              domainId: base.domainId,
+            },
+          ],
+        }).columns[0];
+        if (view.link !== 'none') {
+          if (column.domainExplicit && column.domainId !== view.domainId) {
+            violation ??= { reason: 'domain-override', table: tableName, column: columnName };
+          } else if (
+            (column.typeExplicit || column.domainExplicit) &&
+            typeKey(column.type, dialect) !== typeKey(view.type, dialect)
+          ) {
+            violation ??= { reason: 'type-override', table: tableName, column: columnName };
+          }
+        }
+        next = newDslColumn(base, view);
+      }
+      if (next.name !== column.name) renames.set(column.name, next.name);
+      return next;
+    });
+
+    let next: ParsedTable = {
+      ...table,
+      tableTermId: undefined,
+      tableTermUnlinked: undefined,
+      columns,
+    };
+    if (current) {
+      const { data, view } = current;
+      const logicalName = table.logicalTableName ?? table.comment;
+      const useDdlComment =
+        dialect && view.tableLink === 'none' && logicalName !== view.logicalTableName;
+      if (
+        dialect &&
+        view.tableLink !== 'none' &&
+        logicalName &&
+        logicalName !== view.logicalTableName
+      ) {
+        violation ??= { reason: 'logical-name-override', table: tableName };
+      }
+      next = {
+        ...next,
+        name: data.label,
+        comment: undefined,
+        logicalTableName: (useDdlComment && logicalName) || data.logicalTableName,
+        tableTermId: data.tableTermId,
+        tableTermUnlinked: data.tableTermUnlinked,
+      };
+      lostState.references -= Number(data.tableTermId != null);
+      lostState.unlinkMarkers -= Number(data.tableTermUnlinked === true);
+    } else if (!dialect && table.tableTermId != null && table.logicalTableName) {
+      next.name = table.logicalTableName;
+    }
+
+    // 중복 검사는 화면·DDL·Excel에 보일 **투영 물리명**과 저장 물리명 둘 다로 한다(QA N8, C1).
+    // 새 DSL 컬럼의 저장 name은 논리명이므로 저장 name만 비교하면 같은 용어의 두 컬럼을 놓친다.
+    const projected = projectTable({
+      label: next.name,
+      logicalTableName: next.logicalTableName ?? next.comment,
+      tableTermId: next.tableTermId,
+      tableTermUnlinked: next.tableTermUnlinked,
+      columns: columns.map((column) => ({
+        id: column.name,
+        name: column.name,
+        type: column.type,
+        logicalName: column.logicalName ?? column.comment,
+        termId: column.termId,
+        domainId: column.domainId,
+        termUnlinked: column.termUnlinked,
+      })),
+    });
+    projectedTableLabels.push(projected.label);
+    const duplicateIndex = Math.max(
+      firstDuplicateIndex(projected.columns.map(({ name }) => name)),
+      firstDuplicateIndex(columns.map(({ name }) => name)),
+    );
+    if (duplicateIndex >= 0) {
+      const duplicate = columns[duplicateIndex];
+      violation ??= {
+        reason: 'duplicate-name',
+        table: tableName,
+        column: columnLabel(duplicate) ?? duplicate.name,
+      };
+    }
+    if (next.name !== table.name) tableRenames.set(table.name, next.name);
+    if (renames.size > 0) columnRenames.set(table.name, renames);
+    return next;
+  });
+
+  const duplicateTableIndex = Math.max(
+    firstDuplicateIndex(tables.map(({ name }) => name)),
+    firstDuplicateIndex(projectedTableLabels),
+  );
+  if (duplicateTableIndex >= 0) {
+    violation ??= { reason: 'duplicate-name', table: tableLabel(tables[duplicateTableIndex]) };
+  }
+
+  const relations = result.relations.map((relation) => ({
+    ...relation,
+    childTable: tableRenames.get(relation.childTable) ?? relation.childTable,
+    childColumn:
+      columnRenames.get(relation.childTable)?.get(relation.childColumn) ?? relation.childColumn,
+    parentTable: tableRenames.get(relation.parentTable) ?? relation.parentTable,
+    parentColumn:
+      columnRenames.get(relation.parentTable)?.get(relation.parentColumn) ?? relation.parentColumn,
+  }));
+  const reconciled: DdlParseResult = { ...result, tables, relations };
+  return {
+    result: reconciled,
+    approved: violation ? undefined : approve(reconciled),
+    violation,
+    lostState,
+  };
+}
+
+/**
+ * 승인된 파싱 결과에서 파생한 값(증분 계획 등)에 승인 표식을 이어 붙인다.
+ * 파생 함수는 승인된 결과만 입력으로 받으므로 사전 소유 값을 새로 만들지 않는다.
+ *
+ * @param approved 승인된 파싱 결과
+ * @param derive   파생 함수 (증분 계획 빌더 등)
+ * @returns 승인된 파생값
+ */
+export function deriveApprovedWrite<T>(
+  approved: DictionaryWriteApproved<DdlParseResult>,
+  derive: (result: DdlParseResult) => T,
+): DictionaryWriteApproved<T> {
+  return approve(derive(approved));
+}
+
+/**
+ * 보고·DSL 대응에 쓰는 테이블 식별자를 읽는다.
+ *
+ * @param table 파싱 테이블
+ * @returns 논리명 우선 식별자
+ */
+function tableLabel(table: ParsedTable): string {
+  return table.logicalTableName || table.comment || table.name;
+}
+
+/**
+ * 텍스트가 제공한 컬럼 논리명을 읽는다.
+ *
+ * @param column 파싱 컬럼
+ * @returns DSL 논리명 또는 DDL 주석
+ */
+function columnLabel(column: ParsedColumn): string | undefined {
+  return column.logicalName || column.comment || undefined;
+}

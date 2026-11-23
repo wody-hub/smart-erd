@@ -8,7 +8,7 @@ import { createTableYMap, getTablesMap } from '../../src/collaboration/yjsBridge
 import {
   buildColumnUnlinkUpdates,
   buildTableUnlinkUpdates,
-} from '../../src/lib/dictionary-link-lock.js';
+} from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectColumn,

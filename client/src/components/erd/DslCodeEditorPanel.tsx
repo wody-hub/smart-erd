@@ -36,7 +36,7 @@ import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
 import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
-import { reconcileParsedDictionaryState } from '@/lib/dsl-dictionary-ownership';
+import { planParsedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
 import { buildSharedDraftWriteKey } from '@/lib/shared-draft-write-key';
@@ -2168,7 +2168,7 @@ export default function DslCodeEditorPanel({
     previewGraphBuildTimerRef.current = setTimeout(() => {
       // 미리보기는 적용과 같은 조정(저장 참조·해제 표식 승계)을 거친 결과로 만든다 — 해제 컬럼은 저장명으로 보인다.
       const nextGraph = buildPreviewGraphFromDslParsedSchema(
-        reconcileParsedDictionaryState(
+        planParsedSchemaWrite(
           parseResult.result,
           diagramErdStructureSnapshot.currentNodes,
           projectTable,

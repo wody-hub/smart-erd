@@ -53,6 +53,10 @@ for (const status of ['rejected', 'applied']) {
       'use-diagram-erd-crud-actions': {
         useDiagramErdCrudActions: () => ({ importDdl: () => status }),
       },
+      useDictionaryProjection: { useDictionaryProjection: () => ({ projectTable: () => null }) },
+      'erd-dictionary-writer': {
+        planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
+      },
       useDdlParse: {
         useDdlParse: () => ({
           ddlText: 'CREATE TABLE a (id INT)',
@@ -132,7 +136,10 @@ test('schema success followed by layout rejection reports partial apply without 
   let failure = 0;
   const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
     // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
-    'dsl-dictionary-ownership': { reconcileParsedDictionaryState: (result: unknown) => ({ result }) },
+    'erd-dictionary-writer': {
+      planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
+      deriveApprovedWrite: (result: unknown, derive: (value: unknown) => unknown) => derive(result),
+    },
     'react-i18next': translation,
     useAuthStore: { __esModule: true, default: () => 'user' },
     'use-diagram-erd-apply-actions': {
@@ -221,7 +228,10 @@ for (const rejection of ['diff', 'replace']) {
     let failure = 0;
     const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
     // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
-    'dsl-dictionary-ownership': { reconcileParsedDictionaryState: (result: unknown) => ({ result }) },
+    'erd-dictionary-writer': {
+      planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
+      deriveApprovedWrite: (result: unknown, derive: (value: unknown) => unknown) => derive(result),
+    },
       'react-i18next': translation,
       useAuthStore: { __esModule: true, default: () => 'user' },
       'use-diagram-erd-apply-actions': {
@@ -329,7 +339,10 @@ for (const rejectGroup of [false, true]) {
     let success = 0;
     const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
     // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
-    'dsl-dictionary-ownership': { reconcileParsedDictionaryState: (result: unknown) => ({ result }) },
+    'erd-dictionary-writer': {
+      planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
+      deriveApprovedWrite: (result: unknown, derive: (value: unknown) => unknown) => derive(result),
+    },
       'react-i18next': translation,
       useAuthStore: { __esModule: true, default: () => 'user' },
       'use-diagram-erd-apply-actions': {

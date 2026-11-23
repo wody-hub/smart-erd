@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { sourceHookHarness } from '../helpers/source-hook-harness.js';
 import * as linkLock from '../../src/lib/dictionary-link-lock.js';
+import * as erdDictionaryWriter from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectTableData,
@@ -70,6 +71,7 @@ function renderSidebar(nodes: Array<{ id: string; data: TableNodeData }>, ready 
       }),
     },
     'dictionary-link-lock': linkLock,
+    'erd-dictionary-writer': erdDictionaryWriter,
     useDictionaryProjection: {
       useDictionaryProjection: () => ({
         ready,

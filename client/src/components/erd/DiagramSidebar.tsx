@@ -7,7 +7,7 @@ import DiagramSidebarView from '@/components/erd/DiagramSidebarView';
 import GroupTableSelectDialog from '@/components/erd/GroupTableSelectDialog';
 import { useDiagramErdCrudActions } from '@/collaboration/channel/diagram/use-diagram-erd-crud-actions';
 import useCanvasStore from '@/stores/erd/useCanvasStore';
-import { getTableFieldLock } from '@/lib/dictionary-link-lock';
+import { writeTableRename } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 
 /** 사이드바 엔트리 문자열 분리자 */
@@ -122,17 +122,14 @@ function DiagramSidebar({
   };
 
   const handleRenameTable = (tableId: string, newName: string) => {
-    const trimmed = newName.trim();
-    if (!trimmed) {
-      return;
-    }
-    const view = projectedTables.get(tableId);
-    // 캔버스와 같은 잠금 규칙: 사전 용어 연결 테이블은 이름을 직접 바꾸지 않는다(연결 해제 후 편집).
-    if (view && getTableFieldLock(view, dictionaryVerified).label) {
+    // 캔버스와 같은 작성기 판정: 사전 용어 연결 테이블은 이름을 직접 바꾸지 않는다(연결 해제 후 편집).
+    const decision = writeTableRename(projectedTables.get(tableId), newName, dictionaryVerified);
+    if (decision.status === 'reject') {
+      if (decision.reason === 'missing-target') return;
       toast.info(t('erd.tableNode.title.linkedField'));
       return 'rejected' as const;
     }
-    return crudActions.renameTable(tableId, trimmed);
+    return crudActions.renameTable(tableId, decision.value);
   };
 
   const handleAddTable = () => {

@@ -1,23 +1,7 @@
 import * as Y from 'yjs';
 import type { Edge, Node, OnEdgesChange, OnNodesChange } from '@xyflow/react';
 import type { CanvasUndoManager } from '@/constants/canvas-history';
-import type { Column, RelationType, TableGroup, TableNodeData } from '@/types/erd';
-
-/** FK 관계 추가 파라미터 */
-export interface AddFkRelationParams {
-  /** 부모(참조 대상) 노드 ID */
-  parentNodeId: string;
-  /** 자식(FK 소유) 노드 ID */
-  childNodeId: string;
-  /** 부모 테이블의 PK 컬럼 목록 */
-  pkColumns: Column[];
-  /** 부모 테이블 라벨 (FK 컬럼 접두어 생성용) */
-  parentLabel: string;
-  /** 자식 테이블의 기존 컬럼 이름 목록 (중복 방지용) */
-  existingNames: string[];
-  /** 관계 유형 (식별/비식별) */
-  relationType: RelationType;
-}
+import type { Column, TableGroup, TableNodeData } from '@/types/erd';
 
 /** 드래그 중인 position 대기 큐 컨텍스트 */
 export interface PositionQueueCtx {

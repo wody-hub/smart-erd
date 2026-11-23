@@ -967,8 +967,18 @@ export class ErdDocumentMutationApplier {
       return false;
     }
 
+    // 자식 FK 컬럼의 이름·타입은 작성기가 명령 시점의 투영 부모 PK로 정한 값이다(R1).
+    // 그사이 문서의 부모 PK 구성이 바뀌었으면 화면과 다른 값을 쓰지 않도록 거절한다.
+    const parentKeys = readFkParentKeys(mutation.payload?.parentKeys);
+    const projectedParentLabel = readString(mutation.payload?.parentLabel);
     const parentColumns = this.readColumns(parentTableYMap).filter((column) => column.pk);
-    if (parentColumns.length === 0) {
+    if (
+      parentColumns.length === 0 ||
+      !parentKeys ||
+      !projectedParentLabel ||
+      parentKeys.length !== parentColumns.length ||
+      parentColumns.some((column, index) => parentKeys[index].columnId !== column.id)
+    ) {
       return false;
     }
 
@@ -976,7 +986,7 @@ export class ErdDocumentMutationApplier {
     const childColumns = this.readColumns(childTableYMap);
     const existingNames = childColumns.map((column) => column.name);
     const parentLabel = readString(parentTableYMap.get('label')) ?? parentTableId;
-    const prefix = buildFkPrefix(parentLabel);
+    const prefix = buildFkPrefix(projectedParentLabel);
     const parentNode = this.readTableNodeLike(parentTableId, parentTableYMap);
     const childNode = this.readTableNodeLike(childTableId, childTableYMap);
     if (!parentNode || !childNode) {
@@ -985,8 +995,9 @@ export class ErdDocumentMutationApplier {
 
     doc.transact(() => {
       const assignedNames = [...existingNames];
-      for (const parentColumn of parentColumns) {
-        const baseName = prefix ? `${prefix}_${parentColumn.name}` : parentColumn.name;
+      for (const [index, parentColumn] of parentColumns.entries()) {
+        const parentKey = parentKeys[index];
+        const baseName = prefix ? `${prefix}_${parentKey.name}` : parentKey.name;
         const fkName = buildUniqueFkColumnName(baseName, assignedNames);
         assignedNames.push(fkName);
         const fkColumnId = `col-${crypto.randomUUID()}`;
@@ -996,12 +1007,12 @@ export class ErdDocumentMutationApplier {
           createColumnYMap({
             id: fkColumnId,
             name: fkName,
-            type: parentColumn.type ?? 'VARCHAR(255)',
+            type: parentKey.type,
             pk: relationType === 'identifying' ? true : undefined,
             fk: true,
             nullable: relationType !== 'identifying',
-            logicalName: parentColumn.logicalName,
-            domainId: parentColumn.domainId,
+            logicalName: parentKey.logicalName,
+            domainId: parentKey.domainId,
           }),
         );
 
@@ -1550,4 +1561,45 @@ export class ErdDocumentMutationApplier {
         return CANVAS_HISTORY_ORIGIN.USER_EDGE;
     }
   }
+}
+
+/** 작성기가 만든 FK 부모 키 (명령 payload) */
+interface FkParentKeyPayload {
+  /** 부모 PK 컬럼 ID */
+  columnId: string;
+  /** 투영 물리명 */
+  name: string;
+  /** 투영 타입 */
+  type: string;
+  /** 논리명 */
+  logicalName?: string;
+  /** 도메인 ID */
+  domainId?: number;
+}
+
+/**
+ * FK 명령 payload의 부모 키 목록을 검사해 읽는다.
+ *
+ * @param value payload 값
+ * @returns 부모 키 목록 (형식이 틀리면 null)
+ */
+function readFkParentKeys(value: unknown): FkParentKeyPayload[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const keys: FkParentKeyPayload[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return null;
+    const { columnId, name, type, logicalName, domainId } = item as Record<string, unknown>;
+    const id = readString(columnId);
+    const keyName = readString(name);
+    const keyType = readString(type);
+    if (!id || !keyName || !keyType) return null;
+    keys.push({
+      columnId: id,
+      name: keyName,
+      type: keyType,
+      logicalName: readString(logicalName) ?? undefined,
+      domainId: typeof domainId === 'number' ? domainId : undefined,
+    });
+  }
+  return keys;
 }

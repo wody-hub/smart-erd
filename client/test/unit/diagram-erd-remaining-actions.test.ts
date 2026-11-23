@@ -28,6 +28,7 @@ import {
   getGroupsMap,
 } from '../../src/collaboration/yjsBridge.js';
 import useCanvasStore from '../../src/stores/erd/useCanvasStore.js';
+import { approvedForTest } from '../helpers/approved-write.js';
 
 import {
   useDiagramErdEdgeActions,
@@ -73,14 +74,15 @@ const cases: { key: string; run: (actions: Actions) => unknown; success?: unknow
   {
     key: 'edge:add-fk-relation',
     run: (a) =>
-      a.addFkRelation({
-        parentNodeId: 'a',
-        childNodeId: 'b',
-        relationType: 'identifying',
-        pkColumns: [{ id: 'id', name: 'id', type: 'BIGINT', pk: true }],
-        parentLabel: 'a',
-        existingNames: ['id', 'name'],
-      }),
+      a.addFkRelation(
+        approvedForTest({
+          parentTableId: 'a',
+          childTableId: 'b',
+          relationType: 'identifying' as const,
+          parentLabel: 'a',
+          parentKeys: [{ columnId: 'id', name: 'id', type: 'BIGINT' }],
+        }),
+      ),
     success: 1,
   },
   { key: 'edge:delete', run: (a) => a.deleteEdge('e') },
@@ -93,18 +95,31 @@ const cases: { key: string; run: (actions: Actions) => unknown; success?: unknow
   { key: 'edge:update-waypoints', run: (a) => a.updateEdgeWaypoints('e', [{ x: 60, y: 70 }]) },
   { key: 'edge:reset-waypoints', run: (a) => a.resetEdgeWaypoints('e') },
   { key: 'edge:normalize-handles', run: (a) => a.normalizeEdgeHandles(['a'], 'edge') },
-  { key: 'ddl:import', run: (a) => a.importDdl(ddl) },
-  { key: 'ddl:replace', run: (a) => a.replaceFromDdl(ddl) },
+  { key: 'ddl:import', run: (a) => a.importDdl(approvedForTest(ddl)) },
+  { key: 'ddl:replace', run: (a) => a.replaceFromDdl(approvedForTest(ddl)) },
   {
     key: 'diff:apply-plan',
     run: (a) =>
-      a.applyDiffPlan({
-        meta: { version: 'v1', createdAt: 0, fallbackRequired: false, fallbackReasons: [] },
-        tables: [{ op: 'add', entity: 'table', next: { name: 'diff_added', columns: [] } }],
-        columns: [],
-        edges: [],
-        summary: buildDiffPlanSummary({ tables: [], columns: [], edges: [] }),
-      }),
+      a.applyDiffPlan(
+        approvedForTest({
+          meta: {
+            version: 'v1' as const,
+            createdAt: 0,
+            fallbackRequired: false,
+            fallbackReasons: [],
+          },
+          tables: [
+            {
+              op: 'add' as const,
+              entity: 'table' as const,
+              next: { name: 'diff_added', columns: [] },
+            },
+          ],
+          columns: [],
+          edges: [],
+          summary: buildDiffPlanSummary({ tables: [], columns: [], edges: [] }),
+        }),
+      ),
   },
   { key: 'group:update-tables', run: (a) => a.updateGroupTables('g', ['b'], ['a']) },
 ];

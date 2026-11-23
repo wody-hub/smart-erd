@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { DdlParseResult } from '@/lib/ddl-parser';
 import { useErdDocumentActions } from '@/collaboration/plugins/erd/use-erd-document-actions';
+import type { DictionaryWriteApproved } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import type { Column, ProjectedBrand, TableHeaderColor, TableNodeData } from '@/types/erd';
 import { resolveDiagramDocumentStatus } from '@/collaboration/channel/diagram/diagram-session-action-utils';
 import { useDiagramRejectedCommandToast } from '@/collaboration/channel/diagram/use-diagram-command-feedback';
@@ -25,18 +26,29 @@ export interface DiagramErdCrudActions {
   addTable: (name?: string) => AppliedStatus;
   deleteTable: (tableId: string) => AppliedStatus;
   moveTable: (tableId: string, positionX: number, positionY: number) => AppliedStatus;
-  renameTable: (tableId: string, label: string) => AppliedStatus;
-  updateTableMeta: (tableId: string, updates: TableMetaUpdates) => AppliedStatus;
+  /** 테이블 물리명 변경 (작성기 `writeTableRename` 승인값만) */
+  renameTable: (tableId: string, label: DictionaryWriteApproved<string>) => AppliedStatus;
+  /** 테이블 메타 갱신 (작성기 `writeTableMeta`·`writeTablePin`·`writeTableUnlink` 승인값만) */
+  updateTableMeta: (
+    tableId: string,
+    updates: DictionaryWriteApproved<TableMetaUpdates>,
+  ) => AppliedStatus;
   addColumn: (tableId: string) => AppliedStatus;
   deleteColumn: (tableId: string, colId: string) => AppliedStatus;
   moveColumn: (tableId: string, fromIndex: number, toIndex: number) => AppliedStatus;
-  updateColumn: (tableId: string, colId: string, updates: Partial<Column>) => AppliedStatus;
+  /** 컬럼 갱신 (작성기 `writeColumnUpdate`·`writeColumnPin`·`writeColumnUnlink` 승인값만) */
+  updateColumn: (
+    tableId: string,
+    colId: string,
+    updates: DictionaryWriteApproved<Partial<Column>>,
+  ) => AppliedStatus;
   addGroup: (label?: string) => AppliedStatus;
   deleteGroup: (groupId: string) => AppliedStatus;
   renameGroup: (groupId: string, label: string) => AppliedStatus;
   updateGroupColor: (groupId: string, color: TableHeaderColor | 'default') => AppliedStatus;
   updateGroupTables: (groupId: string, toAdd: string[], toRemove: string[]) => AppliedStatus;
-  importDdl: (result: DdlParseResult) => AppliedStatus;
+  /** DDL 가져오기 (작성기 `planParsedSchemaWrite` 승인값만) */
+  importDdl: (result: DictionaryWriteApproved<DdlParseResult>) => AppliedStatus;
 }
 
 export function useDiagramErdCrudActions(): DiagramErdCrudActions {
@@ -60,13 +72,13 @@ export function useDiagramErdCrudActions(): DiagramErdCrudActions {
           notifyRejected,
         );
       },
-      renameTable: (tableId: string, label: string) => {
+      renameTable: (tableId: string, label: DictionaryWriteApproved<string>) => {
         return resolveDiagramDocumentStatus(
           erdDocumentActions.renameTable(tableId, label),
           notifyRejected,
         );
       },
-      updateTableMeta: (tableId: string, updates: TableMetaUpdates) => {
+      updateTableMeta: (tableId: string, updates: DictionaryWriteApproved<TableMetaUpdates>) => {
         return resolveDiagramDocumentStatus(
           erdDocumentActions.updateTableMeta(tableId, updates),
           notifyRejected,
@@ -87,7 +99,11 @@ export function useDiagramErdCrudActions(): DiagramErdCrudActions {
           notifyRejected,
         );
       },
-      updateColumn: (tableId: string, colId: string, updates: Partial<Column>) => {
+      updateColumn: (
+        tableId: string,
+        colId: string,
+        updates: DictionaryWriteApproved<Partial<Column>>,
+      ) => {
         return resolveDiagramDocumentStatus(
           erdDocumentActions.updateColumn(tableId, colId, updates),
           notifyRejected,
@@ -120,7 +136,7 @@ export function useDiagramErdCrudActions(): DiagramErdCrudActions {
           notifyRejected,
         );
       },
-      importDdl: (result: DdlParseResult) => {
+      importDdl: (result: DictionaryWriteApproved<DdlParseResult>) => {
         return resolveDiagramDocumentStatus(erdDocumentActions.importDdl(result), notifyRejected);
       },
     }),

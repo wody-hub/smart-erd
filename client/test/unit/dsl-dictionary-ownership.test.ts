@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import * as Y from 'yjs';
-import { reconcileParsedDictionaryState } from '../../src/lib/dsl-dictionary-ownership.js';
+import { planParsedSchemaWrite } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   getColumnDictionaryLinkBadge,
@@ -186,7 +186,7 @@ function parsed(): DdlParseResult {
 }
 
 test('결정 1: DSL 적용은 해제된 테이블·컬럼에 ID를 다시 쓰지 않고 표식과 사용자 이름을 보존한다', () => {
-  const { result, violation } = reconcileParsedDictionaryState(parsed(), CURRENT, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed(), CURRENT, projectTable);
   assert.equal(violation, undefined);
   const [table, child] = result.tables;
   assert.equal(table.tableTermId, undefined);
@@ -213,7 +213,7 @@ test('결정 1: DSL 적용은 해제된 테이블·컬럼에 ID를 다시 쓰지
 
 test('결정 1: 전체 교체 경로도 해제 표식을 문서에 남긴다', () => {
   const doc = new Y.Doc();
-  const { result } = reconcileParsedDictionaryState(parsed(), CURRENT, projectTable);
+  const { result } = planParsedSchemaWrite(parsed(), CURRENT, projectTable);
   doc.transact(() => {
     populateFromDdl(getTablesMap(doc), getEdgesMap(doc), result, {
       resolveTableName: (name) => name,
@@ -233,7 +233,7 @@ test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입�
   base.tables[0].columns[1].domainId = 13; // :다른도메인 (타입 VARCHAR(10) ≠ BIGINT)
   base.tables[0].columns[1].type = 'VARCHAR(10)';
   base.tables[0].columns[1].typeExplicit = true;
-  assert.deepEqual(reconcileParsedDictionaryState(base, CURRENT, projectTable).violation, {
+  assert.deepEqual(planParsedSchemaWrite(base, CURRENT, projectTable).violation, {
     reason: 'type-override',
     table: '회원',
     column: '회원 번호',
@@ -242,7 +242,7 @@ test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입�
   typed.tables[1].columns[0].domainId = undefined; // ::TYPE (새 컬럼, 용어 20은 도메인 11 소유)
   typed.tables[1].columns[0].type = 'TIMESTAMP';
   typed.tables[1].columns[0].typeExplicit = true;
-  assert.deepEqual(reconcileParsedDictionaryState(typed, CURRENT, projectTable).violation, {
+  assert.deepEqual(planParsedSchemaWrite(typed, CURRENT, projectTable).violation, {
     reason: 'type-override',
     table: '자식',
     column: '등록 일시',
@@ -254,7 +254,7 @@ test('결정 1: 해제된 컬럼의 도메인·타입은 사용자 값이라 위
   base.tables[0].columns[0].domainId = 13;
   base.tables[0].columns[0].domainExplicit = true;
   base.tables[0].columns[0].type = 'VARCHAR(10)';
-  const { result, violation } = reconcileParsedDictionaryState(base, CURRENT, projectTable);
+  const { result, violation } = planParsedSchemaWrite(base, CURRENT, projectTable);
   assert.equal(violation, undefined);
   assert.equal(result.tables[0].columns[0].type, 'DATE');
   assert.equal(
@@ -420,7 +420,7 @@ for (const dbms of ['mysql', 'postgresql', 'sqlserver'] as const) {
     );
     const parsedDdl = await parseDdl(ddl, dbms);
     assert.deepEqual(parsedDdl.errors, []);
-    const reconciled = reconcileParsedDictionaryState(
+    const reconciled = planParsedSchemaWrite(
       parsedDdl,
       ROUND_TRIP_NODES,
       roundTripProject,
@@ -441,27 +441,30 @@ for (const dbms of ['mysql', 'postgresql', 'sqlserver'] as const) {
     const equivalent = await parseDdl(ddl.replace(/\bINT\b/, 'INTEGER'), dbms);
     assert.deepEqual(equivalent.errors, []);
     assert.equal(
-      reconcileParsedDictionaryState(equivalent, ROUND_TRIP_NODES, roundTripProject).violation,
+      planParsedSchemaWrite(equivalent, ROUND_TRIP_NODES, roundTripProject).violation,
       undefined,
     );
 
     const changedType = await parseDdl(ddl.replace(/\bINT\b/, 'BIGINT'), dbms);
     assert.deepEqual(changedType.errors, []);
     assert.equal(
-      reconcileParsedDictionaryState(changedType, ROUND_TRIP_NODES, roundTripProject).violation
+      planParsedSchemaWrite(changedType, ROUND_TRIP_NODES, roundTripProject).violation
         ?.reason,
       'type-override',
     );
 
     const changedName = await parseDdl(ddl.replaceAll('member_no', 'member_number'), dbms);
     assert.deepEqual(changedName.errors, []);
-    const violation = reconcileParsedDictionaryState(
-      changedName,
-      ROUND_TRIP_NODES,
-      roundTripProject,
-    ).violation;
-    assert.equal(violation?.reason, 'physical-name-override');
-    assert.equal(violation?.column, '회원 번호');
+    const plan = planParsedSchemaWrite(changedName, ROUND_TRIP_NODES, roundTripProject);
+    if (/회원 번호/.test(ddl)) {
+      // 같은 논리 주석이 텍스트에 남아 사라진 연결 컬럼을 가리킨다 → 사전 소유 물리명 개명으로 거절.
+      assert.equal(plan.violation?.reason, 'physical-name-override');
+      assert.equal(plan.violation?.column, '회원 번호');
+    } else {
+      // 주석 없는 DDL(SQL Server)은 다른 물리 키의 삭제+추가다(R3·R4, 위치로 개명 추정 금지, Astra R3).
+      assert.equal(plan.violation, undefined);
+      assert.ok(plan.lostState.references > 0, '사라지는 참조는 적용 확인에 집계된다');
+    }
   });
 }
 
@@ -479,7 +482,7 @@ test('DSL rejects a different explicit domain with the same type', () => {
   const { result } = parseDsl('Table 회원 {\n  회원 번호 :d13 [PK]\n}', ROUND_TRIP_DICTIONARY);
   assert.deepEqual(result.errors, []);
   assert.deepEqual(
-    reconcileParsedDictionaryState(result, ROUND_TRIP_NODES, roundTripProject).violation,
+    planParsedSchemaWrite(result, ROUND_TRIP_NODES, roundTripProject).violation,
     {
       reason: 'domain-override',
       table: '회원',
@@ -497,7 +500,7 @@ test('DSL rejects table labels that collide only after inheriting stored ownersh
     ROUND_TRIP_DICTIONARY,
   );
   assert.deepEqual(result.errors, []);
-  assert.deepEqual(reconcileParsedDictionaryState(result, current, roundTripProject).violation, {
+  assert.deepEqual(planParsedSchemaWrite(result, current, roundTripProject).violation, {
     reason: 'duplicate-name',
     table: '주문',
   });
@@ -506,7 +509,7 @@ test('DSL rejects table labels that collide only after inheriting stored ownersh
 test('DSL omitted domain leaves a detached stored domain and type intact in Y.Doc', () => {
   const { result } = parseDsl('Table 주문 {\n  수량\n}', ROUND_TRIP_DICTIONARY);
   assert.deepEqual(result.errors, []);
-  const reconciled = reconcileParsedDictionaryState(result, ROUND_TRIP_NODES, roundTripProject);
+  const reconciled = planParsedSchemaWrite(result, ROUND_TRIP_NODES, roundTripProject);
   assert.equal(reconciled.violation, undefined);
   for (const mode of ['replace', 'diff'] as const) {
     assert.deepEqual(
@@ -519,7 +522,7 @@ test('DSL omitted domain leaves a detached stored domain and type intact in Y.Do
 test('new DSL text does not copy its inferred physical name, type or references into Y.Doc', () => {
   const { result } = parseDsl('Table 주문 {\n  수량\n}', ROUND_TRIP_DICTIONARY);
   assert.deepEqual(result.errors, []);
-  const reconciled = reconcileParsedDictionaryState(result, [], roundTripProject);
+  const reconciled = planParsedSchemaWrite(result, [], roundTripProject);
   assert.equal(reconciled.violation, undefined);
   const [saved] = applyRoundTrip(reconciled.result, 'replace');
   assert.equal(saved.data.label, '주문');
@@ -543,7 +546,7 @@ test('generated DSL keeps dictionary state in Y.Doc, preview projection and the 
   );
   const { result } = parseDsl(dsl, ROUND_TRIP_DICTIONARY);
   assert.deepEqual(result.errors, []);
-  const reconciled = reconcileParsedDictionaryState(result, ROUND_TRIP_NODES, roundTripProject);
+  const reconciled = planParsedSchemaWrite(result, ROUND_TRIP_NODES, roundTripProject);
   assert.equal(reconciled.violation, undefined);
   assert.deepEqual(
     ownershipState(applyRoundTrip(reconciled.result, 'replace')),
@@ -582,9 +585,9 @@ test('duplicate preview column names have unique and repeatable IDs', () => {
 
 test('apply impact counts both references and markers on removed items', () => {
   const { result } = parseDsl('Table 주문 {\n  수량 :d13\n}', ROUND_TRIP_DICTIONARY);
-  const reconciled = reconcileParsedDictionaryState(result, ROUND_TRIP_NODES, roundTripProject);
+  const reconciled = planParsedSchemaWrite(result, ROUND_TRIP_NODES, roundTripProject);
   assert.deepEqual(reconciled.lostState, { references: 4, unlinkMarkers: 0 });
-  const removed = reconcileParsedDictionaryState(
+  const removed = planParsedSchemaWrite(
     { ...result, tables: [] },
     ROUND_TRIP_NODES,
     roundTripProject,
@@ -616,11 +619,11 @@ test('MySQL ENUM values survive parsing and case-changing an enum value violates
   const ddl = generateDdl(projectNodesForOutput(current, project), [], 'mysql');
   const original = await parseDdl(ddl, 'mysql');
   assert.deepEqual(original.errors, []);
-  assert.equal(reconcileParsedDictionaryState(original, current, project).violation, undefined);
+  assert.equal(planParsedSchemaWrite(original, current, project).violation, undefined);
   const edited = await parseDdl(ddl.replace("'low'", "'LOW'"), 'mysql');
   assert.deepEqual(edited.errors, []);
   assert.equal(
-    reconcileParsedDictionaryState(edited, current, project).violation?.reason,
+    planParsedSchemaWrite(edited, current, project).violation?.reason,
     'type-override',
   );
 });

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { sourceHookHarness } from '../helpers/source-hook-harness.js';
 import * as linkLock from '../../src/lib/dictionary-link-lock.js';
+import * as erdDictionaryWriter from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectTableData,
@@ -114,6 +115,7 @@ function renderInteractions(stored: TableNodeData = STORED) {
     'use-diagram-erd-crud-actions': { useDiagramErdCrudActions: () => crud },
     'use-diagram-erd-edge-actions': { useDiagramErdEdgeActions: () => ({}) },
     'dictionary-link-lock': linkLock,
+    'erd-dictionary-writer': erdDictionaryWriter,
     erdDictionaryData: { revertDomainTypeIfNeeded: () => undefined },
   });
   const useTableNodeInteractions = harness.exports.useTableNodeInteractions as (

@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useDiagramErdEdgeActions } from '@/collaboration/channel/diagram/use-diagram-erd-edge-actions';
 import { toast } from 'sonner';
 import useCanvasStore from '@/stores/erd/useCanvasStore';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
+import { writeFkRelation } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import type { RelationType, TableNodeData } from '@/types/erd';
 
 /**
@@ -30,6 +32,7 @@ export function useFkConnectMode() {
   const setHighlightedNodes = useCanvasStore((s) => s.setHighlightedNodes);
   const clearHighlights = useCanvasStore((s) => s.clearHighlights);
   const edgeActions = useDiagramErdEdgeActions();
+  const { projectTable } = useDictionaryProjection();
 
   /** FK 모드 상태를 초기화하고 하이라이트를 해제한다. */
   const resetFkMode = useCallback(() => {
@@ -124,17 +127,19 @@ export function useFkConnectMode() {
     const childNode = nodes.find((n) => n.id === pendingChildId);
     if (!parentNode || !childNode) return;
 
-    const pkColumns = parentNode.data.columns.filter((c) => c.pk);
-    const existingNames = childNode.data.columns.map((c) => c.name);
-
-    const createdCount = edgeActions.addFkRelation({
-      parentNodeId: parentNode.id,
-      childNodeId: childNode.id,
-      pkColumns,
-      parentLabel: parentNode.data.label,
-      existingNames,
+    // 자식 FK는 지금 화면에 보이는 부모 PK(사전 투영값)를 따른다(R1). 판정은 저장 모델 작성기가 한다.
+    const decision = writeFkRelation(
+      parentNode.id,
+      projectTable(parentNode.data),
+      childNode.id,
       relationType,
-    });
+    );
+    if (decision.status === 'reject') {
+      toast.error(t('erd.fkMode.dictionaryPending'));
+      resetFkMode();
+      return;
+    }
+    const createdCount = edgeActions.addFkRelation(decision.value);
 
     if (createdCount > 0) {
       toast.success(t('erd.fkMode.success', { count: createdCount }));

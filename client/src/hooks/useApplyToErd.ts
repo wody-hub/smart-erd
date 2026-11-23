@@ -1,8 +1,10 @@
 import { useState, useCallback, useMemo } from 'react';
 import {
-  reconcileParsedDictionaryState,
+  deriveApprovedWrite,
+  planParsedSchemaWrite,
+  type DictionaryWriteApproved,
   type ProjectTableFn,
-} from '@/lib/dsl-dictionary-ownership';
+} from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { Edge, Node } from '@xyflow/react';
@@ -166,9 +168,10 @@ interface ExecuteDiffPhaseParams {
   beforeNodes: TableNode[];
   beforeEdges: ERDEdge[];
   beforeGroups: TableGroup[];
-  parseResult: DdlParseResult;
-  replaceFromDdl: (result: DdlParseResult) => boolean;
-  applyDiffPlan: (plan: DiffPlan) => ApplyDiffResult | null;
+  /** 저장 모델 작성기가 승인한 파싱 결과 */
+  parseResult: DictionaryWriteApproved<DdlParseResult>;
+  replaceFromDdl: (result: DictionaryWriteApproved<DdlParseResult>) => boolean;
+  applyDiffPlan: (plan: DictionaryWriteApproved<DiffPlan>) => ApplyDiffResult | null;
   updateGroupTables: (groupId: string, toAdd: string[], toRemove: string[]) => boolean;
   getCurrentNodes: () => TableNode[];
   onFallback: (droppedCount: number, error: unknown) => void;
@@ -198,19 +201,20 @@ function executeDiffPhase(params: ExecuteDiffPhaseParams): DiffPhaseResult {
   }
 
   let diffTableDiffs: TableDiff[] = [];
-  let diffPlan: DiffPlan;
+  let diffPlan: DictionaryWriteApproved<DiffPlan>;
   try {
-    const currentSnapshots = createCurrentSnapshots(params.beforeNodes, params.beforeEdges);
-    const nextTables = toDiffParsedTables(params.parseResult);
-    const nextRelations = toDiffParsedRelations(params.parseResult);
-    const scopedDiffResult = buildScopedDiffPlan(
-      currentSnapshots.tables,
-      Object.values(currentSnapshots.edgeById),
-      nextTables,
-      nextRelations,
-    );
-    diffPlan =
-      scopedDiffResult?.safe === true
+    // 증분 계획은 작성기가 승인한 파싱 결과에서만 파생한다(사전 소유 값을 새로 만들지 않음).
+    diffPlan = deriveApprovedWrite(params.parseResult, (approvedResult) => {
+      const currentSnapshots = createCurrentSnapshots(params.beforeNodes, params.beforeEdges);
+      const nextTables = toDiffParsedTables(approvedResult);
+      const nextRelations = toDiffParsedRelations(approvedResult);
+      const scopedDiffResult = buildScopedDiffPlan(
+        currentSnapshots.tables,
+        Object.values(currentSnapshots.edgeById),
+        nextTables,
+        nextRelations,
+      );
+      return scopedDiffResult?.safe === true
         ? scopedDiffResult.plan
         : buildErdTableDiffPlan({
             currentTables: currentSnapshots.tables,
@@ -218,6 +222,7 @@ function executeDiffPhase(params: ExecuteDiffPhaseParams): DiffPhaseResult {
             nextTables,
             nextRelations,
           });
+    });
     diffTableDiffs = diffPlan.tables;
   } catch (error) {
     if (!params.replaceFromDdl(params.parseResult)) {
@@ -414,7 +419,7 @@ export function useApplyToErd({
       : t('erd.codeEditor.confirmDescription');
 
     if (!confirmOpen || !parseResult) return description;
-    const { lostState } = reconcileParsedDictionaryState(
+    const { lostState } = planParsedSchemaWrite(
       resolveParseResultForApply?.() ?? parseResult,
       diagramErdApplyRuntime.currentNodes,
       dictionaryProjection.projectTable,
@@ -473,13 +478,12 @@ export function useApplyToErd({
         return false;
       }
 
-      const { result: applicableResult, violation } = reconcileParsedDictionaryState(
-        parseResult,
-        beforeNodes,
-        dictionaryProjection.projectTable,
-      );
-      if (violation) {
-        if (source === 'manual') {
+      const {
+        approved: applicableResult,
+        violation,
+      } = planParsedSchemaWrite(parseResult, beforeNodes, dictionaryProjection.projectTable);
+      if (violation || !applicableResult) {
+        if (source === 'manual' && violation) {
           const { table, column } = violation;
           if (violation.reason === 'duplicate-name') {
             toast.error(
@@ -506,7 +510,7 @@ export function useApplyToErd({
       }
 
       const totalStart = performance.now();
-      const replaceFromDdlThroughSession = (result: DdlParseResult) =>
+      const replaceFromDdlThroughSession = (result: DictionaryWriteApproved<DdlParseResult>) =>
         diagramErdApplyActions.replaceFromDdl(result) === 'applied';
       const updateGroupTablesThroughSession = (
         groupId: string,
@@ -515,7 +519,7 @@ export function useApplyToErd({
       ) => {
         return diagramErdApplyActions.updateGroupTables(groupId, toAdd, toRemove) === 'applied';
       };
-      const applyDiffPlanThroughSession = (plan: DiffPlan) =>
+      const applyDiffPlanThroughSession = (plan: DictionaryWriteApproved<DiffPlan>) =>
         diagramErdApplyActions.applyDiffPlan(plan);
 
       try {

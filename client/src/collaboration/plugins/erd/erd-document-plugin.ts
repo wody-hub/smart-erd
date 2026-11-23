@@ -38,6 +38,8 @@ import { yDocToJson } from '@/collaboration/yjsBridge';
 
 export const ERD_DOCUMENT_ENGINE_ID = YJS_SHARED_DOCUMENT_ENGINE_ID;
 
+import type { DictionaryWriteApproved, FkRelationWrite } from './erd-dictionary-writer';
+
 const ERD_PLUGIN_SCHEMA_VERSION = 1;
 const ERD_COMPATIBILITY_ARTIFACT_VERSION = 1;
 
@@ -53,7 +55,7 @@ export interface ErdCanvasInputAdapter extends CanvasInputAdapter {
     targetHandle: string,
     relationType: string,
   ): DocumentCommand;
-  addFkRelation(parentTableId: string, childTableId: string, relationType: string): DocumentCommand;
+  addFkRelation(write: DictionaryWriteApproved<FkRelationWrite>): DocumentCommand;
   deleteEdge(edgeId: string, removeFkColumn?: boolean): DocumentCommand;
   updateEdgeRoutingType(edgeId: string, routingType: EdgeRoutingType): DocumentCommand;
   updateEdgeHandleSelection(edgeId: string, selection: EdgeHandleSelectionValue): DocumentCommand;
@@ -122,17 +124,15 @@ class ErdCanvasInputAdapterImpl implements ErdCanvasInputAdapter {
     };
   }
 
-  addFkRelation(
-    parentTableId: string,
-    childTableId: string,
-    relationType: string,
-  ): DocumentCommand {
+  addFkRelation(write: DictionaryWriteApproved<FkRelationWrite>): DocumentCommand {
     return {
       key: 'edge:add-fk-relation',
       payload: {
-        parentTableId,
-        childTableId,
-        relationType,
+        parentTableId: write.parentTableId,
+        childTableId: write.childTableId,
+        relationType: write.relationType,
+        parentLabel: write.parentLabel,
+        parentKeys: write.parentKeys.map((key) => ({ ...key })),
       },
     };
   }

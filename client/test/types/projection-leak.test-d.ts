@@ -6,6 +6,7 @@
  */
 import { createColumnYMap, createTableYMap } from '../../src/collaboration/yjsBridge.js';
 import type { DiagramErdCrudActions } from '../../src/collaboration/channel/diagram/use-diagram-erd-crud-actions.js';
+import { writeColumnUpdate } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import type { CanvasState } from '../../src/stores/canvas/canvasStoreTypes.js';
 import type {
   Column,
@@ -53,8 +54,13 @@ export function projectionLeakTypeAssertions(
   // @ts-expect-error 읽기 전용 컬럼을 펼쳐 문서 컬럼 갱신에 넘길 수 없다
   crud.updateColumn('t', 'c', { ...readable });
 
-  // 허용: 사용자가 보이는 값을 필드 단위로 명시적으로 쓰는 것은 사용자 쓰기다.
+  // @ts-expect-error 작성기 승인 없는 저장 갱신은 문서 명령에 넘길 수 없다 (저장 모델 작성기 우회 차단)
   crud.updateColumn('t', 'c', { name: projected.name });
+  // @ts-expect-error 작성기 승인 없는 테이블 물리명 변경도 같다
+  crud.renameTable('t', projected.name);
+  // 허용: 사용자가 보이는 값을 필드 단위로 명시적으로 쓰는 것은 사용자 쓰기다(작성기 판정을 거친다).
+  const decision = writeColumnUpdate(undefined, { name: projected.name }, true);
+  if (decision.status === 'write') crud.updateColumn('t', 'c', decision.value);
   const explicit: Column = { id: projected.id, name: projected.name, type: projected.type };
   void [stored, storedTable, explicit];
 }

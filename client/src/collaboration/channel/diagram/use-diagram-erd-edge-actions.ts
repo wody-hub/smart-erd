@@ -1,7 +1,10 @@
 import { useMemo } from 'react';
 import type { EdgeHandleNormalizationReason } from '@/collaboration/plugins/erd/erd-document-plugin';
 import { useErdDocumentActions } from '@/collaboration/plugins/erd/use-erd-document-actions';
-import type { AddFkRelationParams } from '@/stores/canvas/canvasStoreTypes';
+import type {
+  DictionaryWriteApproved,
+  FkRelationWrite,
+} from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { resolveDiagramDocumentStatus } from '@/collaboration/channel/diagram/diagram-session-action-utils';
 import { useDiagramRejectedCommandToast } from '@/collaboration/channel/diagram/use-diagram-command-feedback';
 import type { EdgeRoutingType, RelationType, Waypoint } from '@/types/erd';
@@ -17,7 +20,8 @@ export interface DiagramErdEdgeActions {
     targetHandle: string,
     relationType: RelationType,
   ) => AppliedStatus;
-  addFkRelation: (params: AddFkRelationParams) => number;
+  /** FK 관계 생성 (작성기 `writeFkRelation` 승인값만). 만든 FK 컬럼 수를 돌려준다. */
+  addFkRelation: (write: DictionaryWriteApproved<FkRelationWrite>) => number;
   deleteEdge: (edgeId: string, removeFkColumn?: boolean) => AppliedStatus;
   updateEdgeRoutingType: (edgeId: string, routingType: EdgeRoutingType) => AppliedStatus;
   updateEdgeHandleSelection: (edgeId: string, selection: EdgeHandleSelectionValue) => AppliedStatus;
@@ -53,14 +57,10 @@ export function useDiagramErdEdgeActions(): DiagramErdEdgeActions {
           notifyRejected,
         );
       },
-      addFkRelation: (params: AddFkRelationParams) => {
-        const result = erdDocumentActions.addFkRelation(
-          params.parentNodeId,
-          params.childNodeId,
-          params.relationType,
-        );
+      addFkRelation: (write: DictionaryWriteApproved<FkRelationWrite>) => {
+        const result = erdDocumentActions.addFkRelation(write);
         resolveDiagramDocumentStatus(result, notifyRejected);
-        return result === 'applied' ? params.pkColumns.length : 0;
+        return result === 'applied' ? write.parentKeys.length : 0;
       },
       deleteEdge: (edgeId: string, removeFkColumn = false) => {
         return resolveDiagramDocumentStatus(

@@ -32,7 +32,7 @@ import DiagramSyncStatusBanner from '@/components/erd/DiagramSyncStatusBanner';
 import ValidationPanel from '@/components/erd/ValidationPanel';
 import { useErdDictionaryData } from '@/components/erd/erdDictionaryData';
 import { projectTableData } from '@/lib/dictionary-projection';
-import type { ProjectTableFn } from '@/lib/dsl-dictionary-ownership';
+import type { ProjectTableFn } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import type { TableNodeData } from '@/types/erd';
 import { ErdDictionaryProvider } from '@/components/erd/ErdDictionaryContext';
 import { ErdPermissionProvider } from '@/components/erd/ErdPermissionContext';

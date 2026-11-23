@@ -1,5 +1,6 @@
 import type { CodeBlockCommit, CodeBlockCommitResult } from '@/lib/code-block-commit-contract';
 import type { PositionBatch } from './erd-position-batch';
+import type { DictionaryWriteApproved, FkRelationWrite } from './erd-dictionary-writer';
 import { useMemo } from 'react';
 import type { DdlParseResult } from '@/lib/ddl-parser';
 import type { ApplyDiffResult } from '@/lib/erd-diff-apply';
@@ -58,9 +59,7 @@ export interface ErdDocumentActions {
     meta?: MutationMeta,
   ) => DocumentCommandDispatchStatus;
   addFkRelation: (
-    parentTableId: string,
-    childTableId: string,
-    relationType: RelationType,
+    write: DictionaryWriteApproved<FkRelationWrite>,
     meta?: MutationMeta,
   ) => DocumentCommandDispatchStatus;
   deleteEdge: (
@@ -97,7 +96,7 @@ export interface ErdDocumentActions {
   ) => DocumentCommandDispatchStatus;
   renameTable: (
     tableId: string,
-    label: string,
+    label: DictionaryWriteApproved<string>,
     meta?: MutationMeta,
   ) => DocumentCommandDispatchStatus;
   addColumn: (tableId: string, meta?: MutationMeta) => DocumentCommandDispatchStatus;
@@ -130,21 +129,27 @@ export interface ErdDocumentActions {
     toRemove: string[],
     meta?: MutationMeta,
   ) => DocumentCommandDispatchStatus;
-  importDdl: (result: DdlParseResult, meta?: MutationMeta) => DocumentCommandDispatchStatus;
-  replaceFromDdl: (result: DdlParseResult, meta?: MutationMeta) => DocumentCommandDispatchStatus;
+  importDdl: (
+    result: DictionaryWriteApproved<DdlParseResult>,
+    meta?: MutationMeta,
+  ) => DocumentCommandDispatchStatus;
+  replaceFromDdl: (
+    result: DictionaryWriteApproved<DdlParseResult>,
+    meta?: MutationMeta,
+  ) => DocumentCommandDispatchStatus;
   applyDiffPlan: (
-    plan: DiffPlan,
+    plan: DictionaryWriteApproved<DiffPlan>,
     meta?: MutationMeta,
   ) => DocumentCommandDispatchResult<ApplyDiffResult>;
   updateTableMeta: (
     tableId: string,
-    updates: TableMetaUpdates,
+    updates: DictionaryWriteApproved<TableMetaUpdates>,
     meta?: MutationMeta,
   ) => DocumentCommandDispatchStatus;
   updateColumn: (
     tableId: string,
     colId: string,
-    updates: Partial<Column>,
+    updates: DictionaryWriteApproved<Partial<Column>>,
     meta?: MutationMeta,
   ) => DocumentCommandDispatchStatus;
 }
@@ -241,8 +246,7 @@ function createErdDocumentActions(
         ),
         meta,
       ),
-    addFkRelation: (parentTableId, childTableId, relationType, meta) =>
-      emitCommand(canvasAdapter.addFkRelation(parentTableId, childTableId, relationType), meta),
+    addFkRelation: (write, meta) => emitCommand(canvasAdapter.addFkRelation(write), meta),
     deleteEdge: (edgeId, removeFkColumn, meta) =>
       emitCommand(canvasAdapter.deleteEdge(edgeId, removeFkColumn), meta),
     updateEdgeRoutingType: (edgeId, routingType, meta) =>

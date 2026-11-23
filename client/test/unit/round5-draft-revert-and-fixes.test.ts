@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 import { buildSharedDraftWriteKey } from '../../src/lib/shared-draft-write-key.js';
 import { formatDslPreservingSource } from '../../src/lib/dsl-canonical-format.js';
 import { parseDsl } from '../../src/lib/dsl-parser.js';
-import { reconcileParsedDictionaryState } from '../../src/lib/dsl-dictionary-ownership.js';
+import { planParsedSchemaWrite } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   projectTableData,
@@ -102,17 +102,17 @@ test('소규모 2 (R2): 같은 물리 키의 연결 테이블·컬럼 논리명�
   const renamedColumn = parsedResult([{ name: 'mbr', comment: '회원', columns: [
     { name: 'customer_no', type: 'VARCHAR(255)', pk: false, nullable: true, autoIncrement: false, comment: '고객 식별자', logicalName: '고객 식별자' },
   ] }], 'mysql');
-  const r1 = reconcileParsedDictionaryState(renamedColumn, current, projectTable);
+  const r1 = planParsedSchemaWrite(renamedColumn, current, projectTable);
   assert.equal(r1.violation?.reason, 'logical-name-override');
   const renamedTable = parsedResult([{ name: 'mbr', comment: '회원 목록', columns: [
     { name: 'customer_no', type: 'VARCHAR(255)', pk: false, nullable: true, autoIncrement: false, comment: '고객 번호', logicalName: '고객 번호' },
   ] }], 'mysql');
-  const r2 = reconcileParsedDictionaryState(renamedTable, current, projectTable);
+  const r2 = planParsedSchemaWrite(renamedTable, current, projectTable);
   assert.equal(r2.violation?.reason, 'logical-name-override');
   const same = parsedResult([{ name: 'mbr', comment: '회원', columns: [
     { name: 'customer_no', type: 'VARCHAR(255)', pk: false, nullable: true, autoIncrement: false, comment: '고객 번호', logicalName: '고객 번호' },
   ] }], 'mysql');
-  assert.equal(reconcileParsedDictionaryState(same, current, projectTable).violation, undefined);
+  assert.equal(planParsedSchemaWrite(same, current, projectTable).violation, undefined);
 });
 
 test('소규모 3 (N8): 같은 테이블에 같은 논리명 새 컬럼은 투영 물리명 중복으로 거절한다', () => {
@@ -127,7 +127,7 @@ test('소규모 3 (N8): 같은 테이블에 같은 논리명 새 컬럼은 투�
     { name: 'customer_no', type: 'VARCHAR(255)', pk: false, nullable: true, autoIncrement: false, logicalName: '고객 번호', termId: 8 },
     { name: '고객 번호', type: 'VARCHAR(255)', pk: false, nullable: true, autoIncrement: false, logicalName: '고객 번호', termId: 8 },
   ] }]);
-  const { violation } = reconcileParsedDictionaryState(result, current, projectTable);
+  const { violation } = planParsedSchemaWrite(result, current, projectTable);
   assert.equal(violation?.reason, 'duplicate-name');
   assert.equal(parsed.result.tables.length >= 0, true);
 });

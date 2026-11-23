@@ -12,17 +12,35 @@ import { useDiagramErdEdgeActions } from '@/collaboration/channel/diagram/use-di
 import type { LogicalNameResolution } from '@/lib/logical-name-resolution';
 import type { Domain } from '@/types/dictionary';
 import type { Column, ProjectedTableData, TableNode as TableNodeType } from '@/types/erd';
+import { getTableFieldLock } from '@/lib/dictionary-link-lock';
 import {
-  buildColumnPinUpdates,
-  buildColumnUnlinkUpdates,
-  buildTablePinUpdates,
-  buildTableUnlinkUpdates,
-  getColumnFieldLock,
-  getTableFieldLock,
-  isLockedColumnUpdate,
-} from '@/lib/dictionary-link-lock';
+  writeColumnPin,
+  writeColumnUnlink,
+  writeColumnUpdate,
+  writeTableMeta,
+  writeTablePin,
+  writeTableRename,
+  writeTableUnlink,
+  type DictionaryWriteApproved,
+  type DictionaryWriteDecision,
+  type TableMetaWrite,
+} from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import type { TermSelectResult } from './ColumnAutocomplete';
 import { revertDomainTypeIfNeeded } from './erdDictionaryData';
+
+/**
+ * 저장 모델 작성기 판정을 문서 명령으로 보낸다. 거절이면 쓰지 않는다.
+ *
+ * @param decision 작성기 판정
+ * @param dispatch 승인값을 보내는 문서 명령
+ * @returns 명령 결과
+ */
+function dispatchDecision<T>(
+  decision: DictionaryWriteDecision<T>,
+  dispatch: (value: DictionaryWriteApproved<T>) => 'applied' | 'rejected',
+): 'applied' | 'rejected' {
+  return decision.status === 'write' ? dispatch(decision.value) : 'rejected';
+}
 
 interface QuickTermTarget {
   nodeId: string;
@@ -86,73 +104,55 @@ export function useTableNodeInteractions({
 
   const tableLock = getTableFieldLock(view, dictionaryVerified);
 
-  const applyTableMetaUpdates = (
-    updates: Partial<
-      Pick<
-        TableNodeType['data'],
-        | 'label'
-        | 'logicalTableName'
-        | 'tableTermId'
-        | 'tableTermUnlinked'
-        | 'headerColor'
-        | 'handleLayout'
-      >
-    >,
-  ) => {
-    const relinks = updates.tableTermId != null;
-    const isLinkOperation = relinks || updates.tableTermUnlinked === true;
-    const touchesLockedField = 'label' in updates || 'logicalTableName' in updates;
-    if (tableLock.label && touchesLockedField && !isLinkOperation) {
-      return 'rejected' as const;
-    }
-    return crudActions.updateTableMeta(
-      nodeId,
-      relinks ? { ...updates, tableTermUnlinked: undefined } : updates,
+  /** 테이블 메타 갱신 (저장 모델 작성기 판정 후 쓰기). @param updates 사용자 조작 의도 */
+  const applyTableMetaUpdates = (updates: TableMetaWrite) =>
+    dispatchDecision(writeTableMeta(view, updates, dictionaryVerified), (value) =>
+      crudActions.updateTableMeta(nodeId, value),
     );
-  };
 
-  const applyColumnUpdates = (colId: string, updates: Partial<Column>) => {
-    const viewColumn = view.columns.find((column) => column.id === colId);
-    if (viewColumn && isLockedColumnUpdate(viewColumn, updates, dictionaryVerified)) {
-      return 'rejected' as const;
-    }
-    const relinks = updates.termId != null;
-    return crudActions.updateColumn(
-      nodeId,
-      colId,
-      relinks ? { ...updates, termUnlinked: undefined } : updates,
+  /** 컬럼 갱신 (저장 모델 작성기 판정 후 쓰기). @param colId 컬럼 ID @param updates 사용자 조작 의도 */
+  const applyColumnUpdates = (colId: string, updates: Partial<Column>) =>
+    dispatchDecision(
+      writeColumnUpdate(
+        view.columns.find((column) => column.id === colId),
+        updates,
+        dictionaryVerified,
+      ),
+      (value) => crudActions.updateColumn(nodeId, colId, value),
     );
-  };
 
   /** 컬럼 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회). @param colId 컬럼 ID */
-  const handleUnlinkColumn = (colId: string) => {
-    const viewColumn = view.columns.find((column) => column.id === colId);
-    if (!viewColumn || !getColumnFieldLock(viewColumn, dictionaryVerified).canUnlink) {
-      return 'rejected' as const;
-    }
-    return applyColumnUpdates(colId, buildColumnUnlinkUpdates(viewColumn, findDomainById));
-  };
+  const handleUnlinkColumn = (colId: string) =>
+    dispatchDecision(
+      writeColumnUnlink(
+        view.columns.find((column) => column.id === colId),
+        findDomainById,
+        dictionaryVerified,
+      ),
+      (value) => crudActions.updateColumn(nodeId, colId, value),
+    );
 
   /** 컬럼 연결 고정 (읽기 시 자동 연결을 문서에 기록, 사용자 쓰기 1회). @param colId 컬럼 ID */
-  const handlePinColumn = (colId: string) => {
-    const viewColumn = view.columns.find((column) => column.id === colId);
-    const updates = viewColumn && dictionaryVerified ? buildColumnPinUpdates(viewColumn) : null;
-    return updates ? applyColumnUpdates(colId, updates) : ('rejected' as const);
-  };
+  const handlePinColumn = (colId: string) =>
+    dispatchDecision(
+      writeColumnPin(
+        view.columns.find((column) => column.id === colId),
+        dictionaryVerified,
+      ),
+      (value) => crudActions.updateColumn(nodeId, colId, value),
+    );
 
   /** 테이블 연결 고정 (읽기 시 자동 연결을 문서에 기록, 사용자 쓰기 1회) */
-  const handlePinTable = () => {
-    const updates = dictionaryVerified ? buildTablePinUpdates(view) : null;
-    return updates ? applyTableMetaUpdates(updates) : ('rejected' as const);
-  };
+  const handlePinTable = () =>
+    dispatchDecision(writeTablePin(view, dictionaryVerified), (value) =>
+      crudActions.updateTableMeta(nodeId, value),
+    );
 
   /** 테이블 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회) */
-  const handleUnlinkTable = () => {
-    if (!tableLock.canUnlink) {
-      return 'rejected' as const;
-    }
-    return applyTableMetaUpdates(buildTableUnlinkUpdates(view));
-  };
+  const handleUnlinkTable = () =>
+    dispatchDecision(writeTableUnlink(view, dictionaryVerified), (value) =>
+      crudActions.updateTableMeta(nodeId, value),
+    );
 
   const handleAddColumn = () => {
     crudActions.addColumn(nodeId);
@@ -163,11 +163,11 @@ export function useTableNodeInteractions({
   };
 
   const handleRename = (value: string) => {
-    const trimmed = value.trim();
-    if (!trimmed || tableLock.label) {
+    const decision = writeTableRename(view, value, dictionaryVerified);
+    if (decision.status === 'reject') {
       return;
     }
-    return crudActions.renameTable(nodeId, trimmed);
+    return crudActions.renameTable(nodeId, decision.value);
   };
 
   /**

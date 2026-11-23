@@ -19,7 +19,10 @@ import {
   type DslPhysicalNameHint,
 } from './dsl-parser.js';
 import { buildWordMatchIndex } from './word-composition.js';
-import { getStoredColumnFieldLock, getStoredTableFieldLock } from './dictionary-link-lock.js';
+import {
+  isCodeBlockColumnFieldLocked,
+  isCodeBlockTableLocked,
+} from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { resolveLogicalName } from './logical-name-resolution.js';
 import type { Domain, Term } from '../types/dictionary.js';
 
@@ -484,10 +487,10 @@ export function computeBlockCommit(
   const lockDictionary = registrationDictionary(currentSnapshot, input.dictionary);
   const resolveForLock = (name: string) => resolveLogicalName(name, lockDictionary);
   const tableLocked =
-    getStoredTableFieldLock(
+    isCodeBlockTableLocked(
       { ...current.data, tableTermId: base.metadata.tableTermId ?? current.data.tableTermId },
       resolveForLock,
-    ).label || getStoredTableFieldLock(current.data, resolveForLock).label;
+    ) || isCodeBlockTableLocked(current.data, resolveForLock);
   for (const field of tableFields) {
     if (
       before[fieldKey('table', base.tableId, field)] ===
@@ -519,11 +522,12 @@ export function computeBlockCommit(
         continue;
       if (
         (field === 'name' || field === 'logicalName' || field === 'type') &&
-        (getStoredColumnFieldLock(
+        (isCodeBlockColumnFieldLocked(
           { ...currentColumn, termId: column.termId ?? currentColumn.termId },
+          field,
           resolveForLock,
-        )[field] ||
-          getStoredColumnFieldLock(currentColumn, resolveForLock)[field])
+        ) ||
+          isCodeBlockColumnFieldLocked(currentColumn, field, resolveForLock))
       )
         return failure('unsupported', 'dictionary-linked', parsed, i);
       // 새 토큰이 사전 항목에 연결되더라도 이번 조각은 링크를 생성하지 않는다.

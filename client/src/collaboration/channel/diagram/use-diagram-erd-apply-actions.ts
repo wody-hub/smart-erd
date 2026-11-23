@@ -4,6 +4,7 @@ import type { DdlParseResult } from '@/lib/ddl-parser';
 import type { ApplyDiffResult } from '@/lib/erd-diff-apply';
 import type { DiffPlan } from '@/lib/erd-diff-plan';
 import { useErdDocumentActions } from '@/collaboration/plugins/erd/use-erd-document-actions';
+import type { DictionaryWriteApproved } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { resolveDiagramDocumentStatus } from '@/collaboration/channel/diagram/diagram-session-action-utils';
 import { useDiagramRejectedCommandToast } from '@/collaboration/channel/diagram/use-diagram-command-feedback';
 import { commitErdLayoutNodes } from '@/lib/erd-layout-commit';
@@ -16,8 +17,10 @@ export interface DiagramErdApplyActions {
     nodes: Node<TableNodeData>[],
     fromNodes: readonly Node<TableNodeData>[],
   ) => AppliedStatus;
-  replaceFromDdl: (result: DdlParseResult) => AppliedStatus;
-  applyDiffPlan: (plan: DiffPlan) => ApplyDiffResult | null;
+  /** 전체 교체 (작성기 `planParsedSchemaWrite` 승인값만) */
+  replaceFromDdl: (result: DictionaryWriteApproved<DdlParseResult>) => AppliedStatus;
+  /** 증분 적용 (승인된 파싱 결과에서 `deriveApprovedWrite`로 만든 계획만) */
+  applyDiffPlan: (plan: DictionaryWriteApproved<DiffPlan>) => ApplyDiffResult | null;
   updateGroupTables: (groupId: string, toAdd: string[], toRemove: string[]) => AppliedStatus;
 }
 
@@ -30,13 +33,13 @@ export function useDiagramErdApplyActions(): DiagramErdApplyActions {
       applyLayout: (nodes: Node<TableNodeData>[], fromNodes: readonly Node<TableNodeData>[]) => {
         return commitErdLayoutNodes(nodes, fromNodes, erdDocumentActions, notifyRejected);
       },
-      replaceFromDdl: (result: DdlParseResult) => {
+      replaceFromDdl: (result: DictionaryWriteApproved<DdlParseResult>) => {
         return resolveDiagramDocumentStatus(
           erdDocumentActions.replaceFromDdl(result),
           notifyRejected,
         );
       },
-      applyDiffPlan: (plan: DiffPlan) => {
+      applyDiffPlan: (plan: DictionaryWriteApproved<DiffPlan>) => {
         const result = erdDocumentActions.applyDiffPlan(plan);
         return resolveDiagramDocumentStatus(result.status, notifyRejected) === 'applied'
           ? (result.value ?? null)

@@ -1,5 +1,5 @@
 import { tableNameCollision } from '@/lib/code-block-names';
-import { getStoredColumnFieldLock, getStoredTableFieldLock } from '@/lib/dictionary-link-lock';
+import { isCodeBlockColumnFieldLocked, isCodeBlockTableLocked } from './erd-dictionary-writer';
 import * as Y from 'yjs';
 import { ensureColumnStorage, getColumnYMap, readColumnYMaps } from '@/collaboration/yjs-columns';
 import { getTablesMap } from '@/collaboration/yjsBridge';
@@ -209,9 +209,9 @@ export function applyCodeBlockCommit(
     // 자동 연결(논리명 해석) 잠금은 커밋 계산 단계(computeBlockCommit)가 사전으로 판정한다.
     const locked =
       patch.target === 'table'
-        ? getStoredTableFieldLock(readStoredTableLink(body), noDictionary).label
+        ? isCodeBlockTableLocked(readStoredTableLink(body), noDictionary)
         : patch.field === 'name' || patch.field === 'logicalName' || patch.field === 'type'
-          ? getStoredColumnFieldLock(readStoredColumnLink(body), noDictionary)[patch.field]
+          ? isCodeBlockColumnFieldLocked(readStoredColumnLink(body), patch.field, noDictionary)
           : false;
     if (locked) return reject('dictionary-linked', patchIndex);
     if (!Object.is(currentValue, patch.baseValue))

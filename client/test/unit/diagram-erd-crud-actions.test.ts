@@ -28,28 +28,31 @@ import {
   getGroupsMap,
 } from '../../src/collaboration/yjsBridge.js';
 import useCanvasStore from '../../src/stores/erd/useCanvasStore.js';
+import { approvedForTest } from '../helpers/approved-write.js';
 
 const cases: { key: string; run: (actions: DiagramErdCrudActions) => string }[] = [
   {
     key: 'ddl:import',
     run: (a) =>
-      a.importDdl({
-        tables: [{ name: 'imported', columns: [] }],
-        relations: [],
-        errors: [],
-        diagnostics: [],
-        tableRanges: [],
-      }),
+      a.importDdl(
+        approvedForTest({
+          tables: [{ name: 'imported', columns: [] }],
+          relations: [],
+          errors: [],
+          diagnostics: [],
+          tableRanges: [],
+        }),
+      ),
   },
   { key: 'table:add', run: (a) => a.addTable('new_table') },
   { key: 'table:delete', run: (a) => a.deleteTable('a') },
   { key: 'table:move', run: (a) => a.moveTable('a', 40, 50) },
-  { key: 'table:rename', run: (a) => a.renameTable('a', 'renamed') },
-  { key: 'table:update-meta', run: (a) => a.updateTableMeta('a', { logicalTableName: '논리명' }) },
+  { key: 'table:rename', run: (a) => a.renameTable('a', approvedForTest('renamed')) },
+  { key: 'table:update-meta', run: (a) => a.updateTableMeta('a', approvedForTest({ logicalTableName: '논리명' })) },
   { key: 'column:add', run: (a) => a.addColumn('a') },
   { key: 'column:delete', run: (a) => a.deleteColumn('a', 'id') },
   { key: 'column:move', run: (a) => a.moveColumn('a', 0, 1) },
-  { key: 'column:update', run: (a) => a.updateColumn('a', 'id', { name: 'renamed_id' }) },
+  { key: 'column:update', run: (a) => a.updateColumn('a', 'id', approvedForTest({ name: 'renamed_id' })) },
   { key: 'group:add', run: (a) => a.addGroup('new_group') },
   { key: 'group:delete', run: (a) => a.deleteGroup('g') },
   { key: 'group:rename', run: (a) => a.renameGroup('g', 'renamed_group') },
@@ -192,7 +195,7 @@ test('repeated blocked keystrokes and drags reuse one toast', async () => {
   const h = await harness('ko', 'rejected');
   try {
     for (let index = 0; index < 4; index++) {
-      assert.equal(h.actions.updateColumn('a', 'id', { name: `blocked-${index}` }), 'rejected');
+      assert.equal(h.actions.updateColumn('a', 'id', approvedForTest({ name: `blocked-${index}` })), 'rejected');
       assert.equal(h.actions.moveTable('a', index, index), 'rejected');
     }
     assert.equal(
