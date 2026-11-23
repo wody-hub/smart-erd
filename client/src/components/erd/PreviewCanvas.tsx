@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
+import { useErdDictionary } from '@/components/erd/ErdDictionaryContext';
 import {
   applyNodeChanges,
   Background,
@@ -36,7 +37,8 @@ import type { DiagramPreviewPositionRecord } from '@/lib/diagram-code-draft';
 
 const EXPORT_QUALITY_PRESETS: ExportQualityPreset[] = ['fast', 'balanced', 'high'];
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
-import { serializeDiagramDefinitionExportContent } from '@/lib/diagram-definition-export';
+import { buildDiagramDefinitionExportRequest } from '@/lib/diagram-definition-export';
+import type { DiagramDefinitionExportRequest } from '@/types/diagram';
 import { findPreviewTableNodeForFocus } from '@/lib/diagram-table-focus';
 import { useExportDiagram } from '@/hooks/useExportDiagram';
 import { useDiagramPreviewPositionActions } from '@/collaboration/channel/diagram/use-diagram-preview-position-actions';
@@ -139,11 +141,11 @@ interface PreviewCanvasProps {
   /** 다이어그램 사전 컨텍스트 열기 핸들러 */
   onOpenDictionaryContext?: () => void;
   /** 테이블 정의서 엑셀 다운로드 핸들러 */
-  onExportTableDefinition?: (content: string) => Promise<void> | void;
+  onExportTableDefinition?: (request: DiagramDefinitionExportRequest) => Promise<void> | void;
   /** 컬럼 정의서 엑셀 다운로드 핸들러 */
-  onExportColumnDefinition?: (content: string) => Promise<void> | void;
+  onExportColumnDefinition?: (request: DiagramDefinitionExportRequest) => Promise<void> | void;
   /** 인덱스 정의서 엑셀 다운로드 핸들러 */
-  onExportIndexDefinition?: (content: string) => Promise<void> | void;
+  onExportIndexDefinition?: (request: DiagramDefinitionExportRequest) => Promise<void> | void;
   /** 테이블 정의서 엑셀 다운로드 진행 여부 */
   tableDefinitionExporting?: boolean;
   /** 컬럼 정의서 엑셀 다운로드 진행 여부 */
@@ -643,41 +645,45 @@ export default function PreviewCanvas({
     });
   }, [effectiveGraph?.nodes, onPositionOverridesChange]);
 
-  /** 정의서 요청 JSON은 화면과 같은 사전 투영값으로 만든다 (P3) */
+  /** 미리보기 노드(파싱 결과)는 저장 형태가 없어 투영값을 보내고, 사전 버전으로 서버 투영과 맞춘다 (I4) */
   const { projectTable } = useDictionaryProjection();
+  const { dictionaryVersion } = useErdDictionary();
   const handleExportTableDefinition = useCallback(() => {
     if (!onExportTableDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportTableDefinition(
-      serializeDiagramDefinitionExportContent(
+      buildDiagramDefinitionExportRequest(
         projectNodesForOutput(effectiveGraph.nodes, projectTable),
         effectiveGraph.edges,
+        dictionaryVersion,
       ),
     );
-  }, [effectiveGraph, onExportTableDefinition, projectTable]);
+  }, [dictionaryVersion, effectiveGraph, onExportTableDefinition, projectTable]);
   const handleExportColumnDefinition = useCallback(() => {
     if (!onExportColumnDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportColumnDefinition(
-      serializeDiagramDefinitionExportContent(
+      buildDiagramDefinitionExportRequest(
         projectNodesForOutput(effectiveGraph.nodes, projectTable),
         effectiveGraph.edges,
+        dictionaryVersion,
       ),
     );
-  }, [effectiveGraph, onExportColumnDefinition, projectTable]);
+  }, [dictionaryVersion, effectiveGraph, onExportColumnDefinition, projectTable]);
   const handleExportIndexDefinition = useCallback(() => {
     if (!onExportIndexDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportIndexDefinition(
-      serializeDiagramDefinitionExportContent(
+      buildDiagramDefinitionExportRequest(
         projectNodesForOutput(effectiveGraph.nodes, projectTable),
         effectiveGraph.edges,
+        dictionaryVersion,
       ),
     );
-  }, [effectiveGraph, onExportIndexDefinition, projectTable]);
+  }, [dictionaryVersion, effectiveGraph, onExportIndexDefinition, projectTable]);
 
   useEffect(() => {
     if (!tableFocusRequest || displayNodes.length === 0) {

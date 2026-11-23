@@ -116,10 +116,17 @@ class DiagramControllerTest {
         final var workbook = new XSSFWorkbook();
         workbook.createSheet("테이블 정의서").createRow(0).createCell(0).setCellValue("데이터베이스 정의");
         final var response = new MockHttpServletResponse();
-        final var request = new ExportDiagramWorkbookRequest("{\"nodes\":[]}");
+        final var request = new ExportDiagramWorkbookRequest("{\"nodes\":[]}", 12L);
 
         when(
-            diagramTableDefinitionExportService.generateTableDefinition("tester", 1L, 10L, 100L, request.content())
+            diagramTableDefinitionExportService.generateTableDefinition(
+                "tester",
+                1L,
+                10L,
+                100L,
+                request.content(),
+                request.dictionaryVersion()
+            )
         ).thenReturn(new ExcelData(workbook, "diagram-table-definition"));
 
         controller.downloadTableDefinition(jwt, 1L, 10L, 100L, request, response);
@@ -129,7 +136,14 @@ class DiagramControllerTest {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         );
         assertThat(response.getHeader("Content-Disposition")).contains("diagram-table-definition.xlsx");
-        verify(diagramTableDefinitionExportService).generateTableDefinition("tester", 1L, 10L, 100L, request.content());
+        verify(diagramTableDefinitionExportService).generateTableDefinition(
+            "tester",
+            1L,
+            10L,
+            100L,
+            request.content(),
+            request.dictionaryVersion()
+        );
     }
 
     @Test
@@ -139,10 +153,17 @@ class DiagramControllerTest {
         final var workbook = new XSSFWorkbook();
         workbook.createSheet("컬럼 정의서").createRow(0).createCell(0).setCellValue("컬럼 정의서");
         final var response = new MockHttpServletResponse();
-        final var request = new ExportDiagramWorkbookRequest("{\"nodes\":[]}");
+        final var request = new ExportDiagramWorkbookRequest("{\"nodes\":[]}", 12L);
 
         when(
-            diagramColumnDefinitionExportService.generateColumnDefinition("tester", 1L, 10L, 100L, request.content())
+            diagramColumnDefinitionExportService.generateColumnDefinition(
+                "tester",
+                1L,
+                10L,
+                100L,
+                request.content(),
+                request.dictionaryVersion()
+            )
         ).thenReturn(new ExcelData(workbook, "diagram-column-definition"));
 
         controller.downloadColumnDefinition(jwt, 1L, 10L, 100L, request, response);
@@ -157,7 +178,8 @@ class DiagramControllerTest {
             1L,
             10L,
             100L,
-            request.content()
+            request.content(),
+            request.dictionaryVersion()
         );
     }
 
@@ -168,10 +190,17 @@ class DiagramControllerTest {
         final var workbook = new XSSFWorkbook();
         workbook.createSheet("인덱스 정의서").createRow(0).createCell(0).setCellValue("인덱스 정의서");
         final var response = new MockHttpServletResponse();
-        final var request = new ExportDiagramWorkbookRequest("{\"nodes\":[]}");
+        final var request = new ExportDiagramWorkbookRequest("{\"nodes\":[]}", 12L);
 
         when(
-            diagramIndexDefinitionExportService.generateIndexDefinition("tester", 1L, 10L, 100L, request.content())
+            diagramIndexDefinitionExportService.generateIndexDefinition(
+                "tester",
+                1L,
+                10L,
+                100L,
+                request.content(),
+                request.dictionaryVersion()
+            )
         ).thenReturn(new ExcelData(workbook, "diagram-index-definition"));
 
         controller.downloadIndexDefinition(jwt, 1L, 10L, 100L, request, response);
@@ -181,7 +210,14 @@ class DiagramControllerTest {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         );
         assertThat(response.getHeader("Content-Disposition")).contains("diagram-index-definition.xlsx");
-        verify(diagramIndexDefinitionExportService).generateIndexDefinition("tester", 1L, 10L, 100L, request.content());
+        verify(diagramIndexDefinitionExportService).generateIndexDefinition(
+            "tester",
+            1L,
+            10L,
+            100L,
+            request.content(),
+            request.dictionaryVersion()
+        );
     }
 
     @Test

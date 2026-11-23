@@ -1,6 +1,5 @@
 import { useDocumentMutationSession } from '@/collaboration/core/session/document-mutation-session';
-import { projectNodesForOutput } from '@/lib/dictionary-projection';
-import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
+import { useErdDictionary } from '@/components/erd/ErdDictionaryContext';
 import type { DiagramDocumentMutationSession } from '@/collaboration/channel/diagram/diagram-document-mutation-session';
 import { useDiagramRejectedCommandToast } from '@/collaboration/channel/diagram/use-diagram-command-feedback';
 import {
@@ -51,7 +50,8 @@ import type { YjsProvider } from '@/collaboration/YjsProvider';
 import { KEYBINDINGS } from '@/constants/keybindings';
 import { applyErdLayout, ERD_AUTO_LAYOUT_CALLER_STRATEGY } from '@/lib/auto-layout';
 import type { CodeEditorTableFocusRequest } from '@/lib/code-editor-table-navigation';
-import { serializeDiagramDefinitionExportContent } from '@/lib/diagram-definition-export';
+import { buildDiagramDefinitionExportRequest } from '@/lib/diagram-definition-export';
+import type { DiagramDefinitionExportRequest } from '@/types/diagram';
 import {
   findPersistedTableNodeForFocus,
   isTableFocusRequestExpired,
@@ -193,11 +193,11 @@ interface ERDCanvasProps {
   /** 코드 에디터 테이블 포커스 요청 */
   tableFocusRequest?: CodeEditorTableFocusRequest | null;
   /** 테이블 정의서 엑셀 다운로드 핸들러 */
-  onExportTableDefinition?: (content: string) => Promise<void> | void;
+  onExportTableDefinition?: (request: DiagramDefinitionExportRequest) => Promise<void> | void;
   /** 컬럼 정의서 엑셀 다운로드 핸들러 */
-  onExportColumnDefinition?: (content: string) => Promise<void> | void;
+  onExportColumnDefinition?: (request: DiagramDefinitionExportRequest) => Promise<void> | void;
   /** 인덱스 정의서 엑셀 다운로드 핸들러 */
-  onExportIndexDefinition?: (content: string) => Promise<void> | void;
+  onExportIndexDefinition?: (request: DiagramDefinitionExportRequest) => Promise<void> | void;
   /** 테이블 정의서 엑셀 다운로드 진행 여부 */
   tableDefinitionExporting?: boolean;
   /** 컬럼 정의서 엑셀 다운로드 진행 여부 */
@@ -329,41 +329,44 @@ function ERDCanvas({
     handleFkTypeDialogClose,
   } = useFkConnectMode();
 
-  /** 정의서 요청 JSON은 화면과 같은 사전 투영값으로 만든다 (P3) */
-  const { projectTable } = useDictionaryProjection();
+  /** 정의서 요청은 저장값과 표시 중인 사전 버전을 보내고 서버가 같은 버전으로 투영한다 (I4) */
+  const { dictionaryVersion } = useErdDictionary();
   const handleExportTableDefinition = useCallback(() => {
     if (!onExportTableDefinition) {
       return;
     }
     void onExportTableDefinition(
-      serializeDiagramDefinitionExportContent(
-        projectNodesForOutput(nodes as ERDTableNode[], projectTable),
+      buildDiagramDefinitionExportRequest(
+        nodes as ERDTableNode[],
         edges as ERDEdge[],
+        dictionaryVersion,
       ),
     );
-  }, [edges, nodes, onExportTableDefinition, projectTable]);
+  }, [dictionaryVersion, edges, nodes, onExportTableDefinition]);
   const handleExportColumnDefinition = useCallback(() => {
     if (!onExportColumnDefinition) {
       return;
     }
     void onExportColumnDefinition(
-      serializeDiagramDefinitionExportContent(
-        projectNodesForOutput(nodes as ERDTableNode[], projectTable),
+      buildDiagramDefinitionExportRequest(
+        nodes as ERDTableNode[],
         edges as ERDEdge[],
+        dictionaryVersion,
       ),
     );
-  }, [edges, nodes, onExportColumnDefinition, projectTable]);
+  }, [dictionaryVersion, edges, nodes, onExportColumnDefinition]);
   const handleExportIndexDefinition = useCallback(() => {
     if (!onExportIndexDefinition) {
       return;
     }
     void onExportIndexDefinition(
-      serializeDiagramDefinitionExportContent(
-        projectNodesForOutput(nodes as ERDTableNode[], projectTable),
+      buildDiagramDefinitionExportRequest(
+        nodes as ERDTableNode[],
         edges as ERDEdge[],
+        dictionaryVersion,
       ),
     );
-  }, [edges, nodes, onExportIndexDefinition, projectTable]);
+  }, [dictionaryVersion, edges, nodes, onExportIndexDefinition]);
   const { exportPng, exportJpg, exportSvg, exportPdf, exportProgress } =
     useExportDiagram(diagramName);
 

@@ -48,7 +48,7 @@ class DiagramTableDefinitionExportServiceTest {
         );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(diagram);
 
-        final var excelData = service.generateTableDefinition("tester", 1L, 10L, 100L, null);
+        final var excelData = service.generateTableDefinition("tester", 1L, 10L, 100L, null, null);
         final var sheet = excelData.excelBook().getSheetAt(0);
 
         assertThat(excelData.fileName()).isEqualTo("mail-diagram-table-definition");
@@ -89,7 +89,8 @@ class DiagramTableDefinitionExportServiceTest {
             {"nodes":[
               {"id":"table-1","data":{"label":"override_table","logicalTableName":"현재 테이블","columns":[]}}
             ],"edges":[],"groups":[]}
-            """
+            """,
+            null
         );
 
         final var sheet = excelData.excelBook().getSheetAt(0);
@@ -115,7 +116,8 @@ class DiagramTableDefinitionExportServiceTest {
             {"metadata":{"databaseName":"common","tableOwner":"riskzero"},"nodes":[
               {"id":"table-1","data":{"label":"override_table","logicalTableName":"현재 테이블","columns":[]}}
             ],"edges":[],"groups":[]}
-            """
+            """,
+            null
         );
 
         final var sheet = excelData.excelBook().getSheetAt(0);
@@ -132,7 +134,7 @@ class DiagramTableDefinitionExportServiceTest {
         );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(buildDiagram("{invalid"));
 
-        assertThatThrownBy(() -> service.generateTableDefinition("tester", 1L, 10L, 100L, null)).isInstanceOf(
+        assertThatThrownBy(() -> service.generateTableDefinition("tester", 1L, 10L, 100L, null, null)).isInstanceOf(
             BusinessException.class
         );
     }

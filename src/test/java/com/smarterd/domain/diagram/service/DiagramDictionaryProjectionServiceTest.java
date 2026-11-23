@@ -1,9 +1,11 @@
 package com.smarterd.domain.diagram.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smarterd.domain.common.exception.ConflictException;
 import com.smarterd.domain.diagram.entity.Diagram;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.service.DictionarySnapshot;
@@ -20,6 +22,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 서버 Excel 산출물이 사전 투영값을 쓰는지 검증한다 (P4).
@@ -54,7 +58,10 @@ class DiagramDictionaryProjectionServiceTest {
             new DiagramDictionaryProjectionService(snapshotService, objectMapper)
         );
 
-        final var sheet = service.generateColumnDefinition("tester", 1L, 10L, 100L, null).excelBook().getSheetAt(0);
+        final var sheet = service
+            .generateColumnDefinition("tester", 1L, 10L, 100L, null, null)
+            .excelBook()
+            .getSheetAt(0);
 
         assertThat(sheet.getRow(2).getCell(3).getStringCellValue()).isEqualTo("reg_dt_v2");
         assertThat(sheet.getRow(2).getCell(7).getStringCellValue()).isEqualTo("TIMESTAMPTZ");
@@ -62,11 +69,39 @@ class DiagramDictionaryProjectionServiceTest {
     }
 
     @Test
+    void requestedDictionaryVersionMustMatchTheServerVersion() {
+        final var diagram = buildDiagram(STORED, 748L);
+        when(snapshotService.getSnapshot("tester", 1L, 748L)).thenReturn(snapshotV2());
+        final var service = new DiagramDictionaryProjectionService(snapshotService, new ObjectMapper());
+
+        assertThatThrownBy(() -> service.projectContent("tester", 1L, diagram, STORED, 1L))
+            .isInstanceOf(ConflictException.class)
+            .hasMessageContaining("dictionary-snapshot-version-conflict");
+        assertThat(service.projectContent("tester", 1L, diagram, STORED, 2L)).contains("reg_dt_v2");
+        assertThat(service.projectContent("tester", 1L, diagram, STORED, null)).contains("reg_dt_v2");
+    }
+
+    @Test
+    void exportAndProjectionServicesReadInOneRepeatableReadTransaction() {
+        for (final var type : new Class<?>[] {
+            DiagramDictionaryProjectionService.class,
+            DiagramTableDefinitionExportService.class,
+            DiagramColumnDefinitionExportService.class,
+            DiagramIndexDefinitionExportService.class,
+        }) {
+            final var transactional = type.getAnnotation(Transactional.class);
+            assertThat(transactional).as(type.getSimpleName()).isNotNull();
+            assertThat(transactional.readOnly()).as(type.getSimpleName()).isTrue();
+            assertThat(transactional.isolation()).as(type.getSimpleName()).isEqualTo(Isolation.REPEATABLE_READ);
+        }
+    }
+
+    @Test
     void diagramWithoutDictionarySetKeepsStoredContent() {
         final var diagram = buildDiagram(STORED, null);
         final var service = new DiagramDictionaryProjectionService(snapshotService, new ObjectMapper());
 
-        assertThat(service.projectContent("tester", 1L, diagram, STORED)).isEqualTo(STORED);
+        assertThat(service.projectContent("tester", 1L, diagram, STORED, null)).isEqualTo(STORED);
     }
 
     /**

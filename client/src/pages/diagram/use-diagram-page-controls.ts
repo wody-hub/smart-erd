@@ -7,6 +7,8 @@ import {
   downloadDiagramIndexDefinition,
   downloadDiagramTableDefinition,
 } from '@/api/diagramApi';
+import { isDictionaryVersionConflict } from '@/lib/diagram-definition-export';
+import type { DiagramDefinitionExportRequest } from '@/types/diagram';
 
 type UseDiagramPageControlsParams = {
   diagramId: string | undefined;
@@ -17,9 +19,9 @@ type UseDiagramPageControlsParams = {
 
 type UseDiagramPageControlsResult = {
   columnDefinitionExporting: boolean;
-  handleExportColumnDefinition: (content: string) => Promise<void>;
-  handleExportIndexDefinition: (content: string) => Promise<void>;
-  handleExportTableDefinition: (content: string) => Promise<void>;
+  handleExportColumnDefinition: (request: DiagramDefinitionExportRequest) => Promise<void>;
+  handleExportIndexDefinition: (request: DiagramDefinitionExportRequest) => Promise<void>;
+  handleExportTableDefinition: (request: DiagramDefinitionExportRequest) => Promise<void>;
   handleToggleCodeEditor: () => void;
   handleToggleValidation: () => void;
   indexDefinitionExporting: boolean;
@@ -51,7 +53,7 @@ export function useDiagramPageControls({
   }, []);
 
   const handleExportTableDefinition = useCallback(
-    async (content: string) => {
+    async (request: DiagramDefinitionExportRequest) => {
       if (!teamId || !projectId || !diagramId) {
         return;
       }
@@ -61,10 +63,16 @@ export function useDiagramPageControls({
 
       setTableDefinitionExporting(true);
       try {
-        await downloadDiagramTableDefinition(teamId, projectId, diagramId, content);
+        await downloadDiagramTableDefinition(teamId, projectId, diagramId, request);
         toast.success(t('erd.tableDefinitionExport.downloaded'));
-      } catch {
-        toast.error(t('erd.tableDefinitionExport.failed'));
+      } catch (error) {
+        toast.error(
+          t(
+            isDictionaryVersionConflict(error)
+              ? 'erd.tableDefinitionExport.dictionaryChanged'
+              : 'erd.tableDefinitionExport.failed',
+          ),
+        );
       } finally {
         setTableDefinitionExporting(false);
       }
@@ -81,7 +89,7 @@ export function useDiagramPageControls({
   );
 
   const handleExportColumnDefinition = useCallback(
-    async (content: string) => {
+    async (request: DiagramDefinitionExportRequest) => {
       if (!teamId || !projectId || !diagramId) {
         return;
       }
@@ -91,10 +99,16 @@ export function useDiagramPageControls({
 
       setColumnDefinitionExporting(true);
       try {
-        await downloadDiagramColumnDefinition(teamId, projectId, diagramId, content);
+        await downloadDiagramColumnDefinition(teamId, projectId, diagramId, request);
         toast.success(t('erd.columnDefinitionExport.downloaded'));
-      } catch {
-        toast.error(t('erd.columnDefinitionExport.failed'));
+      } catch (error) {
+        toast.error(
+          t(
+            isDictionaryVersionConflict(error)
+              ? 'erd.columnDefinitionExport.dictionaryChanged'
+              : 'erd.columnDefinitionExport.failed',
+          ),
+        );
       } finally {
         setColumnDefinitionExporting(false);
       }
@@ -111,7 +125,7 @@ export function useDiagramPageControls({
   );
 
   const handleExportIndexDefinition = useCallback(
-    async (content: string) => {
+    async (request: DiagramDefinitionExportRequest) => {
       if (!teamId || !projectId || !diagramId) {
         return;
       }
@@ -121,10 +135,16 @@ export function useDiagramPageControls({
 
       setIndexDefinitionExporting(true);
       try {
-        await downloadDiagramIndexDefinition(teamId, projectId, diagramId, content);
+        await downloadDiagramIndexDefinition(teamId, projectId, diagramId, request);
         toast.success(t('erd.indexDefinitionExport.downloaded'));
-      } catch {
-        toast.error(t('erd.indexDefinitionExport.failed'));
+      } catch (error) {
+        toast.error(
+          t(
+            isDictionaryVersionConflict(error)
+              ? 'erd.indexDefinitionExport.dictionaryChanged'
+              : 'erd.indexDefinitionExport.failed',
+          ),
+        );
       } finally {
         setIndexDefinitionExporting(false);
       }

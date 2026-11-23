@@ -1845,15 +1845,18 @@
     },
     "tableDefinitionExport": {
       "downloaded": "테이블 정의서를 내려받았습니다",
-      "failed": "테이블 정의서 내려받기에 실패했습니다"
+      "failed": "테이블 정의서 내려받기에 실패했습니다",
+      "dictionaryChanged": "표시 중인 사전과 서버 사전 버전이 달라 테이블 정의서를 만들지 않았습니다. 잠시 후(사전 갱신 뒤) 다시 시도하세요."
     },
     "columnDefinitionExport": {
       "downloaded": "컬럼 정의서를 내려받았습니다",
-      "failed": "컬럼 정의서 내려받기에 실패했습니다"
+      "failed": "컬럼 정의서 내려받기에 실패했습니다",
+      "dictionaryChanged": "표시 중인 사전과 서버 사전 버전이 달라 컬럼 정의서를 만들지 않았습니다. 잠시 후(사전 갱신 뒤) 다시 시도하세요."
     },
     "indexDefinitionExport": {
       "downloaded": "인덱스 정의서를 내려받았습니다",
-      "failed": "인덱스 정의서 내려받기에 실패했습니다"
+      "failed": "인덱스 정의서 내려받기에 실패했습니다",
+      "dictionaryChanged": "표시 중인 사전과 서버 사전 버전이 달라 인덱스 정의서를 만들지 않았습니다. 잠시 후(사전 갱신 뒤) 다시 시도하세요."
     },
     "codeEditor": {
       "placeholder": "-- SQL DDL을 입력하세요...\n-- 예시:\n-- CREATE TABLE users (\n--   id SERIAL PRIMARY KEY,\n--   name VARCHAR(100) NOT NULL\n-- );",
@@ -1862,7 +1865,8 @@
       "dictionaryIncompleteApply": "사전을 모두 불러오지 못해 ERD 적용을 막았습니다. 용어·도메인 연결이 지워지지 않도록 사전 조회가 성공한 뒤 다시 적용하세요.",
       "applying": "적용 중...",
       "confirmTitle": "ERD 교체",
-      "confirmDescription": "DDL을 적용하면 기존의 모든 테이블과 관계가 교체됩니다. 이 작업은 되돌릴 수 없습니다. 계속하시겠습니까?",
+      "confirmDescription": "코드를 적용하면 기존 테이블과 관계가 적용 결과로 바뀝니다. 적용 후에는 되돌릴 수 없습니다. 계속하시겠습니까?",
+      "confirmApply": "적용",
       "confirmDescriptionLarge": "대형 다이어그램({{count}}개, 임계치 {{threshold}}개)입니다. 적용 시 전체 교체가 발생할 수 있습니다. 계속하시겠습니까?",
       "largeDiagramWarning": "대형 다이어그램 구간({{count}}개)입니다. 자동 반영은 제한되고 수동 적용을 권장합니다.",
       "diffFallbackApplied": "증분 반영 실패로 전체 교체를 수행했습니다. 그룹 멤버십 {{dropped}}건이 제외되었습니다.",

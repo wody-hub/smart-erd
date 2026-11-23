@@ -2,6 +2,7 @@ package com.smarterd.api.diagram;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
@@ -206,7 +207,8 @@ class DiagramControllerMvcTest {
                 eq(1L),
                 eq(10L),
                 eq(100L),
-                eq("{\"nodes\":[]}")
+                eq("{\"nodes\":[]}"),
+                isNull()
             )
         ).thenReturn(new ExcelData(workbook, "diagram-table-definition"));
 
@@ -233,7 +235,8 @@ class DiagramControllerMvcTest {
             eq(1L),
             eq(10L),
             eq(100L),
-            eq("{\"nodes\":[]}")
+            eq("{\"nodes\":[]}"),
+            isNull()
         );
     }
 
@@ -247,7 +250,8 @@ class DiagramControllerMvcTest {
                 eq(1L),
                 eq(10L),
                 eq(100L),
-                eq("{\"nodes\":[]}")
+                eq("{\"nodes\":[]}"),
+                isNull()
             )
         ).thenReturn(new ExcelData(workbook, "diagram-column-definition"));
 
@@ -274,7 +278,8 @@ class DiagramControllerMvcTest {
             eq(1L),
             eq(10L),
             eq(100L),
-            eq("{\"nodes\":[]}")
+            eq("{\"nodes\":[]}"),
+            isNull()
         );
     }
 
@@ -288,7 +293,8 @@ class DiagramControllerMvcTest {
                 eq(1L),
                 eq(10L),
                 eq(100L),
-                eq("{\"nodes\":[]}")
+                eq("{\"nodes\":[]}"),
+                isNull()
             )
         ).thenReturn(new ExcelData(workbook, "diagram-index-definition"));
 
@@ -315,7 +321,8 @@ class DiagramControllerMvcTest {
             eq(1L),
             eq(10L),
             eq(100L),
-            eq("{\"nodes\":[]}")
+            eq("{\"nodes\":[]}"),
+            isNull()
         );
     }
 

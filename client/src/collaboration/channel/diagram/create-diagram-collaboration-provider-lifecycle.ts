@@ -82,7 +82,9 @@ export function createDiagramCollaborationProviderLifecycle(
         options.previewEnabled
       );
       if (confirmsEmptyRoom) previewHydrationController.onEmptyDocumentConfirmed();
-      options.dispatchRuntimeEvent(confirmsEmptyRoom ? 'remote-snapshot-applied' : 'fallback-timeout');
+      options.dispatchRuntimeEvent(
+        confirmsEmptyRoom ? 'remote-snapshot-applied' : 'fallback-timeout',
+      );
     },
     onConnectionStatusChange: (status) => {
       options.onConnectionStatusChange?.(status);

@@ -80,7 +80,8 @@ public class DiagramExportController {
             teamId,
             projectId,
             diagramId,
-            request != null ? request.content() : null
+            request != null ? request.content() : null,
+            request != null ? request.dictionaryVersion() : null
         );
         ExcelUtils.download(excelData, response);
     }
@@ -115,7 +116,8 @@ public class DiagramExportController {
             teamId,
             projectId,
             diagramId,
-            request != null ? request.content() : null
+            request != null ? request.content() : null,
+            request != null ? request.dictionaryVersion() : null
         );
         ExcelUtils.download(excelData, response);
     }
@@ -150,7 +152,8 @@ public class DiagramExportController {
             teamId,
             projectId,
             diagramId,
-            request != null ? request.content() : null
+            request != null ? request.content() : null,
+            request != null ? request.dictionaryVersion() : null
         );
         ExcelUtils.download(excelData, response);
     }

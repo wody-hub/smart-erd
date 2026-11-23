@@ -50,7 +50,7 @@ class DiagramIndexDefinitionExportServiceTest {
         );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(diagram);
 
-        final var excelData = service.generateIndexDefinition("tester", 1L, 10L, 100L, null);
+        final var excelData = service.generateIndexDefinition("tester", 1L, 10L, 100L, null, null);
         final var sheet = excelData.excelBook().getSheetAt(0);
 
         assertThat(excelData.fileName()).isEqualTo("mail-diagram-index-definition");
@@ -93,7 +93,8 @@ class DiagramIndexDefinitionExportServiceTest {
             {"nodes":[
               {"id":"table-1","data":{"label":"override_table","logicalTableName":"현재 테이블","columns":[{"id":"c1","name":"override_id","pk":true}]}}
             ],"edges":[],"groups":[]}
-            """
+            """,
+            null
         );
 
         final var sheet = excelData.excelBook().getSheetAt(0);
@@ -120,7 +121,8 @@ class DiagramIndexDefinitionExportServiceTest {
             {"metadata":{"databaseName":"common","tableOwner":"riskzero"},"nodes":[
               {"id":"table-1","data":{"label":"override_table","logicalTableName":"현재 테이블","columns":[{"id":"c1","name":"override_id","pk":true}]}}
             ],"edges":[],"groups":[]}
-            """
+            """,
+            null
         );
 
         final var sheet = excelData.excelBook().getSheetAt(0);
@@ -137,7 +139,7 @@ class DiagramIndexDefinitionExportServiceTest {
         );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(buildDiagram("{invalid"));
 
-        assertThatThrownBy(() -> service.generateIndexDefinition("tester", 1L, 10L, 100L, null)).isInstanceOf(
+        assertThatThrownBy(() -> service.generateIndexDefinition("tester", 1L, 10L, 100L, null, null)).isInstanceOf(
             BusinessException.class
         );
     }

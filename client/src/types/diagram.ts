@@ -1,5 +1,13 @@
 import type { DocumentPluginId } from '@/types/document';
 
+/** 정의서 Excel 요청 (저장 본문 + 표시 중인 사전 버전; 서버가 같은 버전으로 투영한다, I4) */
+export interface DiagramDefinitionExportRequest {
+  /** 직렬화된 다이어그램 JSON (투영 전 저장값) */
+  content: string;
+  /** 화면이 쓰는 사전 세트 버전 (없으면 null — 서버 현재 버전으로 투영) */
+  dictionaryVersion: number | null;
+}
+
 /** 다이어그램 목록 조회 시 반환되는 요약 정보. */
 export interface DiagramSummary {
   /** 다이어그램 고유 ID */

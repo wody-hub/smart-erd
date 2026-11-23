@@ -60,7 +60,7 @@ class DiagramColumnDefinitionExportServiceTest {
         );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(diagram);
 
-        final var excelData = service.generateColumnDefinition("tester", 1L, 10L, 100L, null);
+        final var excelData = service.generateColumnDefinition("tester", 1L, 10L, 100L, null, null);
         final var sheet = excelData.excelBook().getSheetAt(0);
 
         assertThat(excelData.fileName()).isEqualTo("mail-diagram-column-definition");
@@ -106,7 +106,8 @@ class DiagramColumnDefinitionExportServiceTest {
             {"nodes":[
               {"id":"table-1","data":{"label":"override_table","logicalTableName":"현재 테이블","columns":[{"id":"c1","name":"override_col","logicalName":"현재 컬럼","type":"VARCHAR(120)"}]}}
             ],"edges":[],"groups":[]}
-            """
+            """,
+            null
         );
 
         final var sheet = excelData.excelBook().getSheetAt(0);
@@ -135,7 +136,7 @@ class DiagramColumnDefinitionExportServiceTest {
         );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(diagram);
 
-        final var excelData = service.generateColumnDefinition("tester", 1L, 10L, 100L, null);
+        final var excelData = service.generateColumnDefinition("tester", 1L, 10L, 100L, null, null);
         final var sheet = excelData.excelBook().getSheetAt(0);
 
         assertThat(sheet.getRow(2).getCell(12).getStringCellValue()).isBlank();
@@ -150,7 +151,7 @@ class DiagramColumnDefinitionExportServiceTest {
         );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(buildDiagram("{invalid"));
 
-        assertThatThrownBy(() -> service.generateColumnDefinition("tester", 1L, 10L, 100L, null)).isInstanceOf(
+        assertThatThrownBy(() -> service.generateColumnDefinition("tester", 1L, 10L, 100L, null, null)).isInstanceOf(
             BusinessException.class
         );
     }

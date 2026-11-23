@@ -15,6 +15,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -22,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class DiagramColumnDefinitionExportService {
 
     private static final String SHEET_NAME = "컬럼 정의서";
@@ -85,7 +86,8 @@ public class DiagramColumnDefinitionExportService {
      * @param teamId 팀 ID
      * @param projectId 프로젝트 ID
      * @param diagramId 다이어그램 ID
-     * @param contentOverride 현재 캔버스 기준 직렬화 JSON (nullable)
+     * @param contentOverride 현재 캔버스 기준 직렬화 JSON (nullable, 투영 전 저장값)
+     * @param dictionaryVersion 클라이언트가 표시 중인 사전 세트 버전 (nullable, 다르면 409)
      * @return 엑셀 데이터
      */
     public ExcelData generateColumnDefinition(
@@ -93,14 +95,16 @@ public class DiagramColumnDefinitionExportService {
         Long teamId,
         Long projectId,
         Long diagramId,
-        @Nullable String contentOverride
+        @Nullable String contentOverride,
+        @Nullable Long dictionaryVersion
     ) {
         final var diagram = diagramService.loadReadableDiagram(loginId, teamId, projectId, diagramId);
         final var content = projectionService.projectContent(
             loginId,
             teamId,
             diagram,
-            AppStringUtils.defaultIfBlank(contentOverride, diagram.getContent())
+            AppStringUtils.defaultIfBlank(contentOverride, diagram.getContent()),
+            dictionaryVersion
         );
         final var rows = extractRows(content);
         return buildWorkbook(diagram.getName(), rows);

@@ -3,6 +3,7 @@ import {
   CLIENT_PROTOCOL_VERSION,
   PROTOCOL_UPGRADE_REQUIRED,
 } from '@/constants/collaboration-protocol';
+import type { DiagramDefinitionExportRequest } from '@/types/diagram';
 import {
   collaborationProtocolGate,
   isProtocolTooOldError,
@@ -355,18 +356,18 @@ export async function deleteDiagram(
  * @param teamId 팀 ID
  * @param projectId 프로젝트 ID
  * @param diagramId 다이어그램 ID
- * @param content 현재 캔버스 기준 직렬화된 다이어그램 JSON
+ * @param request 저장 본문과 표시 중인 사전 버전 (서버가 같은 버전으로 투영, 불일치면 409)
  * @returns 없음
  */
 export async function downloadDiagramTableDefinition(
   teamId: string,
   projectId: string,
   diagramId: string,
-  content: string,
+  request: DiagramDefinitionExportRequest,
 ): Promise<void> {
   const response = await axiosInstance.post(
     `/teams/${teamId}/projects/${projectId}/diagrams/${diagramId}/table-definition`,
-    { content },
+    { content: request.content, dictionaryVersion: request.dictionaryVersion },
     { responseType: 'blob' },
   );
   downloadBlob(response, 'table-definition.xlsx');
@@ -378,18 +379,18 @@ export async function downloadDiagramTableDefinition(
  * @param teamId 팀 ID
  * @param projectId 프로젝트 ID
  * @param diagramId 다이어그램 ID
- * @param content 현재 캔버스 기준 직렬화된 다이어그램 JSON
+ * @param request 저장 본문과 표시 중인 사전 버전 (서버가 같은 버전으로 투영, 불일치면 409)
  * @returns 없음
  */
 export async function downloadDiagramColumnDefinition(
   teamId: string,
   projectId: string,
   diagramId: string,
-  content: string,
+  request: DiagramDefinitionExportRequest,
 ): Promise<void> {
   const response = await axiosInstance.post(
     `/teams/${teamId}/projects/${projectId}/diagrams/${diagramId}/column-definition`,
-    { content },
+    { content: request.content, dictionaryVersion: request.dictionaryVersion },
     { responseType: 'blob' },
   );
   downloadBlob(response, 'column-definition.xlsx');
@@ -401,18 +402,18 @@ export async function downloadDiagramColumnDefinition(
  * @param teamId 팀 ID
  * @param projectId 프로젝트 ID
  * @param diagramId 다이어그램 ID
- * @param content 현재 캔버스 기준 직렬화된 다이어그램 JSON
+ * @param request 저장 본문과 표시 중인 사전 버전 (서버가 같은 버전으로 투영, 불일치면 409)
  * @returns 없음
  */
 export async function downloadDiagramIndexDefinition(
   teamId: string,
   projectId: string,
   diagramId: string,
-  content: string,
+  request: DiagramDefinitionExportRequest,
 ): Promise<void> {
   const response = await axiosInstance.post(
     `/teams/${teamId}/projects/${projectId}/diagrams/${diagramId}/index-definition`,
-    { content },
+    { content: request.content, dictionaryVersion: request.dictionaryVersion },
     { responseType: 'blob' },
   );
   downloadBlob(response, 'index-definition.xlsx');

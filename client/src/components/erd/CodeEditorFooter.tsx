@@ -176,6 +176,7 @@ const CodeEditorFooter = memo(function CodeEditorFooter({
         onOpenChange={setConfirmOpen}
         title={confirmTitle ?? t('erd.codeEditor.confirmTitle')}
         description={confirmDescription ?? t('erd.codeEditor.confirmDescription')}
+        confirmLabel={t('erd.codeEditor.confirmApply')}
         onConfirm={executeApply}
       />
 

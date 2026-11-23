@@ -1,5 +1,11 @@
 import type { DdlParseResult, ParsedColumn, ParsedTable } from './ddl-parser.js';
-import type { Column, ProjectedColumn, ProjectedTableData, TableNode, TableNodeData } from '../types/erd.js';
+import type {
+  Column,
+  ProjectedColumn,
+  ProjectedTableData,
+  TableNode,
+  TableNodeData,
+} from '../types/erd.js';
 
 /** 용어 연결 컬럼에 사전이 정한 값과 다른 도메인·타입을 적은 위치 */
 export interface TermOwnedOverride {
@@ -197,7 +203,11 @@ export function reconcileParsedDictionaryState(
       let next: ParsedColumn;
       if (!match) {
         const view = projectNewColumn(table, base);
-        if (rejectTypeOverrides && view.link !== 'none' && typeKey(view.type) !== typeKey(column.type)) {
+        if (
+          rejectTypeOverrides &&
+          view.link !== 'none' &&
+          typeKey(view.type) !== typeKey(column.type)
+        ) {
           report(table, column);
         }
         next = base;
@@ -223,7 +233,12 @@ export function reconcileParsedDictionaryState(
       if (next.name !== column.name) renames.set(column.name, next.name);
       return next;
     });
-    let next: ParsedTable = { ...table, tableTermId: undefined, tableTermUnlinked: undefined, columns };
+    let next: ParsedTable = {
+      ...table,
+      tableTermId: undefined,
+      tableTermUnlinked: undefined,
+      columns,
+    };
     if (entry) {
       const { node, view } = entry;
       next = {

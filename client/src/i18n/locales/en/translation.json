@@ -1847,15 +1847,18 @@
     },
     "tableDefinitionExport": {
       "downloaded": "Table definition downloaded",
-      "failed": "Failed to download table definition"
+      "failed": "Failed to download table definition",
+      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the table definition was not generated. Try again after the dictionary refreshes."
     },
     "columnDefinitionExport": {
       "downloaded": "Column definition downloaded",
-      "failed": "Failed to download column definition"
+      "failed": "Failed to download column definition",
+      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the column definition was not generated. Try again after the dictionary refreshes."
     },
     "indexDefinitionExport": {
       "downloaded": "Index definition downloaded",
-      "failed": "Failed to download index definition"
+      "failed": "Failed to download index definition",
+      "dictionaryChanged": "The dictionary shown here differs from the server dictionary version, so the index definition was not generated. Try again after the dictionary refreshes."
     },
     "codeEditor": {
       "placeholder": "-- Enter SQL DDL here...\n-- Example:\n-- CREATE TABLE users (\n--   id SERIAL PRIMARY KEY,\n--   name VARCHAR(100) NOT NULL\n-- );",
@@ -1864,7 +1867,8 @@
       "dictionaryIncompleteApply": "Applying to the ERD is blocked because the dictionary could not be fully loaded. Apply again after the dictionary loads so term and domain links are not removed.",
       "applying": "Applying...",
       "confirmTitle": "Replace ERD",
-      "confirmDescription": "Applying DDL will replace all existing tables and relationships. This action cannot be undone. Do you want to continue?",
+      "confirmDescription": "Applying the code replaces the existing tables and relationships with the parsed result. This cannot be undone. Do you want to continue?",
+      "confirmApply": "Apply",
       "confirmDescriptionLarge": "This is a large diagram ({{count}} tables, threshold {{threshold}}). Applying may trigger a full replacement. Continue?",
       "largeDiagramWarning": "Large diagram range detected ({{count}} tables). Auto-apply is limited; manual apply is recommended.",
       "diffFallbackApplied": "Incremental apply failed, so full replacement was used. {{dropped}} group memberships were excluded.",
