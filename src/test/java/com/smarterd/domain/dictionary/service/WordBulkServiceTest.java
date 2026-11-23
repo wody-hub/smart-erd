@@ -29,6 +29,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 class WordBulkServiceTest {
 
     @Mock
+    private DictionarySetCapacityPolicy dictionarySetCapacityPolicy;
+
+    @Mock
     private DictionaryChangeRecorder dictionaryChangeRecorder;
 
     @Mock
@@ -67,7 +70,8 @@ class WordBulkServiceTest {
             authService,
             teamService,
             messageSource,
-            dictionaryChangeRecorder
+            dictionaryChangeRecorder,
+            dictionarySetCapacityPolicy
         );
 
         when(authService.findUserByLoginId(loginId)).thenReturn(user);
@@ -116,7 +120,8 @@ class WordBulkServiceTest {
             authService,
             teamService,
             messageSource,
-            dictionaryChangeRecorder
+            dictionaryChangeRecorder,
+            dictionarySetCapacityPolicy
         );
         final var csv = """
             logicalName,physicalName,description

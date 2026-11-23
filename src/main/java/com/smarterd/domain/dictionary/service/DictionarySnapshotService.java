@@ -34,9 +34,6 @@ public class DictionarySnapshotService {
     /** 투영 스키마 버전 (클라이언트·서버 투영 규칙이 바뀌면 올린다) */
     public static final int PROJECTION_SCHEMA = 1;
 
-    /** 목록당 최대 항목 수 */
-    static final int MAX_ENTRIES_PER_LIST = 20_000;
-
     private final AuthService authService;
     private final TeamService teamService;
     private final DictionarySetService dictionarySetService;
@@ -76,7 +73,7 @@ public class DictionarySnapshotService {
                 wordRepository.countByDictionarySet(dictionarySet),
                 retiredTermRepository.countByDictionarySetId(dictionarySet.getId())
             ),
-            MAX_ENTRIES_PER_LIST
+            DictionarySetCapacityPolicy.MAX_ENTRIES_PER_LIST
         );
         return new DictionarySnapshot(
             dictionarySet.getId(),

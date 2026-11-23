@@ -58,6 +58,7 @@ public class DomainService {
 
     /** 세트 버전 증가·변경 로그 */
     private final DictionaryChangeRecorder dictionaryChangeRecorder;
+    private final DictionarySetCapacityPolicy dictionarySetCapacityPolicy;
 
     /**
      * 도메인을 생성한다.
@@ -91,6 +92,7 @@ public class DomainService {
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
+        dictionarySetCapacityPolicy.verifyCanAdd(DOMAIN, context.dictionarySet(), 1);
         final var typeComponents = DomainPhysicalTypeSupport.resolve(physicalType, dataType, dataLength, dataScale);
         validateStructuredTypeRules(typeComponents.dataType(), typeComponents.dataLength(), typeComponents.dataScale());
         final var standardLogicalName = DomainLogicalNameSupport.resolve(

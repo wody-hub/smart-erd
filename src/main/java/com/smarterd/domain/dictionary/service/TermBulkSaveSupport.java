@@ -33,23 +33,28 @@ final class TermBulkSaveSupport {
     private final TermCompositionPolicy termCompositionPolicy;
     /** 세트 버전 증가·변경 로그 */
     private final DictionaryChangeRecorder dictionaryChangeRecorder;
+    /** 세트 크기 상한 */
+    private final DictionarySetCapacityPolicy dictionarySetCapacityPolicy;
 
     /**
      * @param termRepository 용어 레포지토리
      * @param domainRepository 도메인 레포지토리
      * @param termCompositionPolicy 용어 물리명 조합 정책
      * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
+     * @param dictionarySetCapacityPolicy 세트 크기 상한
      */
     TermBulkSaveSupport(
         TermRepository termRepository,
         DomainRepository domainRepository,
         TermCompositionPolicy termCompositionPolicy,
-        DictionaryChangeRecorder dictionaryChangeRecorder
+        DictionaryChangeRecorder dictionaryChangeRecorder,
+        DictionarySetCapacityPolicy dictionarySetCapacityPolicy
     ) {
         this.termRepository = termRepository;
         this.domainRepository = domainRepository;
         this.termCompositionPolicy = termCompositionPolicy;
         this.dictionaryChangeRecorder = dictionaryChangeRecorder;
+        this.dictionarySetCapacityPolicy = dictionarySetCapacityPolicy;
     }
 
     /**
@@ -77,6 +82,14 @@ final class TermBulkSaveSupport {
         final var existingTermsByLogicalName = findExistingTermsByLogicalName(
             dictionarySet,
             candidateRows.stream().map(TermBulkRow::logicalName).toList()
+        );
+        dictionarySetCapacityPolicy.verifyCanAdd(
+            DictionaryEntryType.TERM,
+            dictionarySet,
+            candidateRows
+                .stream()
+                .filter((row) -> !existingTermsByLogicalName.containsKey(row.logicalName()))
+                .count()
         );
         final var termsToSave = new ArrayList<Term>();
         final var beforeById = new HashMap<Long, DictionaryEntryStates.TermState>();

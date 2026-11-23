@@ -105,6 +105,7 @@ public enum MessageCode {
     ERROR_BUSINESS_DICTIONARY_ENTRY_VERSION_CONFLICT("error.business.dictionary-entry-version-conflict"),
     ERROR_BUSINESS_DICTIONARY_ENTRY_CONCURRENT_UPDATE("error.business.dictionary-entry-concurrent-update"),
     ERROR_BUSINESS_DICTIONARY_SNAPSHOT_TOO_LARGE("error.business.dictionary-snapshot-too-large"),
+    ERROR_BUSINESS_DICTIONARY_SET_CAPACITY_EXCEEDED("error.business.dictionary-set-capacity-exceeded"),
     ERROR_BUSINESS_WBS_DEPTH_LIMIT_EXCEEDED("error.business.wbs-depth-limit-exceeded"),
     ERROR_BUSINESS_STAFFING_COST_OUT_OF_RANGE("error.business.staffing-cost-out-of-range"),
     ERROR_BUSINESS_STAFFING_MONTHLY_RATE_OUT_OF_RANGE("error.business.staffing-monthly-rate-out-of-range"),

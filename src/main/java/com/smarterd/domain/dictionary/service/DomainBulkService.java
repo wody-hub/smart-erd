@@ -46,6 +46,7 @@ public class DomainBulkService extends AbstractBulkService<DomainUploadRow> {
      * @param teamService      팀 서비스
      * @param messageSource    메시지 소스
      * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
+     * @param dictionarySetCapacityPolicy 세트 크기 상한
      */
     public DomainBulkService(
         DomainRepository domainRepository,
@@ -55,12 +56,18 @@ public class DomainBulkService extends AbstractBulkService<DomainUploadRow> {
         AuthService authService,
         TeamService teamService,
         MessageSource messageSource,
-        DictionaryChangeRecorder dictionaryChangeRecorder
+        DictionaryChangeRecorder dictionaryChangeRecorder,
+        DictionarySetCapacityPolicy dictionarySetCapacityPolicy
     ) {
         super(authService, teamService, messageSource, validationSessionStore, objectMapper);
         this.dictionarySetService = dictionarySetService;
         this.existingNameSupport = new DomainBulkExistingNameSupport(domainRepository);
-        this.saveSupport = new DomainBulkSaveSupport(domainRepository, existingNameSupport, dictionaryChangeRecorder);
+        this.saveSupport = new DomainBulkSaveSupport(
+            domainRepository,
+            existingNameSupport,
+            dictionaryChangeRecorder,
+            dictionarySetCapacityPolicy
+        );
     }
 
     @Override

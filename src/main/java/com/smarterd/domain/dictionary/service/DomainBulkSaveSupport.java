@@ -23,20 +23,25 @@ final class DomainBulkSaveSupport {
     private final DomainBulkExistingNameSupport existingNameSupport;
     /** 세트 버전 증가·변경 로그 */
     private final DictionaryChangeRecorder dictionaryChangeRecorder;
+    /** 세트 크기 상한 */
+    private final DictionarySetCapacityPolicy dictionarySetCapacityPolicy;
 
     /**
      * @param domainRepository 도메인 레포지토리
      * @param existingNameSupport 기존 도메인명 조회 지원
      * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
+     * @param dictionarySetCapacityPolicy 세트 크기 상한
      */
     DomainBulkSaveSupport(
         DomainRepository domainRepository,
         DomainBulkExistingNameSupport existingNameSupport,
-        DictionaryChangeRecorder dictionaryChangeRecorder
+        DictionaryChangeRecorder dictionaryChangeRecorder,
+        DictionarySetCapacityPolicy dictionarySetCapacityPolicy
     ) {
         this.domainRepository = domainRepository;
         this.existingNameSupport = existingNameSupport;
         this.dictionaryChangeRecorder = dictionaryChangeRecorder;
+        this.dictionarySetCapacityPolicy = dictionarySetCapacityPolicy;
     }
 
     /**
@@ -70,6 +75,7 @@ final class DomainBulkSaveSupport {
             domainsToSave.add(toDomain(team, dictionarySet, row));
         }
 
+        dictionarySetCapacityPolicy.verifyCanAdd(DictionaryEntryType.DOMAIN, dictionarySet, domainsToSave.size());
         try {
             domainRepository.saveAll(domainsToSave);
         } catch (DataIntegrityViolationException e) {

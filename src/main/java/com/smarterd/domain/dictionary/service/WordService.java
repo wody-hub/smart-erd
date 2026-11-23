@@ -42,6 +42,7 @@ public class WordService {
     private final TeamService teamService;
     private final DictionarySetService dictionarySetService;
     private final DictionaryChangeRecorder dictionaryChangeRecorder;
+    private final DictionarySetCapacityPolicy dictionarySetCapacityPolicy;
 
     /**
      * 단어를 생성한다.
@@ -65,6 +66,7 @@ public class WordService {
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
+        dictionarySetCapacityPolicy.verifyCanAdd(WORD, context.dictionarySet(), 1);
 
         if (wordRepository.existsByDictionarySetAndLogicalName(context.dictionarySet(), logicalName)) {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_WORD_LOGICAL_NAME.code(), logicalName);

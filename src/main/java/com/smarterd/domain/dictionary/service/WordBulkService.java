@@ -47,6 +47,8 @@ public class WordBulkService extends AbstractBulkService<WordBulkService.WordUpl
     /** 사전 세트 서비스 */
     /** 세트 버전 증가·변경 로그 */
     private final DictionaryChangeRecorder dictionaryChangeRecorder;
+    /** 세트 크기 상한 */
+    private final DictionarySetCapacityPolicy dictionarySetCapacityPolicy;
     private final DictionarySetService dictionarySetService;
 
     /**
@@ -58,6 +60,7 @@ public class WordBulkService extends AbstractBulkService<WordBulkService.WordUpl
      * @param teamService 팀 서비스
      * @param messageSource 메시지 소스
      * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
+     * @param dictionarySetCapacityPolicy 세트 크기 상한
      */
     public WordBulkService(
         WordRepository wordRepository,
@@ -67,12 +70,14 @@ public class WordBulkService extends AbstractBulkService<WordBulkService.WordUpl
         AuthService authService,
         TeamService teamService,
         MessageSource messageSource,
-        DictionaryChangeRecorder dictionaryChangeRecorder
+        DictionaryChangeRecorder dictionaryChangeRecorder,
+        DictionarySetCapacityPolicy dictionarySetCapacityPolicy
     ) {
         super(authService, teamService, messageSource, validationSessionStore, objectMapper);
         this.wordRepository = wordRepository;
         this.dictionarySetService = dictionarySetService;
         this.dictionaryChangeRecorder = dictionaryChangeRecorder;
+        this.dictionarySetCapacityPolicy = dictionarySetCapacityPolicy;
     }
 
     /** {@inheritDoc} */
@@ -205,6 +210,7 @@ public class WordBulkService extends AbstractBulkService<WordBulkService.WordUpl
             );
         }
 
+        dictionarySetCapacityPolicy.verifyCanAdd(DictionaryEntryType.WORD, dictionarySet, wordsToSave.size());
         try {
             wordRepository.saveAll(wordsToSave);
         } catch (DataIntegrityViolationException e) {

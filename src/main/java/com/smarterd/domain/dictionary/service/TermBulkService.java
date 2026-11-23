@@ -51,6 +51,7 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
      * @param messageSource 메시지 소스
      * @param termCompositionPolicy 용어 물리명 조합 정책
      * @param dictionaryChangeRecorder 세트 버전 증가·변경 로그
+     * @param dictionarySetCapacityPolicy 세트 크기 상한
      */
     public TermBulkService(
         TermRepository termRepository,
@@ -62,7 +63,8 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
         TeamService teamService,
         MessageSource messageSource,
         TermCompositionPolicy termCompositionPolicy,
-        DictionaryChangeRecorder dictionaryChangeRecorder
+        DictionaryChangeRecorder dictionaryChangeRecorder,
+        DictionarySetCapacityPolicy dictionarySetCapacityPolicy
     ) {
         super(authService, teamService, messageSource, validationSessionStore, objectMapper);
         this.dictionarySetService = dictionarySetService;
@@ -71,7 +73,8 @@ public class TermBulkService extends AbstractBulkService<TermBulkService.TermUpl
             termRepository,
             domainRepository,
             termCompositionPolicy,
-            dictionaryChangeRecorder
+            dictionaryChangeRecorder,
+            dictionarySetCapacityPolicy
         );
     }
 

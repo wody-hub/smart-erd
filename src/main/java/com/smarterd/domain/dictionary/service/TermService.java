@@ -65,6 +65,7 @@ public class TermService {
 
     /** 세트 버전 증가·변경 로그 */
     private final DictionaryChangeRecorder dictionaryChangeRecorder;
+    private final DictionarySetCapacityPolicy dictionarySetCapacityPolicy;
 
     /** 삭제된 용어 묘비 레포지토리 */
     private final RetiredTermRepository retiredTermRepository;
@@ -96,6 +97,7 @@ public class TermService {
     ) {
         final var context = verifyWriteAccess(loginId, teamId, setId);
         final var change = dictionaryChangeRecorder.begin(context.dictionarySet(), loginId);
+        dictionarySetCapacityPolicy.verifyCanAdd(TERM, context.dictionarySet(), 1);
 
         if (termRepository.existsByDictionarySetAndLogicalName(context.dictionarySet(), logicalName)) {
             throw new DuplicateException(MessageCode.ERROR_DUPLICATE_TERM_LOGICAL_NAME.code(), logicalName);
