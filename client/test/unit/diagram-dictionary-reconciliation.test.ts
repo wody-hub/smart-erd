@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import type { Node } from '@xyflow/react';
-import { buildDiagramDictionaryReconciliationPlan, DEFAULT_COLUMN_TYPE } from '../../src/lib/diagram-dictionary-reconciliation.js';
+import {
+  buildDiagramDictionaryReconciliationPlan,
+  DEFAULT_COLUMN_TYPE,
+} from '../../src/lib/diagram-dictionary-reconciliation.js';
 import { buildWordMatchIndex } from '../../src/lib/word-composition.js';
 import { resolveLogicalName } from '../../src/lib/logical-name-resolution.js';
 import type { Domain, Term, Word } from '../../src/types/dictionary.js';
@@ -252,6 +255,39 @@ test('C1: 폐기(소프트 삭제) 용어를 가리키는 컬럼·테이블 참�
     findTermById: (id) => terms.find((term) => term.id === id),
     findDomainById: (id) => domainById.get(id),
     isRetiredTerm: (id) => id === 100,
+    resolveLogicalName: (logicalName) =>
+      resolveLogicalName(logicalName, { termByName, domainById, wordMatchIndex }),
+  });
+
+  assert.deepEqual(plan, { tableMetaUpdates: [], columnUpdates: [] });
+});
+
+test('C2: 연결 해제 표식이 있는 컬럼·테이블은 논리명이 용어와 같아도 재연결하지 않는다', () => {
+  const words = [createWord(1, '등록', 'reg'), createWord(2, '일시', 'dt')];
+  const domains = [createDomain(10, '일시', 'TIMESTAMP')];
+  const terms = [createTerm(101, '등록 일시', 'reg_dt', 10)];
+  const nodes = [
+    createTableNode({
+      label: 'my_reg',
+      logicalTableName: '등록 일시',
+      tableTermUnlinked: true,
+      columns: [
+        {
+          id: 'col-1',
+          name: 'my_reg_dt',
+          type: 'DATE',
+          logicalName: '등록 일시',
+          termUnlinked: true,
+        },
+      ],
+    }),
+  ];
+  const termByName = new Map(terms.map((term) => [term.logicalName, term]));
+  const domainById = new Map(domains.map((domain) => [domain.id, domain]));
+  const wordMatchIndex = buildWordMatchIndex(words);
+  const plan = buildDiagramDictionaryReconciliationPlan(nodes, {
+    findTermById: (id) => terms.find((term) => term.id === id),
+    findDomainById: (id) => domainById.get(id),
     resolveLogicalName: (logicalName) =>
       resolveLogicalName(logicalName, { termByName, domainById, wordMatchIndex }),
   });

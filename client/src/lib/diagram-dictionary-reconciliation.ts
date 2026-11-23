@@ -63,7 +63,8 @@ function reconcileTableMeta(
     setIfChanged(updates, 'tableTermId', data.tableTermId, undefined);
   }
 
-  if (!logicalTableName) {
+  // 사용자가 연결 해제한 테이블은 논리명으로 다시 연결하지 않는다
+  if (!logicalTableName || data.tableTermUnlinked) {
     return updates;
   }
 
@@ -139,7 +140,8 @@ function reconcileColumn(column: Column, runtime: DiagramDictionaryRuntime): Par
     }
   }
 
-  if (!logicalName) {
+  // 사용자가 연결 해제한 컬럼은 논리명으로 다시 연결하거나 물리명을 덮어쓰지 않는다
+  if (!logicalName || column.termUnlinked) {
     return updates;
   }
 

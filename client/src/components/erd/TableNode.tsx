@@ -23,6 +23,7 @@ import { useTableNodeInteractions } from './useTableNodeInteractions';
 import { TableNodeEditableRows, TableNodeStaticRows } from './TableNodeRows';
 import { useCompactTableRowExpansion } from './useCompactTableRowExpansion';
 import { getTableNodeHandleRenderSignature } from './tableNodeHandleSignature';
+import { projectTableData, type DictionaryProjectionSource } from '@/lib/dictionary-projection';
 import {
   probeAggregateEnd,
   probeAggregateStart,
@@ -100,7 +101,8 @@ function cancelScheduledNodeInternalsUpdate(nodeId: string) {
  */
 function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
   const { t } = useTranslation();
-  const { label, columns, logicalTableName, tableTermId, headerColor, handleLayout } = data;
+  /** 문서 저장값 (편집 상호작용은 이 값을 기준으로 쓴다) */
+  const { label, columns: storedColumns, logicalTableName, headerColor, handleLayout } = data;
   const updateNodeInternals = useUpdateNodeInternals();
   const isHighlighted = useCanvasStore((s) => s.highlightedNodeIds.includes(id));
   /** `ie` 변형이면 헤더 색을 따르는 1px 직각 외곽선 카드로 그린다 */
@@ -111,7 +113,16 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
     return () => probeCounter('table-node-unmount');
   }, []);
 
-  const { findTermById, findDomainById, resolveLogicalName } = useErdDictionary();
+  const { findTermById, findRetiredTermById, findDomainById, resolveLogicalName } =
+    useErdDictionary();
+  /** 읽기 시점 투영 입력 (사전 스냅샷이 바뀔 때만 새로 만든다) */
+  const projectionSource = useMemo<DictionaryProjectionSource>(
+    () => ({ findTermById, findRetiredTermById, findDomainById, resolveLogicalName }),
+    [findTermById, findRetiredTermById, findDomainById, resolveLogicalName],
+  );
+  /** 화면용 투영 (저장값 + 사전 스냅샷). 문서에 쓰지 않는다. */
+  const view = useMemo(() => projectTableData(data, projectionSource), [data, projectionSource]);
+  const columns = view.columns;
   const { canNavigateToCode, navigateToCode } = useDiagramCodeNavigation();
   const { canEdit: permissionCanEdit } = useErdPermission();
   const lockInfo = useRemoteEditLock(id);
@@ -203,11 +214,15 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
     handleNavigateToCode,
     handleHeaderColorChange,
     handleHeaderHandleLayoutChange,
+    handleUnlinkColumn,
+    handleUnlinkTable,
+    tableLock,
   } = useTableNodeInteractions({
     nodeId: id,
     label,
     logicalTableName,
-    columns,
+    columns: storedColumns,
+    view,
     resolveLogicalName,
     findDomainById,
     canNavigateToCode,
@@ -228,8 +243,8 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
   return (
     <div
       data-table-node-kind="persisted"
-      data-table-name={label}
-      data-table-logical-name={logicalTableName ?? ''}
+      data-table-name={view.label}
+      data-table-logical-name={view.logicalTableName ?? ''}
       className={cn(
         'w-max min-w-[420px] shadow-operational',
         isIe ? 'rounded-sm border bg-card' : 'surface-data rounded',
@@ -243,14 +258,16 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
     >
       {/* Table header */}
       <TableNodeHeader
-        label={label}
-        logicalTableName={logicalTableName}
-        tableTermId={tableTermId}
+        label={view.label}
+        logicalTableName={view.logicalTableName}
+        tableTermId={view.tableTermId}
         headerColor={headerColor}
         handleLayout={handleLayout}
         isEditing={isEditing}
         duplicateLogicalNameColumnCount={duplicateLogicalNameColumnCount}
         lockInfo={lockInfo}
+        linkLocked={tableLock.label}
+        onUnlink={handleUnlinkTable}
         onLogicalNameChange={handleTableLogicalNameChange}
         onSelectTerm={handleTableSelectTerm}
         onSelectDerived={handleTableSelectDerived}
@@ -289,6 +306,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
             })
           }
           onDomainChange={handleDomainChange}
+          onUnlinkColumn={handleUnlinkColumn}
           variant={isIe ? 'ie' : 'classic'}
         />
       ) : (

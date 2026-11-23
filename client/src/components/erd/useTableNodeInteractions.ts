@@ -11,7 +11,13 @@ import { useDiagramErdCrudActions } from '@/collaboration/channel/diagram/use-di
 import { useDiagramErdEdgeActions } from '@/collaboration/channel/diagram/use-diagram-erd-edge-actions';
 import type { LogicalNameResolution } from '@/lib/logical-name-resolution';
 import type { Domain } from '@/types/dictionary';
-import type { Column, TableNode as TableNodeType } from '@/types/erd';
+import type { Column, ProjectedTableData, TableNode as TableNodeType } from '@/types/erd';
+import {
+  buildColumnUnlinkUpdates,
+  buildTableUnlinkUpdates,
+  getTableFieldLock,
+  isLockedColumnUpdate,
+} from '@/lib/dictionary-link-lock';
 import type { TermSelectResult } from './ColumnAutocomplete';
 import { revertDomainTypeIfNeeded } from './erdDictionaryData';
 
@@ -25,7 +31,10 @@ interface UseTableNodeInteractionsOptions {
   nodeId: string;
   label: string;
   logicalTableName?: string;
+  /** 문서 저장 컬럼 (쓰기 기준값) */
   columns: Column[];
+  /** 화면용 투영 테이블 (잠금 판정·연결 해제 시 보이는 값 고정에만 쓴다) */
+  view: ProjectedTableData;
   resolveLogicalName: (logicalName: string) => LogicalNameResolution;
   findDomainById: (id: number) => Domain | undefined;
   canNavigateToCode: boolean;
@@ -41,12 +50,17 @@ interface UseTableNodeInteractionsOptions {
  *
  * TableNode 본체는 렌더 조립에만 집중하고, CRUD/정규화/빠른용어/drag 순서 변경 같은
  * 행위 로직은 이 훅이 담당한다.
+ *
+ * 사전 연결 잠금(결정 ②·⑥): 사전이 소유한 필드를 직접 바꾸는 갱신은 거절하고,
+ * "연결 해제"로 보이는 값을 사용자 값으로 고정한 뒤에만 편집할 수 있다.
+ * 명시 연결(용어 선택)은 해제 표식을 지운다.
  */
 export function useTableNodeInteractions({
   nodeId,
   label,
   logicalTableName,
   columns,
+  view,
   resolveLogicalName,
   findDomainById,
   canNavigateToCode,
@@ -64,19 +78,61 @@ export function useTableNodeInteractions({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
+  const tableLock = getTableFieldLock(view);
+
   const applyTableMetaUpdates = (
     updates: Partial<
       Pick<
         TableNodeType['data'],
-        'label' | 'logicalTableName' | 'tableTermId' | 'headerColor' | 'handleLayout'
+        | 'label'
+        | 'logicalTableName'
+        | 'tableTermId'
+        | 'tableTermUnlinked'
+        | 'headerColor'
+        | 'handleLayout'
       >
     >,
   ) => {
-    return crudActions.updateTableMeta(nodeId, updates);
+    const relinks = updates.tableTermId != null;
+    const isLinkOperation = relinks || updates.tableTermUnlinked === true;
+    const touchesLockedField = 'label' in updates || 'logicalTableName' in updates;
+    if (tableLock.label && touchesLockedField && !isLinkOperation) {
+      return 'rejected' as const;
+    }
+    return crudActions.updateTableMeta(
+      nodeId,
+      relinks ? { ...updates, tableTermUnlinked: undefined } : updates,
+    );
   };
 
   const applyColumnUpdates = (colId: string, updates: Partial<Column>) => {
-    return crudActions.updateColumn(nodeId, colId, updates);
+    const viewColumn = view.columns.find((column) => column.id === colId);
+    if (viewColumn && isLockedColumnUpdate(viewColumn, updates)) {
+      return 'rejected' as const;
+    }
+    const relinks = updates.termId != null;
+    return crudActions.updateColumn(
+      nodeId,
+      colId,
+      relinks ? { ...updates, termUnlinked: undefined } : updates,
+    );
+  };
+
+  /** 컬럼 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회). @param colId 컬럼 ID */
+  const handleUnlinkColumn = (colId: string) => {
+    const viewColumn = view.columns.find((column) => column.id === colId);
+    if (!viewColumn || viewColumn.link === 'none') {
+      return 'rejected' as const;
+    }
+    return applyColumnUpdates(colId, buildColumnUnlinkUpdates(viewColumn));
+  };
+
+  /** 테이블 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회) */
+  const handleUnlinkTable = () => {
+    if (!tableLock.canUnlink) {
+      return 'rejected' as const;
+    }
+    return applyTableMetaUpdates(buildTableUnlinkUpdates(view));
   };
 
   const handleAddColumn = () => {
@@ -89,7 +145,7 @@ export function useTableNodeInteractions({
 
   const handleRename = (value: string) => {
     const trimmed = value.trim();
-    if (!trimmed) {
+    if (!trimmed || tableLock.label) {
       return;
     }
     return crudActions.renameTable(nodeId, trimmed);
@@ -270,5 +326,8 @@ export function useTableNodeInteractions({
     handleNavigateToCode,
     handleHeaderColorChange,
     handleHeaderHandleLayoutChange,
+    handleUnlinkColumn,
+    handleUnlinkTable,
+    tableLock,
   };
 }

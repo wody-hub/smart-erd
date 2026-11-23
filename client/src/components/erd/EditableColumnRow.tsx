@@ -1,8 +1,8 @@
 import { Handle } from '@xyflow/react';
-import { X, AlertTriangle } from 'lucide-react';
+import { X, AlertTriangle, Unlink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LogicalNameResolution } from '@/lib/logical-name-resolution';
-import type { Column, TableHandleLayout } from '@/types/erd';
+import type { Column, ProjectedColumn, TableHandleLayout } from '@/types/erd';
 import {
   getValidationStatusI18nKey,
   type ColumnWarning,
@@ -12,6 +12,7 @@ import type { Domain } from '@/types/dictionary';
 import type { TermSelectResult } from './ColumnAutocomplete';
 import { cn } from '@/lib/utils';
 import { buildColumnHandleId, buildLegacyColumnHandleId } from '@/lib/handle-id';
+import { getColumnFieldLock } from '@/lib/dictionary-link-lock';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import ColumnAutocomplete from './ColumnAutocomplete';
 import DomainSelectPopover from './DomainSelectPopover';
@@ -23,8 +24,8 @@ const LEGACY_HANDLE_CLASSNAME =
 
 /** EditableColumnRow 컴포넌트 props */
 export interface EditableColumnRowProps {
-  /** 컬럼 데이터 */
-  col: Column;
+  /** 화면용 컬럼 (사전 투영값 — 문서에 그대로 쓰지 않는다) */
+  col: ProjectedColumn;
   /** 노드 ID */
   nodeId: string;
   /** 핸들 레이아웃 */
@@ -64,6 +65,8 @@ export interface EditableColumnRowProps {
   onRegisterNew: (colId: string, logicalName: string) => void;
   /** 도메인 변경 핸들러 */
   onDomainChange: (colId: string, domainId: number | null, physicalType?: string) => void;
+  /** 용어 연결 해제 핸들러 (보이는 값을 사용자 값으로 고정) */
+  onUnlink: (colId: string) => 'applied' | 'rejected' | void;
 }
 
 /**
@@ -71,6 +74,8 @@ export interface EditableColumnRowProps {
  *
  * PK/FK/AI/NN 토글, 논리명 자동완성, 경고 아이콘, 삭제 버튼,
  * 도메인 배지, 물리명/타입 입력 필드를 포함한다.
+ * 사전이 소유한 필드(용어 연결 컬럼의 이름·논리명·타입·도메인, 도메인 컬럼의 타입)는 읽기 전용이며
+ * 용어 연결 컬럼은 "연결 해제" 버튼으로만 편집 가능 상태로 바꾼다(결정 ②·⑥).
  * Handle(source/target)을 배치하여 컬럼 레벨의 관계 연결을 지원한다.
  *
  * @param props EditableColumnRowProps
@@ -95,8 +100,15 @@ export default function EditableColumnRow({
   onSelectDerived,
   onRegisterNew,
   onDomainChange,
+  onUnlink,
 }: EditableColumnRowProps) {
   const { t } = useTranslation();
+  /** 사전 소유 필드 잠금 (화면용 투영 연결 상태 기준) */
+  const lock = getColumnFieldLock(col);
+  const linkedFieldTitle = lock.canUnlink ? t('erd.tableNode.title.linkedField') : undefined;
+  const typeLockedTitle = lock.canUnlink
+    ? t('erd.tableNode.title.linkedField')
+    : t('erd.tableNode.title.domainOwnsType');
   const targetHandlePlacements = getColumnHandlePlacements(handleLayout, 'target');
   const sourceHandlePlacements = getColumnHandlePlacements(handleLayout, 'source');
   const { source: showSourceHandles, target: showTargetHandles } = getColumnHandleRenderState({
@@ -213,7 +225,7 @@ export default function EditableColumnRow({
           className="flex-[1.2] whitespace-nowrap"
           style={{ minWidth: `${Math.max((col.logicalName?.length ?? 0) + 2, 10)}ch` }}
         >
-          {canEdit ? (
+          {canEdit && !lock.logicalName ? (
             <ColumnAutocomplete
               value={col.logicalName ?? ''}
               onChange={(newValue) => onLogicalNameChange(col.id, newValue)}
@@ -223,9 +235,22 @@ export default function EditableColumnRow({
               termLinked={!!col.termId}
             />
           ) : (
-            <span className="block whitespace-nowrap text-xs">{col.logicalName || ''}</span>
+            <span className="block whitespace-nowrap text-xs" title={linkedFieldTitle}>
+              {col.logicalName || ''}
+            </span>
           )}
         </div>
+
+        {canEdit && lock.canUnlink && (
+          <button
+            className="nodrag shrink-0 text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={() => onUnlink(col.id)}
+            title={t('erd.tableNode.title.unlinkTerm')}
+            aria-label={t('erd.tableNode.aria.unlinkTerm', { name: col.name })}
+          >
+            <Unlink className="h-3 w-3" />
+          </button>
+        )}
 
         {warning.status && (
           <Tooltip>
@@ -265,13 +290,14 @@ export default function EditableColumnRow({
           className="nodrag flex-1 min-w-0 rounded bg-transparent px-1 font-mono text-left text-muted-foreground outline-none hover:bg-accent focus:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
           value={col.name}
           onChange={(e) => onUpdateColumn(col.id, { name: e.target.value })}
-          readOnly={!canEdit}
+          readOnly={!canEdit || lock.name}
+          title={lock.name ? linkedFieldTitle : undefined}
           aria-label={t('erd.tableNode.aria.columnName')}
           style={{ minWidth: `${Math.max(col.name.length + 2, 10)}ch` }}
         />
 
         <div className="w-28 shrink-0 px-1 text-right">
-          {canEdit ? (
+          {canEdit && !lock.domain ? (
             <DomainSelectPopover
               open={domainPopoverOpen}
               onOpenChange={onDomainPopoverOpenChange}
@@ -306,7 +332,11 @@ export default function EditableColumnRow({
             domain && (
               <span
                 className="inline-flex max-w-full truncate rounded-full bg-erd-domain px-1.5 text-2xs text-erd-domain-foreground align-middle"
-                title={`${domain.logicalName} (${domain.physicalType})`}
+                title={
+                  lock.domain
+                    ? `${domain.logicalName} (${domain.physicalType}) — ${linkedFieldTitle}`
+                    : `${domain.logicalName} (${domain.physicalType})`
+                }
               >
                 {domain.logicalName}
               </span>
@@ -318,7 +348,8 @@ export default function EditableColumnRow({
           className="nodrag w-24 shrink-0 rounded bg-transparent px-1 text-left font-mono text-muted-foreground outline-none hover:bg-accent focus:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
           value={col.type}
           onChange={(e) => onUpdateColumn(col.id, { type: e.target.value })}
-          readOnly={!canEdit}
+          readOnly={!canEdit || lock.type}
+          title={lock.type ? typeLockedTitle : undefined}
           aria-label={t('erd.tableNode.aria.columnType')}
         />
 

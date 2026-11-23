@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { ArrowLeftRight, FileCode2, Palette } from 'lucide-react';
+import { ArrowLeftRight, FileCode2, Palette, Unlink } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { useInlineEdit } from '@/hooks/useInlineEdit';
 import { KEYS } from '@/constants/keybindings';
@@ -30,6 +30,10 @@ export interface TableNodeHeaderProps {
   duplicateLogicalNameColumnCount: number;
   /** 원격 락 정보 (없으면 null) */
   lockInfo: { name: string } | undefined;
+  /** 사전 용어 연결로 물리명·논리명이 잠겼는지 (연결 해제로만 편집) */
+  linkLocked?: boolean;
+  /** 테이블 용어 연결 해제 핸들러 (미리보기 등 편집 불가 화면은 생략) */
+  onUnlink?: () => 'applied' | 'rejected' | void;
   /** 테이블 논리명 변경 핸들러 */
   onLogicalNameChange: (value: string) => 'applied' | 'rejected' | void;
   /** 용어 선택 핸들러 */
@@ -65,6 +69,8 @@ export default function TableNodeHeader({
   isEditing,
   duplicateLogicalNameColumnCount,
   lockInfo,
+  linkLocked = false,
+  onUnlink,
   onLogicalNameChange,
   onSelectTerm,
   onSelectDerived,
@@ -185,7 +191,7 @@ export default function TableNodeHeader({
                 minWidth: `${Math.max((logicalTableName?.length ?? 0) + 2, 12)}ch`,
               }}
             >
-              {isEditing ? (
+              {isEditing && !linkLocked ? (
                 <ColumnAutocomplete
                   value={logicalTableName ?? ''}
                   onChange={onLogicalNameChange}
@@ -202,9 +208,24 @@ export default function TableNodeHeader({
                     fontSize: 'var(--erd-table-header-logical-font-size, 12px)',
                     lineHeight: 'var(--erd-table-header-logical-line-height, 14px)',
                   }}
-                  title={logicalTableName}
+                  title={
+                    linkLocked && isEditing
+                      ? t('erd.tableNode.title.linkedField')
+                      : logicalTableName
+                  }
                 >
                   {logicalTableName}
+                  {linkLocked && isEditing && onUnlink && (
+                    <button
+                      className="nodrag ml-1 inline-flex h-4 w-4 items-center justify-center rounded-sm align-middle hover:bg-foreground/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      style={{ touchAction: 'manipulation' }}
+                      onClick={onUnlink}
+                      title={t('erd.tableNode.title.unlinkTerm')}
+                      aria-label={t('erd.tableNode.aria.unlinkTableTerm')}
+                    >
+                      <Unlink className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div
@@ -250,8 +271,8 @@ export default function TableNodeHeader({
                     fontSize: 'var(--erd-table-header-physical-font-size, 16px)',
                     lineHeight: 'var(--erd-table-header-physical-line-height, 20px)',
                   }}
-                  onDoubleClick={isEditing ? () => startEdit(label) : undefined}
-                  title={label}
+                  onDoubleClick={isEditing && !linkLocked ? () => startEdit(label) : undefined}
+                  title={linkLocked && isEditing ? t('erd.tableNode.title.linkedField') : label}
                 >
                   {label}
                 </div>

@@ -3,7 +3,7 @@ import { DndContext, closestCenter, type DragEndEvent, type SensorDescriptor } f
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { GripVertical } from 'lucide-react';
 import type { TFunction } from 'i18next';
-import type { Column, TableHandleLayout } from '@/types/erd';
+import type { Column, ProjectedColumn, ReadableColumn, TableHandleLayout } from '@/types/erd';
 import type { ColumnRenderMeta, WarningValidationStatus } from '@/hooks/useColumnValidation';
 import type { LogicalNameResolution } from '@/lib/logical-name-resolution';
 import type { TermSelectResult } from './ColumnAutocomplete';
@@ -17,7 +17,7 @@ import { getColumnHandleRenderState } from './tableNodeHandleSignature';
 import { cn } from '@/lib/utils';
 
 interface SortableColumnRowProps {
-  col: Column;
+  col: ReadableColumn;
   canEdit: boolean;
   children: React.ReactNode;
   t: TFunction;
@@ -82,7 +82,7 @@ function SortableColumnRow({
 
 interface TableNodeEditableRowsProps {
   nodeId: string;
-  columns: Column[];
+  columns: ProjectedColumn[];
   canEdit: boolean;
   fkMode: boolean;
   resolvedHandleLayout: TableHandleLayout;
@@ -103,6 +103,8 @@ interface TableNodeEditableRowsProps {
   ) => 'applied' | 'rejected' | void;
   onRegisterNew: (colId: string, logicalName: string) => void;
   onDomainChange: (colId: string, domainId: number | null, physicalType?: string) => void;
+  /** 컬럼 용어 연결 해제 핸들러 */
+  onUnlinkColumn: (colId: string) => 'applied' | 'rejected' | void;
   /** ERD 카드 변형 (`ie`이면 PK 블록을 구분해 표시) */
   variant?: ErdCardVariant;
 }
@@ -127,6 +129,7 @@ export function TableNodeEditableRows({
   onSelectDerived,
   onRegisterNew,
   onDomainChange,
+  onUnlinkColumn,
   variant = 'classic',
 }: TableNodeEditableRowsProps) {
   const emphasizePk = variant === 'ie';
@@ -172,6 +175,7 @@ export function TableNodeEditableRows({
                   onSelectDerived={onSelectDerived}
                   onRegisterNew={onRegisterNew}
                   onDomainChange={onDomainChange}
+                  onUnlink={onUnlinkColumn}
                 />
               </SortableColumnRow>
             );
@@ -184,7 +188,7 @@ export function TableNodeEditableRows({
 
 interface TableNodeStaticRowsProps {
   nodeId: string;
-  visibleColumns: Column[];
+  visibleColumns: ReadableColumn[];
   hiddenUnconnectedColumnCount: number;
   compactMode: CompactTableRenderingMode;
   fkMode: boolean;
