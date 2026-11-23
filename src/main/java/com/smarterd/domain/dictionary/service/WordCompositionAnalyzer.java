@@ -28,9 +28,9 @@ public final class WordCompositionAnalyzer {
     /** 연속 공백 */
     private static final Pattern WHITESPACE_RUN = Pattern.compile(JS_WHITESPACE_CLASS + "+");
 
-    /** 앞뒤 공백 */
+    /** 앞뒤 공백. 끝은 {@code \z}: Java {@code $}는 마지막 줄 구분자(U+0085 등) 앞에서도 일치해 JS와 달라진다. */
     private static final Pattern EDGE_WHITESPACE = Pattern.compile(
-        "^" + JS_WHITESPACE_CLASS + "+|" + JS_WHITESPACE_CLASS + "+$"
+        "^" + JS_WHITESPACE_CLASS + "+|" + JS_WHITESPACE_CLASS + "+\\z"
     );
 
     /** 물리명 결합 구분자 */

@@ -120,6 +120,22 @@
       "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["등록\u0085일시"] }
     },
     {
+      "name": "trailing NEL (U+0085) after a space is a separate token in JS, not trimmed",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" }
+      ],
+      "input": "등록 \u0085",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["\u0085"] }
+    },
+    {
+      "name": "trailing NEL (U+0085) directly after a word stays inside the token",
+      "words": [
+        { "logicalName": "등록", "physicalName": "reg" }
+      ],
+      "input": "등록\u0085",
+      "expected": { "isEmpty": false, "isCompleteMatch": false, "isAmbiguous": false, "derivedPhysicalName": "", "missingSegments": ["등록\u0085"] }
+    },
+    {
       "name": "words with whitespace-only logical names are ignored",
       "words": [
         { "logicalName": "  ", "physicalName": "blank" },
