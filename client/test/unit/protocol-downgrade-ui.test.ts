@@ -8,7 +8,8 @@ test('QA N3: 강등 화면은 제목·헤더 문구를 잠금 상태와 맞추�
   for (const lang of [ko, en]) {
     assert.equal(typeof lang.diagram.previewSync.banner.titleIssue['server-protocol-unsupported'], 'string');
     assert.equal(typeof lang.diagram.previewSync.headerLockedProtocol, 'string');
-    assert.equal(typeof lang.erd.codeEditor.ambiguousApply, 'string');
+    assert.equal(typeof lang.erd.codeEditor.duplicatePhysicalNameApply, 'string');
+    assert.equal(lang.erd.codeEditor.ambiguousApply, undefined, '모호 거절 제거');
     assert.equal(typeof lang.erd.tableDefinitionExport.dictionaryNotReady, 'string');
   }
   const banner = readFileSync('src/components/erd/DiagramSyncStatusBanner.tsx', 'utf8');
@@ -19,7 +20,13 @@ test('QA N3: 강등 화면은 제목·헤더 문구를 잠금 상태와 맞추�
   assert.match(preview, /useDictionaryProjection\(\)/);
   const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
   assert.match(panel, /projectNodesForOutput\(\s*normalizePreviewNodesForDslGeneration\(graphForGenerate\.nodes\)/);
-  assert.match(panel, /sourceText: currentText/);
+  assert.match(panel, /clearLegacyStructure: true/);
+  // D: 미리보기는 적용과 같은 조정 결과로, 정의서 요청은 저장 형태로(투영은 서버)
+  assert.match(panel, /buildPreviewGraphFromDslParsedSchema\(\s*reconcileParsedDictionaryState\(/);
+  const previewCanvas = readFileSync('src/components/erd/PreviewCanvas.tsx', 'utf8');
+  assert.doesNotMatch(previewCanvas, /projectNodesForOutput\(effectiveGraph\.nodes/);
+  const ddlPanel = readFileSync('src/components/erd/DdlCodeEditorPanel.tsx', 'utf8');
+  assert.match(ddlPanel, /isDictionaryComplete: isDictionaryVerified/);
   // N1: DDL 가져오기는 추가형(새 테이블, 이름 충돌 시 접미사)이며 교체 경로와 별개다.
   const applier = readFileSync('src/collaboration/plugins/erd/erd-document-mutation-applier.ts', 'utf8');
   assert.match(applier, /private applyDdlImport[\s\S]*?resolveTableName[\s\S]*?private applyDdlReplace/);

@@ -107,10 +107,10 @@ export default function DslEditableProjectionPanel({
   const dictionary = useMemo(
     () => ({
       version: dictionaryRevision,
-      fingerprint: JSON.stringify({ terms, domains, retiredTerms }),
-      dictionary: { terms, domains, words, retiredTerms },
+      fingerprint: JSON.stringify({ terms, domains, retiredTerms, verified: isDictionaryComplete }),
+      dictionary: { terms, domains, words, retiredTerms, verified: isDictionaryComplete },
     }),
-    [dictionaryRevision, terms, domains, words, retiredTerms],
+    [dictionaryRevision, terms, domains, words, retiredTerms, isDictionaryComplete],
   );
   const projection = useDiagramCodeProjection(true, runtime, dictionary);
   const hasUnappliedSharedDraft = useDiagramUnappliedSharedDraft(runtime);

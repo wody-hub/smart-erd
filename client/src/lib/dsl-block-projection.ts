@@ -55,9 +55,10 @@ function projectSnapshotNodes(snapshot: ProjectionSnapshot): ProjectionSnapshot[
     words: snapshot.dictionary.words ?? [],
     retiredTerms: snapshot.dictionary.retiredTerms ?? [],
   });
-  // 표시 전용 투영이다. 사전 뷰에 없는 저장 참조는 지우지 않고(unverified) 저장값을 보이며 잠근다(I3).
+  // 전체 DSL 생성과 같은 투영 판정(확인 여부)을 써서 블록 DSL과 전체 DSL의 출력이 같다(I4).
+  const verified = snapshot.dictionary.verified ?? false;
   return projectNodesForOutput(snapshot.nodes, (data) =>
-    projectTableData(data, source, { verified: false }),
+    projectTableData(data, source, { verified }),
   );
 }
 

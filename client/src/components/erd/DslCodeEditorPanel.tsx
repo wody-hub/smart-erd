@@ -1,5 +1,6 @@
 import { useDocumentMutationSession } from '@/collaboration/core/session/document-mutation-session';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { reconcileParsedDictionaryState } from '@/lib/dsl-dictionary-ownership';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import type { DiagramDocumentMutationSession } from '@/collaboration/channel/diagram/diagram-document-mutation-session';
 import { memo, startTransition, useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -45,6 +46,7 @@ import {
   buildParseResultFromSharedSchemaDraft,
   clearSharedSchemaDraft,
   getSharedSchemaDraftMap,
+  deriveSharedSchemaDraftStructure,
   hasSharedSchemaDraftContent,
   readSharedSchemaDraftSnapshot,
   SHARED_SCHEMA_DRAFT_ORIGIN,
@@ -828,6 +830,7 @@ export default function DslCodeEditorPanel({
         isIntentionalBlank: false,
         isConfirmedBlank: false,
         sourceText: currentText,
+        clearLegacyStructure: true,
       };
     }, [
       errorCount,
@@ -898,6 +901,10 @@ export default function DslCodeEditorPanel({
     if (snapshot.isIntentionalBlank && snapshot.isConfirmedBlank) {
       return '';
     }
+    // 원문 텍스트가 있으면 그대로 쓴다(구조는 저장하지 않고 읽을 때 파생). 구형 구조 전용 초안만 텍스트를 생성한다.
+    if ((snapshot.text ?? '').trim().length > 0) {
+      return snapshot.text!;
+    }
 
     const graphForGenerate = buildPreviewGraphFromDslParsedSchema(
       buildParseResultFromSharedSchemaDraft(snapshot),
@@ -939,7 +946,11 @@ export default function DslCodeEditorPanel({
       return;
     }
 
-    const currentSharedSchemaDraft = readSharedSchemaDraftSnapshot(ydoc);
+    const storedSharedSchemaDraft = readSharedSchemaDraftSnapshot(ydoc);
+    const currentSharedSchemaDraft = {
+      ...storedSharedSchemaDraft,
+      ...deriveSharedSchemaDraftStructure(storedSharedSchemaDraft, dictionary),
+    };
     const shouldClearSharedSchemaDraft = shouldClearSharedSchemaDraftAfterPersistedApply(
       currentSharedSchemaDraft,
       appliedSchemaHash,
@@ -1847,8 +1858,8 @@ export default function DslCodeEditorPanel({
       return;
     }
 
+    // 원문(코드 모드 초안 텍스트)이 초안의 정본이므로 지우지 않는다. 위치·기준만 schema 초안에 옮긴다.
     writeSharedSchemaDraftSnapshot(ydoc, migratedSnapshot, SHARED_SCHEMA_DRAFT_ORIGIN);
-    clearCodeModeSharedDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
   }, [
     codeModeSharedDraftBootstrap,
     dictionary,
@@ -2165,8 +2176,13 @@ export default function DslCodeEditorPanel({
     const buildSeq = previewGraphBuildSeqRef.current + 1;
     previewGraphBuildSeqRef.current = buildSeq;
     previewGraphBuildTimerRef.current = setTimeout(() => {
+      // 미리보기는 적용과 같은 조정(저장 참조·해제 표식 승계)을 거친 결과로 만든다 — 해제 컬럼은 저장명으로 보인다.
       const nextGraph = buildPreviewGraphFromDslParsedSchema(
-        parseResult.result,
+        reconcileParsedDictionaryState(
+          parseResult.result,
+          diagramErdStructureSnapshot.currentNodes,
+          projectTable,
+        ).result,
         previewLayoutSourceEntries,
         previewEdgePresentationEntries,
       );
@@ -2186,6 +2202,8 @@ export default function DslCodeEditorPanel({
       }
     };
   }, [
+    diagramErdStructureSnapshot.currentNodes,
+    projectTable,
     dslText,
     errorCount,
     onPreviewStateChange,

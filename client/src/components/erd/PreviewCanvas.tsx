@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { projectNodesForOutput } from '@/lib/dictionary-projection';
-import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { useErdDictionary } from '@/components/erd/ErdDictionaryContext';
 import {
   applyNodeChanges,
@@ -645,8 +643,7 @@ export default function PreviewCanvas({
     });
   }, [effectiveGraph?.nodes, onPositionOverridesChange]);
 
-  /** 미리보기 노드(파싱 결과)는 저장 형태가 없어 투영값을 보내고, 사전 버전으로 서버 투영과 맞춘다 (I4) */
-  const { projectTable } = useDictionaryProjection();
+  /** 정의서 요청은 저장 형태(적용 조정을 거친 미리보기 노드)와 사전 버전만 보내고 투영은 서버가 한다 (I4) */
   const { dictionaryVersion } = useErdDictionary();
   const handleExportTableDefinition = useCallback(() => {
     if (!onExportTableDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
@@ -654,36 +651,36 @@ export default function PreviewCanvas({
     }
     void onExportTableDefinition(
       buildDiagramDefinitionExportRequest(
-        projectNodesForOutput(effectiveGraph.nodes, projectTable),
+        effectiveGraph.nodes,
         effectiveGraph.edges,
         dictionaryVersion,
       ),
     );
-  }, [dictionaryVersion, effectiveGraph, onExportTableDefinition, projectTable]);
+  }, [dictionaryVersion, effectiveGraph, onExportTableDefinition]);
   const handleExportColumnDefinition = useCallback(() => {
     if (!onExportColumnDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportColumnDefinition(
       buildDiagramDefinitionExportRequest(
-        projectNodesForOutput(effectiveGraph.nodes, projectTable),
+        effectiveGraph.nodes,
         effectiveGraph.edges,
         dictionaryVersion,
       ),
     );
-  }, [dictionaryVersion, effectiveGraph, onExportColumnDefinition, projectTable]);
+  }, [dictionaryVersion, effectiveGraph, onExportColumnDefinition]);
   const handleExportIndexDefinition = useCallback(() => {
     if (!onExportIndexDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportIndexDefinition(
       buildDiagramDefinitionExportRequest(
-        projectNodesForOutput(effectiveGraph.nodes, projectTable),
+        effectiveGraph.nodes,
         effectiveGraph.edges,
         dictionaryVersion,
       ),
     );
-  }, [dictionaryVersion, effectiveGraph, onExportIndexDefinition, projectTable]);
+  }, [dictionaryVersion, effectiveGraph, onExportIndexDefinition]);
 
   useEffect(() => {
     if (!tableFocusRequest || displayNodes.length === 0) {

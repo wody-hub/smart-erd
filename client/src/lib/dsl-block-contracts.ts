@@ -9,6 +9,8 @@ export interface ProjectionDictionary {
   words?: Word[];
   /** 폐기 용어 동결값. 투영이 폐기 참조를 동결값으로 보이게 한다(결정 ③). */
   retiredTerms?: RetiredTerm[];
+  /** 이번 세션에서 서버가 확인한 스냅샷인지. 전체 DSL 생성과 같은 투영 판정을 쓰기 위해 전달한다(기본 false). */
+  verified?: boolean;
 }
 
 /** 위치·선택 상태에 의존하지 않는 동기 읽기 결과. 호출 중 입력을 변경하지 않는다. */
