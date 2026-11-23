@@ -1881,6 +1881,8 @@
       "confirmApply": "Apply",
       "confirmDescriptionLarge": "This is a large diagram ({{count}} tables, threshold {{threshold}}). Applying may trigger a full replacement. Continue?",
       "confirmLostDictionaryState": "Applying removes {{references}} dictionary references and {{unlinkMarkers}} unlink markers.",
+      "confirmNewUnlinks": "{{count}} items will be newly unlinked from the dictionary: {{names}}.",
+      "confirmTypeChanges": "Items whose type changes: {{names}}.",
       "confirmMatchByOrder": "Items with the same name are matched from top to bottom.",
       "dictionaryFieldLockedApply": "The dictionary term controls the physical name, domain and type of {{table}}.{{column}}. Restore the original value or unlink the column on the canvas.",
       "dictionaryTableLockedApply": "The dictionary term controls the name and logical name of table {{table}}. Restore the original name or unlink the table on the canvas.",

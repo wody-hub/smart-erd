@@ -285,7 +285,54 @@ function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
   const mark = (synced: { text: string; parsed: DdlParseResult; project: Project }) => {
     prepare(synced.parsed, synced.project, synced);
   };
-  return Object.assign(apply, { toasts, manual, mark });
+  /**
+   * 적용 버튼을 눌러 확인 대화상자 설명을 읽는다 (쓰기 없음).
+   *
+   * @param parsed  적용할 파싱 결과
+   * @param project 현재 사전
+   * @param synced  기준선
+   * @returns 확인 설명
+   */
+  const confirmText = (
+    parsed: DdlParseResult,
+    project: Project,
+    synced?: { text: string; parsed: DdlParseResult; project?: Project },
+  ) => {
+    const render = prepare(parsed, project, synced) as unknown as () => {
+      handleApply: () => void;
+      confirmDescription: string;
+    };
+    render().handleApply();
+    return render().confirmDescription;
+  };
+  /**
+   * 편집기가 공유 초안 원문을 복원했다 (기준선 = 문서 생성문, 복원 원문은 확인 표시용).
+   *
+   * @param text   복원한 원문
+   * @param synced 문서 생성문·파싱·당시 사전
+   */
+  const restore = (
+    text: string,
+    synced: { text: string; parsed: DdlParseResult; project: Project },
+  ) => {
+    const renderWith = () =>
+      h.render(() =>
+        hook({
+          canEdit: true,
+          parsing: false,
+          parseResult: synced.parsed,
+          dictionaryProjection: { projectTable: synced.project },
+          parseBaselineText: (value: string) =>
+            value === synced.text ? synced.parsed : parseDsl(value, dictionaryOf(V1).dsl).result,
+        }),
+      ) as unknown as {
+        markDocumentSyncedText: (text: string) => void;
+        markRestoredText: (text: string) => void;
+      };
+    renderWith().markDocumentSyncedText(synced.text);
+    renderWith().markRestoredText(text);
+  };
+  return Object.assign(apply, { toasts, manual, mark, confirmText, restore });
 }
 
 const DSL_TEXT = 'Table 회원 {\n  등록 일시\n  비고 ::TEXT\n  번호 ::BIGINT\n  수량\n}';
@@ -1606,10 +1653,13 @@ test('리뷰 18: 오버레이와 공유 초안 복원은 같은 현재 문서 �
   assert.deepEqual([added?.type, added?.termUnlinked], ['TEXT', true]);
   // 패널: 모든 복원 경로가 현재 문서 생성문으로 기준선을 정한다
   const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
-  assert.equal(panel.match(/markRestoredDraftBaseline\(\);\n\s*syncCodeChange\(/g)?.length, 4);
+  assert.equal(
+    panel.match(/markRestoredDraftBaseline\(([\w.]+)\);\n\s*syncCodeChange\(\1\);/g)?.length,
+    4,
+  );
   assert.match(
     panel,
-    /const markRestoredDraftBaseline = useCallback\(\(\) => \{\n\s*markDocumentSyncedText\(generateFromErd\(\)\);/,
+    /const markRestoredDraftBaseline = useCallback\(\s*\(restoredText: string\) => \{\n\s*markDocumentSyncedText\(generateFromErd\(\)\);\n\s*markRestoredText\(restoredText\);/,
   );
   const runtime = readFileSync('src/pages/diagram/use-diagram-page-runtime-state.ts', 'utf8');
   assert.doesNotMatch(runtime, /sharedSchemaDraft\.baseline/);
@@ -1692,3 +1742,71 @@ test('QA r22 1: 작성자 자신의 미리보기도 사전 개명 뒤 현재 사
     /\[\s*diagramErdStructureSnapshot\.currentNodes,\s*projectTable,/,
   );
 });
+
+/** V1에서 번호 용어(21)의 도메인이 없던 판 */
+const V0: DictionaryVersion = {
+  ...V1,
+  terms: V1.terms.map((item) => (item.id === 21 ? { ...item, domainId: null } : item)),
+};
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`리뷰 19 (${path}): 다시 연 편집기의 승인이 기존 추론 컬럼을 새로 해제하면 확인창에 항목·타입 변화를 보이고 자동 반영하지 않는다`, async () => {
+    const nodes: TableNode[] = [
+      {
+        id: 't',
+        type: 'table',
+        position: { x: 0, y: 0 },
+        data: {
+          label: '회원',
+          logicalTableName: '회원',
+          columns: [{ id: 'n', name: 'no', type: 'TEXT', logicalName: '번호' }],
+        },
+      },
+    ];
+    const v0 = dictionaryOf(V0);
+    assert.equal(v0.project(nodes[0].data).columns[0].link, 'inferred');
+    // 초안(원문): 기존 `번호 ::TEXT` 유지 + 다른 테이블에 `번호` 추가
+    const draftText = 'Table 회원 {\n  번호 ::TEXT\n}\nTable 주문 {\n  번호\n}\n';
+    // 사전에서 번호에 BIGINT 도메인 지정 뒤, 다시 연 편집기(기준선 = 현재 문서 생성문)
+    const v1 = dictionaryOf(V1);
+    assert.equal(v1.project(nodes[0].data).columns[0].type, 'BIGINT');
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
+    const generated = generateDsl(projectNodesForOutput(nodes, v1.project), [], V1_LOOKUPS);
+    const synced = {
+      text: generated,
+      parsed: parseDsl(generated, v1.dsl).result,
+      project: v1.project,
+    };
+    const draft = parseDsl(draftText, v1.dsl).result;
+    const apply = applyHarness(doc, path);
+    apply.restore(draftText, synced);
+    const stored = yDocToJson(doc);
+    assert.equal(await apply(draft, v1.project), false, '자동 반영하지 않는다');
+    assert.equal(yDocToJson(doc), stored);
+    const confirm = apply.confirmText(draft, v1.project);
+    assert.match(confirm, /erd\.codeEditor\.confirmNewUnlinks \{"count":1,"names":"회원\.번호"\}/);
+    assert.match(confirm, /erd\.codeEditor\.confirmTypeChanges \{"names":"회원\.번호"\}/);
+    // 사용자가 확인하고 승인하면 쓴다
+    await apply.manual(draft, v1.project);
+    assert.equal(storedNodes(doc)[0].data.columns[0].termUnlinked, true);
+    doc.destroy();
+  });
+
+  test(`리뷰 19 (${path}): 일반 편집(새 컬럼에 타입 명시)은 새 해제로 세지 않아 자동 반영된다`, async () => {
+    const v1 = dictionaryOf(V1);
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes: MEMBER_QTY, edges: [] }), 'test');
+    const generated = generateDsl(projectNodesForOutput(MEMBER_QTY, v1.project), [], V1_LOOKUPS);
+    const synced = {
+      text: generated,
+      parsed: parseDsl(generated, v1.dsl).result,
+      project: v1.project,
+    };
+    const apply = applyHarness(doc, path);
+    assert.equal(await apply(authorDraft('번호 ::TEXT'), v1.project, synced), true);
+    const added = storedNodes(doc)[0].data.columns.find((c) => c.logicalName === '번호');
+    assert.deepEqual([added?.type, added?.termUnlinked], ['TEXT', true]);
+    doc.destroy();
+  });
+}

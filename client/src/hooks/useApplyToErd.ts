@@ -113,6 +113,13 @@ interface UseApplyToErdReturn {
    * @returns 기준선 (모르면 null)
    */
   readBaseline: () => DdlParseResult | null;
+  /**
+   * 초안 원문을 복원했음을 알린다. 복원 뒤 고치지 않은 줄이 기존 연결 항목을 새로 해제하면 확인에 보이고
+   * 자동 반영하지 않는다.
+   *
+   * @param text 복원한 원문
+   */
+  markRestoredText: (text: string) => void;
 }
 
 /** 빈 텍스트의 기준선 (빈 스키마) */
@@ -417,6 +424,8 @@ export function useApplyToErd({
    * 적용한 원문)를 파싱한 것. null이면 모른다(작성기가 사전 소유 필드를 쓰지 않는다).
    */
   const baselineRef = useRef<DdlParseResult | null>(null);
+  /** 복원한 초안 원문의 파싱 결과 (복원 세션일 때만 — 고치지 않은 복원 줄의 새 해제를 확인에 보인다) */
+  const restoredOriginRef = useRef<DdlParseResult | null>(null);
   /** 기준선 갱신 순번 (늦게 끝난 기준선 파싱이 더 최근 기준선을 덮지 않게 한다) */
   const baselineSeqRef = useRef(0);
 
@@ -439,8 +448,9 @@ export function useApplyToErd({
    */
   const markDocumentSyncedText = useCallback(
     (text: string) => {
-      // 파싱이 끝나기 전에는 기준선을 모른다(보수).
+      // 파싱이 끝나기 전에는 기준선을 모른다(보수). 문서 생성문을 넣었으니 복원 세션도 끝난다.
       const seq = setBaseline(null);
+      restoredOriginRef.current = null;
       if (!parseBaselineText) return;
       // 기준선 줄이 가리키는 문서 항목은 텍스트를 넣는 지금의 문서·사전으로 표시한다(파싱이 늦게 끝나도).
       const nodesAtSync = diagramErdApplyRuntime.getCurrentNodes();
@@ -475,6 +485,18 @@ export function useApplyToErd({
    * @returns 기준선 (모르면 null)
    */
   const readBaseline = useCallback(() => baselineRef.current, []);
+  /**
+   * 초안 원문을 복원했음을 알린다 (기준선은 문서 생성문 그대로, 원문은 확인 표시용으로만 쓴다).
+   *
+   * @param text 복원한 원문
+   */
+  const markRestoredText = useCallback(
+    (text: string) => {
+      const parsed = text.trim() && parseBaselineText ? parseBaselineText(text) : null;
+      restoredOriginRef.current = parsed && !(parsed instanceof Promise) ? parsed : null;
+    },
+    [parseBaselineText],
+  );
   /** 다이어그램별 동기화 정책 */
   const syncPolicy = useMemo(
     () => loadSyncPolicy({ teamId, projectId, diagramId }),
@@ -519,15 +541,34 @@ export function useApplyToErd({
 
     if (!confirmOpen || !parseResult) return description;
     // 실제 적용(captureBeforeState)과 같은 최신 문서로 센다 — 화면 구독 스냅샷이 늦어도 0으로 보이지 않는다(O1).
-    const { lostState } = planParsedSchemaWrite(
+    const { lostState, gainedUnlinks } = planParsedSchemaWrite(
       resolveParseResultForApply?.() ?? parseResult,
       diagramErdApplyRuntime.getCurrentNodes(),
       dictionaryProjection.projectTable,
       baselineRef.current,
+      restoredOriginRef.current,
     );
+    /** 대표 이름 (앞의 3개, 더 있으면 줄임표) @param names 이름 @returns 표시 문자열 */
+    const summarize = (names: readonly string[]) =>
+      names.slice(0, 3).join(', ') + (names.length > 3 ? ', …' : '');
     return [
       description,
       t('erd.codeEditor.confirmLostDictionaryState', { ...lostState }),
+      ...(gainedUnlinks.count > 0
+        ? [
+            t('erd.codeEditor.confirmNewUnlinks', {
+              count: gainedUnlinks.count,
+              names: summarize(gainedUnlinks.names),
+            }),
+          ]
+        : []),
+      ...(gainedUnlinks.typeChanged.length > 0
+        ? [
+            t('erd.codeEditor.confirmTypeChanges', {
+              names: summarize(gainedUnlinks.typeChanged),
+            }),
+          ]
+        : []),
       t('erd.codeEditor.confirmMatchByOrder'),
     ].join(' ');
   }, [
@@ -583,11 +624,13 @@ export function useApplyToErd({
         approved: applicableResult,
         violation,
         lostState,
+        gainedUnlinks,
       } = planParsedSchemaWrite(
         parseResult,
         beforeNodes,
         dictionaryProjection.projectTable,
         baselineRef.current,
+        restoredOriginRef.current,
       );
       if (violation || !applicableResult) {
         if (source === 'manual' && violation) {
@@ -616,6 +659,11 @@ export function useApplyToErd({
       // 사전 참조·해제 표식을 지우는 변경은 자동 반영하지 않는다: 수동 적용의 확인 대화상자가 사라질 개수를
       // 보여 준 뒤에만 쓴다(자동 반영이 먼저 지우면 확인 개수가 0으로 보인다 — QA O1, I2).
       if (source === 'auto' && lostState.references + lostState.unlinkMarkers > 0) {
+        return false;
+      }
+      // 기존 연결 항목을 새로 해제하는 변경도 자동 반영하지 않는다: 확인 대화상자가 해제될 항목과 타입 변화를
+      // 보여 준 뒤 수동 적용으로만 쓴다(O1과 같은 경로).
+      if (source === 'auto' && gainedUnlinks.count > 0) {
         return false;
       }
 
@@ -865,5 +913,6 @@ export function useApplyToErd({
     canApply,
     markDocumentSyncedText,
     readBaseline,
+    markRestoredText,
   };
 }

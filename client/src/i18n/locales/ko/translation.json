@@ -1879,6 +1879,8 @@
       "confirmApply": "적용",
       "confirmDescriptionLarge": "대형 다이어그램({{count}}개, 임계치 {{threshold}}개)입니다. 적용 시 전체 교체가 발생할 수 있습니다. 계속하시겠습니까?",
       "confirmLostDictionaryState": "사라질 사전 참조 {{references}}개, 연결 해제 표식 {{unlinkMarkers}}개.",
+      "confirmNewUnlinks": "새로 사전 연결이 해제될 항목 {{count}}개: {{names}}.",
+      "confirmTypeChanges": "타입이 바뀌는 항목: {{names}}.",
       "confirmMatchByOrder": "같은 이름의 항목은 위에서부터 대응합니다.",
       "dictionaryFieldLockedApply": "{{table}}.{{column}}의 물리명·도메인·타입은 사전 용어가 정합니다. 적용하려면 원래 값을 사용하거나 캔버스에서 연결을 해제하세요.",
       "dictionaryTableLockedApply": "{{table}} 테이블의 이름·논리명은 사전 용어가 정합니다. 적용하려면 원래 이름을 사용하거나 캔버스에서 연결을 해제하세요.",

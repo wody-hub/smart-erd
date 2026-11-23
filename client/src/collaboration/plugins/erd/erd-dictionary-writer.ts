@@ -646,6 +646,16 @@ export interface LostDictionaryState {
 /** 저장 테이블 데이터를 화면용으로 투영하는 함수 (현재 사전 스냅샷 기준) */
 export type ProjectTableFn = (data: TableNodeData) => ProjectedTableData;
 
+/** 적용으로 기존 항목에 새로 생길 연결 해제 (적용 확인에 표시하고 자동 반영하지 않는다) */
+export interface GainedUnlinkState {
+  /** 새로 연결 해제될 기존 테이블·컬럼 수 */
+  count: number;
+  /** 새로 연결 해제될 항목 이름 (테이블 또는 테이블.컬럼) */
+  names: string[];
+  /** 그중 화면 타입이 바뀌는 컬럼 이름 (테이블.컬럼) */
+  typeChanged: string[];
+}
+
 /** 파싱 결과 적용 판정 */
 export interface ParsedSchemaWritePlan {
   /** 저장 참조·해제 표식·사전 소유 값을 되살린 파싱 결과 (위반이 있어도 미리보기에 쓴다) */
@@ -656,6 +666,8 @@ export interface ParsedSchemaWritePlan {
   violation?: TermOwnedOverride;
   /** 적용 확인에 표시할 삭제·교체 영향 */
   lostState: LostDictionaryState;
+  /** 기존 항목에 새로 생길 연결 해제 (복원한 원문의 옛 명시 타입 등 — 사용자가 보지 못한 변화일 수 있다) */
+  gainedUnlinks: GainedUnlinkState;
 }
 
 /** DBMS 공통 동의어와 PostgreSQL 타입 별칭. 정밀도·길이·부호 등은 비교에서 유지한다. */
@@ -1281,13 +1293,16 @@ export function isReorderedFromBaseline(
  * @param baselineInput 기준선 파싱 결과 — 편집기가 문서와 마지막으로 맞춰졌을 때의 텍스트(문서로 생성한 텍스트 또는
  *   마지막으로 적용한 원문)를 파싱한 것. 항목별로 기준선 대비 사용자가 바꾼 필드에만 규칙 T·R2를 쓰고 나머지는
  *   저장값을 둔다(I1). null이면 기준선을 모르므로 사전 소유 필드(해제 표식)를 쓰지 않는다(빈 문서는 빈 기준선).
- * @returns 조정된 결과, 승인 결과(위반 없을 때), 첫 위반 및 사라질 저장 상태 개수
+ * @param restoredOrigin 복원한 초안 원문의 파싱 결과 (복원 세션일 때만). 복원 뒤 사용자가 고치지 않은 줄이
+ *   기존 연결 항목을 새로 해제하면(옛 원문의 명시 타입 등) 확인에 보이도록 센다. 사용자가 이번에 고친 줄은 세지 않는다
+ * @returns 조정된 결과, 승인 결과(위반 없을 때), 첫 위반, 사라질 저장 상태 개수, 새로 해제될 항목
  */
 export function planParsedSchemaWrite(
   result: DdlParseResult,
   currentNodes: readonly TableNode[],
   projectTable: ProjectTableFn,
   baselineInput: DdlParseResult | null = null,
+  restoredOrigin: DdlParseResult | null = null,
 ): ParsedSchemaWritePlan {
   const { dialect } = result;
   // 빈 문서의 기준선은 모름이 아니라 빈 스키마다(텍스트 전체가 사용자가 쓴 새 항목).
@@ -1316,8 +1331,18 @@ export function planParsedSchemaWrite(
         ]),
       )
     : null;
+  /** 복원 원문 테이블 (텍스트 키 → 테이블). 복원 세션이 아니면 null */
+  const originTables = restoredOrigin
+    ? new Map(
+        ordinalKeys(restoredOrigin.tables.map(tableTextKey)).map((key, index) => [
+          key,
+          restoredOrigin.tables[index],
+        ]),
+      )
+    : null;
   let violation: TermOwnedOverride | undefined;
   const lostState: LostDictionaryState = { references: 0, unlinkMarkers: 0 };
+  const gainedUnlinks: GainedUnlinkState = { count: 0, names: [], typeChanged: [] };
   const currentTables = currentNodes.map(({ data }) => {
     lostState.references += Number(data.tableTermId != null);
     lostState.unlinkMarkers += Number(data.tableTermUnlinked === true);
@@ -1564,6 +1589,25 @@ export function planParsedSchemaWrite(
           ]),
         )
       : undefined;
+    const originTable = originTables?.get(parsedTableKeys[tableIndex]);
+    const originColumns = originTable
+      ? new Map(
+          ordinalKeys(originTable.columns.map(columnTextKey)).map((key, index) => [
+            key,
+            originTable.columns[index],
+          ]),
+        )
+      : undefined;
+    /**
+     * 복원한 원문에서 그대로 온 줄인지 (복원 뒤 사용자가 고치지 않음).
+     *
+     * @param index 파싱 컬럼 위치
+     * @returns 복원 원문의 같은 키 줄과 사전 관련 필드가 같으면 true
+     */
+    const fromRestoredText = (index: number) => {
+      const origin = originColumns?.get(parsedColumnKeys[index]);
+      return !!origin && isUnchanged(changedFields(table.columns[index], origin));
+    };
     /** 기준선 대비 바뀐 필드 (null: 기준선 모름) */
     const columnChanges = table.columns.map((_, index) =>
       baselineTables
@@ -1670,6 +1714,33 @@ export function planParsedSchemaWrite(
           lostState.references -= Number(match.stored.domainId != null);
         }
         lostState.unlinkMarkers -= Number(match.stored.termUnlinked === true);
+        // 기존 연결 컬럼이 이번 적용으로 새로 해제되면 확인에 보인다(화면 타입이 바뀌면 함께).
+        if (
+          match.stored.termUnlinked !== true &&
+          next.termUnlinked === true &&
+          fromRestoredText(index)
+        ) {
+          const target = `${tableName}.${columnName}`;
+          gainedUnlinks.count += 1;
+          gainedUnlinks.names.push(target);
+          const after = projectTable({
+            label: '',
+            columns: [
+              {
+                id: next.name,
+                name: next.name,
+                type: next.type,
+                logicalName: columnLabel(next),
+                termId: next.termId,
+                termUnlinked: true,
+                domainId: next.domainId,
+              },
+            ],
+          }).columns[0];
+          if (typeKey(after.type, dialect) !== typeKey(match.view.type, dialect)) {
+            gainedUnlinks.typeChanged.push(target);
+          }
+        }
       } else if (dialect) {
         // 새 물리 키 (R3). 위치로 개명을 추정하지 않는다. 텍스트가 같은 논리 주석으로 사라진 연결 컬럼을
         // 가리킬 때만 사전 소유 물리명의 개명으로 보고 거절한다.
@@ -1805,6 +1876,19 @@ export function planParsedSchemaWrite(
         if (current?.data.tableTermId != null && next.tableTermId == null) {
           lostState.references += 1;
         }
+        const tableFromRestoredText =
+          !!originTable &&
+          originTable.name === table.name &&
+          (tableLogical(originTable) ?? '') === (tableLogical(table) ?? '');
+        if (
+          current &&
+          tableFromRestoredText &&
+          current.data.tableTermUnlinked !== true &&
+          next.tableTermUnlinked === true
+        ) {
+          gainedUnlinks.count += 1;
+          gainedUnlinks.names.push(tableName);
+        }
       }
     }
 
@@ -1885,6 +1969,7 @@ export function planParsedSchemaWrite(
     approved: violation ? undefined : approve(reconciled),
     violation,
     lostState,
+    gainedUnlinks,
   };
 }
 
