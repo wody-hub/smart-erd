@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import {
+  buildSharedDraftInputKey,
+  decideSharedDraftWrite,
+} from '../../src/lib/shared-draft-write-key.js';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -99,6 +103,12 @@ test('scheduled and unmount draft flushes keep local text without shared Y.Doc u
     previewPositionOverrides: {},
     confirmedBlankDraftRef: { current: false },
     writeCodeModeSharedDraftTextSnapshot,
+    decideSharedDraftWrite,
+    buildDraftInputKey: (text: string) =>
+      buildSharedDraftInputKey(text, { baselineRevision: '1', positions: {}, confirmedBlank: false }),
+    lastSharedDraftTextKeyRef: { current: null },
+    lastSharedDraftWriteKeyRef: { current: null },
+    parsedText: 'locally typed draft',
     persistDraftRecordImmediately: (record: { text: string }) => {
       localText = record.text;
     },
