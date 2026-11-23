@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import {
   buildApprovedDiffPlan,
   planParsedSchemaWrite,
@@ -68,8 +68,15 @@ interface UseApplyToErdOptions {
    * null이면 현재 파싱 결과를 쓴다.
    */
   resolveParseResultForApply?: () => DdlParseResult | null;
-  /** 수동 ERD 적용 성공 직후 실행할 후처리 (적용한 파싱 결과를 받는다) */
-  onManualApplySuccess?: (appliedParseResult: DdlParseResult) => void;
+  /** 수동 ERD 적용 성공 직후 실행할 후처리 */
+  onManualApplySuccess?: () => void;
+  /** 수동 ERD 적용의 문서 쓰기 직전 (자기 쓰기 인식용) */
+  onManualApplyStart?: () => void;
+  /**
+   * 수동 ERD 적용이 끝났을 때 (성공·실패 모두). 성공이면 실제로 적용한 파싱 결과를 받는다.
+   * 자동 반영 기준선은 이 결과를 만든 원문이어야 한다(최신 편집기 텍스트가 아니다).
+   */
+  onManualApplySettled?: (applied: boolean, appliedParseResult: DdlParseResult | null) => void;
 }
 
 /** useApplyToErd 훅 반환 타입 */
@@ -339,6 +346,8 @@ export function useApplyToErd({
   beforeExecuteManualApply,
   resolveParseResultForApply,
   onManualApplySuccess,
+  onManualApplyStart,
+  onManualApplySettled,
 }: UseApplyToErdOptions): UseApplyToErdReturn {
   const parseResult = currentParseResult;
   const { t } = useTranslation();
@@ -350,6 +359,8 @@ export function useApplyToErd({
 
   /** 교체 확인 다이얼로그 열림 상태 */
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** 마지막 수동 적용에서 실제로 적용한 파싱 결과 (끝남 알림에 전달) */
+  const lastManualAppliedRef = useRef<DdlParseResult | null>(null);
   /** 다이어그램별 동기화 정책 */
   const syncPolicy = useMemo(
     () => loadSyncPolicy({ teamId, projectId, diagramId }),
@@ -566,7 +577,8 @@ export function useApplyToErd({
           );
         }
         if (source === 'manual') {
-          onManualApplySuccess?.(parseResult);
+          lastManualAppliedRef.current = parseResult;
+          onManualApplySuccess?.();
           if (!layoutPhase.layoutRejected && !diffPhase.groupRestoreRejected) {
             toast.success(t('erd.codeEditor.success', { count: parseResult.tables.length }));
           }
@@ -606,10 +618,21 @@ export function useApplyToErd({
       return;
     }
     beforeExecuteManualApply?.();
+    lastManualAppliedRef.current = null;
+    onManualApplyStart?.();
     // 포맷 후 원문을 다시 파싱한 결과로 적용한다(포맷 전 파싱 결과로 진행하지 않는다).
-    void runApply('manual', resolveParseResultForApply?.() ?? null);
+    void runApply('manual', resolveParseResultForApply?.() ?? null).then((applied) =>
+      onManualApplySettled?.(applied, applied ? lastManualAppliedRef.current : null),
+    );
     setConfirmOpen(false);
-  }, [beforeExecuteManualApply, parseResult, resolveParseResultForApply, runApply]);
+  }, [
+    beforeExecuteManualApply,
+    onManualApplySettled,
+    onManualApplyStart,
+    parseResult,
+    resolveParseResultForApply,
+    runApply,
+  ]);
 
   /**
    * 파싱 결과를 코드 자동 동기화 경로에서 ERD에 반영한다.

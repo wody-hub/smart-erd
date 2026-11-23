@@ -34,6 +34,7 @@ import QuickDomainDialog from './QuickDomainDialog';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
 import type { DdlParseResult } from '@/lib/ddl-parser';
 import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
+import { resolveAppliedSourceText } from '@/lib/code-sync-applied-source';
 import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
@@ -311,10 +312,13 @@ export default function DslCodeEditorPanel({
   const lastSharedDraftTextKeyRef = useRef<string | null>(null);
   /** 마지막으로 승격을 판정한 레거시 원문 키 — 사전 등록만으로 같은 원문을 다시 승격하지 않는다(C2) */
   const lastLegacyPromotionKeyRef = useRef<string | null>(null);
+  /** 수동 적용 직전 포맷·재파싱한 결과와 그 원문 (기준선은 적용한 결과의 원문) */
+  const resolvedForApplyRef = useRef<{ result: DdlParseResult; text: string } | null>(null);
   /** 동기화 훅의 수동 적용 알림 (훅이 아래에서 만들어지므로 ref로 잇는다) */
-  const markManualAppliedRef = useRef<((text: string, schemaHash: string | null) => void) | null>(
-    null,
-  );
+  const manualApplySyncRef = useRef<Pick<
+    ReturnType<typeof useBidirectionalCodeSync>,
+    'beginManualApply' | 'endManualApply'
+  > | null>(null);
   const draftHydrationSourceRef = useRef<
     'shared' | 'shared-structure' | 'local' | 'generated' | null
   >(null);
@@ -448,6 +452,12 @@ export default function DslCodeEditorPanel({
     dictionary,
   });
   dslTextValueRef.current = dslText;
+  /** 현재 파싱 결과와 그 원문 (수동 적용 기준선을 "적용한 결과의 원문"으로 정하는 데 쓴다) */
+  const parsedSourceRef = useRef<{ result: DdlParseResult | null; text: string | null }>({
+    result: null,
+    text: null,
+  });
+  parsedSourceRef.current = { result: parseResult?.result ?? null, text: parsedText };
   const handleScopedDslChange = useCallback(
     (value: string | undefined) => {
       dslTextScopeKeyRef.current = editorScopeKey;
@@ -675,8 +685,25 @@ export default function DslCodeEditorPanel({
       const formatted = getFormattedDslTextForApply();
       if (!formatted) return null;
       const reparsed = parseDsl(formatted, dictionary).result;
-      return reparsed.errors.length > 0 ? null : reparsed;
+      if (reparsed.errors.length > 0) return null;
+      resolvedForApplyRef.current = { result: reparsed, text: formatted };
+      return reparsed;
     },
+    // 수동 적용(승인)의 문서 쓰기는 자기 쓰기다: 원격 변경 대기를 만들지 않고, 기준선은 적용한 결과의 원문.
+    onManualApplyStart: useCallback(() => manualApplySyncRef.current?.beginManualApply(), []),
+    onManualApplySettled: useCallback(
+      (applied: boolean, appliedParseResult: DdlParseResult | null) =>
+        manualApplySyncRef.current?.endManualApply(
+          applied,
+          resolveAppliedSourceText(appliedParseResult, [
+            [resolvedForApplyRef.current?.result, resolvedForApplyRef.current?.text],
+            [parsedSourceRef.current.result, parsedSourceRef.current.text],
+          ]),
+          appliedParseResult ? buildParsedSchemaHash(appliedParseResult) : null,
+          diagramErdStructureSnapshot.readCurrentRevisionHash(),
+        ),
+      [diagramErdStructureSnapshot],
+    ),
     beforeManualApply: useCallback(() => {
       if (!persistDraft) {
         return true;
@@ -713,62 +740,54 @@ export default function DslCodeEditorPanel({
         handleScopedDslChange(formattedDsl);
       }
     }, [dslText, getFormattedDslTextForApply, handleScopedDslChange]),
-    onManualApplySuccess: useCallback(
-      (appliedParseResult: DdlParseResult) => {
-        // 수동 승인으로 적용한 텍스트·해시를 자동 반영 기준으로 삼는다(되돌리는 입력도 자동 반영, 리뷰 7).
-        markManualAppliedRef.current?.(
-          readCurrentDslText(),
-          buildParsedSchemaHash(appliedParseResult),
-        );
-        const previewPositionChanges = previewGraph
-          ? diagramPreviewPositionActions.syncPreviewPositionOverridesToPersisted(
-              previewGraph.nodes,
-              previewPositionOverrides,
-              diagramErdStructureSnapshot.readCurrentStructure().nodes,
-            )
-          : null;
+    onManualApplySuccess: useCallback(() => {
+      const previewPositionChanges = previewGraph
+        ? diagramPreviewPositionActions.syncPreviewPositionOverridesToPersisted(
+            previewGraph.nodes,
+            previewPositionOverrides,
+            diagramErdStructureSnapshot.readCurrentStructure().nodes,
+          )
+        : null;
 
-        const remainingPreviewPositions =
-          previewPositionChanges?.remainingPositionOverrides ?? previewPositionOverrides;
-        if (previewPositionChanges && previewPositionChanges.syncedPreviewNodeIds.length > 0) {
-          onPreviewPositionOverridesChange?.(remainingPreviewPositions);
-        }
+      const remainingPreviewPositions =
+        previewPositionChanges?.remainingPositionOverrides ?? previewPositionOverrides;
+      if (previewPositionChanges && previewPositionChanges.syncedPreviewNodeIds.length > 0) {
+        onPreviewPositionOverridesChange?.(remainingPreviewPositions);
+      }
 
-        setRequiresApplyBeforeFinalize(false);
-        setRequiresPublishedSave(true);
+      setRequiresApplyBeforeFinalize(false);
+      setRequiresPublishedSave(true);
 
-        if (!persistDraft || !draftHydrated) {
-          return;
-        }
+      if (!persistDraft || !draftHydrated) {
+        return;
+      }
 
-        const nextBaselineRevision = buildCurrentPersistedRevisionHash();
-        draftBaselineRevisionRef.current = nextBaselineRevision;
-        reconcileSharedDraftAfterPersistedApply(nextBaselineRevision, parsedSchemaHash);
-        persistDraftRecordImmediately({
-          text: dslText,
-          baselineRevision: nextBaselineRevision,
-          previewPositions: remainingPreviewPositions,
-          isIntentionalBlank: dslText.trim().length === 0,
-          isConfirmedBlank: dslText.trim().length === 0 && confirmedBlankDraftRef.current,
-        });
-      },
-      [
-        buildCurrentPersistedRevisionHash,
-        diagramErdStructureSnapshot,
-        diagramPreviewPositionActions,
-        draftHydrated,
-        dslText,
-        onPreviewPositionOverridesChange,
-        parsedSchemaHash,
-        previewGraph,
-        persistDraft,
-        persistDraftRecordImmediately,
-        previewPositionOverrides,
-        reconcileSharedDraftAfterPersistedApply,
-        setRequiresApplyBeforeFinalize,
-        setRequiresPublishedSave,
-      ],
-    ),
+      const nextBaselineRevision = buildCurrentPersistedRevisionHash();
+      draftBaselineRevisionRef.current = nextBaselineRevision;
+      reconcileSharedDraftAfterPersistedApply(nextBaselineRevision, parsedSchemaHash);
+      persistDraftRecordImmediately({
+        text: dslText,
+        baselineRevision: nextBaselineRevision,
+        previewPositions: remainingPreviewPositions,
+        isIntentionalBlank: dslText.trim().length === 0,
+        isConfirmedBlank: dslText.trim().length === 0 && confirmedBlankDraftRef.current,
+      });
+    }, [
+      buildCurrentPersistedRevisionHash,
+      diagramErdStructureSnapshot,
+      diagramPreviewPositionActions,
+      draftHydrated,
+      dslText,
+      onPreviewPositionOverridesChange,
+      parsedSchemaHash,
+      previewGraph,
+      persistDraft,
+      persistDraftRecordImmediately,
+      previewPositionOverrides,
+      reconcileSharedDraftAfterPersistedApply,
+      setRequiresApplyBeforeFinalize,
+      setRequiresPublishedSave,
+    ]),
   });
 
   // ERD→Code 동기화 시 커서/스크롤 보존 가드
@@ -1012,7 +1031,8 @@ export default function DslCodeEditorPanel({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
-    markManualApplied,
+    beginManualApply,
+    endManualApply,
     syncStatus,
     draftState,
   } = useBidirectionalCodeSync({
@@ -1032,7 +1052,7 @@ export default function DslCodeEditorPanel({
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
   });
-  markManualAppliedRef.current = markManualApplied;
+  manualApplySyncRef.current = { beginManualApply, endManualApply };
 
   const isPersistedDraftStale = codeModeDraftPersistStatus === 'stale';
 

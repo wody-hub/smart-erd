@@ -18,6 +18,8 @@ interface UseDdlParseReturn {
   ddlText: string;
   /** 파싱 결과 */
   parseResult: DdlParseResult | null;
+  /** 현재 파싱 결과를 만든 원문 (자동 반영 기준선용) */
+  parsedText: string | null;
   /** 파싱 중 여부 */
   parsing: boolean;
   /** DDL 텍스트 변경 핸들러 (Monaco Editor onChange 호환) */
@@ -57,6 +59,8 @@ export function useDdlParse({ persistDbms = false }: UseDdlParseOptions = {}): U
   const [ddlText, setDdlText] = useState('');
   /** 파싱 결과 */
   const [parseResult, setParseResult] = useState<DdlParseResult | null>(null);
+  /** 현재 파싱 결과를 만든 원문 */
+  const [parsedText, setParsedText] = useState<string | null>(null);
   /** 파싱 중 여부 */
   const [parsing, setParsing] = useState(false);
 
@@ -105,6 +109,7 @@ export function useDdlParse({ persistDbms = false }: UseDdlParseOptions = {}): U
 
     if (!text.trim()) {
       setParseResult(EMPTY_PARSE_RESULT);
+      setParsedText(text);
       setParsing(false);
       return;
     }
@@ -119,6 +124,7 @@ export function useDdlParse({ persistDbms = false }: UseDdlParseOptions = {}): U
           return;
         }
         setParseResult(result);
+        setParsedText(text);
       } catch (err) {
         if (!isCurrentRequest()) {
           return;
@@ -131,6 +137,7 @@ export function useDdlParse({ persistDbms = false }: UseDdlParseOptions = {}): U
           errors: [msg],
           tableRanges: [],
         });
+        setParsedText(text);
       } finally {
         if (isCurrentRequest()) {
           setParsing(false);
@@ -191,6 +198,7 @@ export function useDdlParse({ persistDbms = false }: UseDdlParseOptions = {}): U
     parseSeqRef.current += 1;
     setDdlText('');
     setParseResult(null);
+    setParsedText(null);
     setParsing(false);
     lastQueuedParseKeyRef.current = null;
     if (debounceTimerRef.current) {
@@ -203,6 +211,7 @@ export function useDdlParse({ persistDbms = false }: UseDdlParseOptions = {}): U
     dbms,
     ddlText,
     parseResult,
+    parsedText,
     parsing,
     handleDdlChange,
     handleDbmsChange,
