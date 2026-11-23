@@ -211,6 +211,8 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
     handleHeaderHandleLayoutChange,
     handleUnlinkColumn,
     handleUnlinkTable,
+    handlePinColumn,
+    handlePinTable,
     tableLock,
   } = useTableNodeInteractions({
     nodeId: id,
@@ -264,6 +266,8 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
         lockInfo={lockInfo}
         linkLocked={tableLock.label}
         retired={view.tableRetired}
+        inferred={view.tableLink === 'inferred'}
+        onPin={isDictionaryReady ? handlePinTable : undefined}
         onUnlink={handleUnlinkTable}
         onLogicalNameChange={handleTableLogicalNameChange}
         onSelectTerm={handleTableSelectTerm}
@@ -305,6 +309,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
           onDomainChange={handleDomainChange}
           onUnlinkColumn={handleUnlinkColumn}
           dictionaryReady={isDictionaryReady}
+          onPinColumn={handlePinColumn}
           variant={isIe ? 'ie' : 'classic'}
         />
       ) : (

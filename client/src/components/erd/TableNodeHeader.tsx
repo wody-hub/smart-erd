@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { ArrowLeftRight, FileCode2, Palette, Unlink } from 'lucide-react';
+import { ArrowLeftRight, FileCode2, Palette, Pin, Unlink } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { useInlineEdit } from '@/hooks/useInlineEdit';
 import { KEYS } from '@/constants/keybindings';
@@ -10,7 +10,7 @@ import type { TermSelectResult } from './ColumnAutocomplete';
 import { cn } from '@/lib/utils';
 import { useErdCardVariant } from '@/hooks/useErdCardVariant';
 import ColumnAutocomplete from './ColumnAutocomplete';
-import RetiredTermBadge from './RetiredTermBadge';
+import DictionaryLinkBadge from './DictionaryLinkBadge';
 import TableColorPicker from './TableColorPicker';
 
 /** TableNodeHeader 컴포넌트 props */
@@ -35,6 +35,10 @@ export interface TableNodeHeaderProps {
   linkLocked?: boolean;
   /** 폐기(삭제)된 사전 용어의 동결값을 쓰는지 */
   retired?: boolean;
+  /** 논리명으로 읽기 시 자동 연결됐는지 */
+  inferred?: boolean;
+  /** 테이블 자동 연결을 문서에 고정하는 핸들러 (편집 불가 화면은 생략) */
+  onPin?: () => 'applied' | 'rejected' | void;
   /** 테이블 용어 연결 해제 핸들러 (미리보기 등 편집 불가 화면은 생략) */
   onUnlink?: () => 'applied' | 'rejected' | void;
   /** 테이블 논리명 변경 핸들러 */
@@ -74,6 +78,8 @@ export default function TableNodeHeader({
   lockInfo,
   linkLocked = false,
   retired = false,
+  inferred = false,
+  onPin,
   onUnlink,
   onLogicalNameChange,
   onSelectTerm,
@@ -219,10 +225,21 @@ export default function TableNodeHeader({
                   }
                 >
                   {logicalTableName}
-                  {retired && (
+                  {(retired || inferred) && (
                     <span className="ml-1 align-middle">
-                      <RetiredTermBadge />
+                      <DictionaryLinkBadge kind={retired ? 'retired' : 'inferred'} />
                     </span>
+                  )}
+                  {inferred && isEditing && onPin && (
+                    <button
+                      className="nodrag ml-1 inline-flex h-4 w-4 items-center justify-center rounded-sm align-middle hover:bg-foreground/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      style={{ touchAction: 'manipulation' }}
+                      onClick={onPin}
+                      title={t('erd.tableNode.title.pinTerm')}
+                      aria-label={t('erd.tableNode.aria.pinTableTerm')}
+                    >
+                      <Pin className="h-3 w-3" />
+                    </button>
                   )}
                   {linkLocked && isEditing && onUnlink && (
                     <button

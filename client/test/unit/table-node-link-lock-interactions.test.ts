@@ -225,3 +225,32 @@ test('C(P1-2): 테이블 논리명 일반 입력도 tableTermId를 쓰지 않는
   assert.equal('tableTermUnlinked' in tableWrites[0], false);
   assert.equal(tableWrites[0].logicalTableName, '등록 일시');
 });
+
+test('P6: 읽기 시 자동 연결 컬럼의 "연결 고정"은 termId를 쓰는 사용자 쓰기 1회이고 저장 이름은 그대로다', () => {
+  const { hook, columnWrites } = renderInteractions({
+    ...STORED,
+    columns: [{ id: 'c3', name: 'my_reg', type: 'DATE', logicalName: '등록 일시' }],
+  });
+  assert.equal(hook.handlePinColumn('c3'), 'applied');
+  assert.equal(columnWrites.length, 1);
+  assert.equal(columnWrites[0].colId, 'c3');
+  assert.deepEqual(Object.keys(columnWrites[0].updates).sort(), ['termId', 'termUnlinked']);
+  assert.equal(columnWrites[0].updates.termId, 20);
+  assert.equal(columnWrites[0].updates.termUnlinked, undefined);
+  assert.equal(hook.handlePinColumn('c3-missing'), 'rejected');
+});
+
+test('P6: 명시 연결·비연결 컬럼은 고정할 것이 없다, 테이블 자동 연결은 고정할 수 있다', () => {
+  const { hook, columnWrites, tableWrites } = renderInteractions({
+    ...STORED,
+    tableTermId: undefined,
+  });
+  assert.equal(hook.handlePinColumn('c1'), 'rejected', '이미 명시 연결');
+  assert.equal(hook.handlePinColumn('c2'), 'rejected', '해제된 컬럼');
+  assert.deepEqual(columnWrites, []);
+  assert.equal(hook.handlePinTable(), 'applied');
+  assert.equal(tableWrites.length, 1);
+  assert.deepEqual(Object.keys(tableWrites[0]).sort(), ['tableTermId', 'tableTermUnlinked']);
+  assert.equal(tableWrites[0].tableTermId, 20);
+  assert.equal(tableWrites[0].tableTermUnlinked, undefined);
+});

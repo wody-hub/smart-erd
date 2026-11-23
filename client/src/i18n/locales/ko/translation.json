@@ -2043,7 +2043,9 @@
         "unlinkTerm": "용어 연결 해제 (지금 값을 유지한 채 직접 편집)",
         "linkedField": "사전 용어가 정한 값입니다. 고치려면 연결을 해제하세요.",
         "domainOwnsType": "도메인이 정한 타입입니다. 고치려면 도메인을 바꾸거나 해제하세요.",
-        "retiredTerm": "삭제된 사전 용어입니다. 삭제 직전 값을 보여 줍니다. 용어를 복원하거나 연결을 해제해 편집하세요."
+        "retiredTerm": "삭제된 사전 용어입니다. 삭제 직전 값을 보여 줍니다. 용어를 복원하거나 연결을 해제해 편집하세요.",
+        "inferredTerm": "논리명이 사전 용어와 같아 화면에서만 연결했습니다. 문서에 저장하려면 연결을 고정하세요.",
+        "pinTerm": "연결 고정 (이 용어 연결을 문서에 저장)"
       },
       "aria": {
         "tableName": "테이블 이름",
@@ -2067,9 +2069,13 @@
         "expandHiddenColumns": "숨겨진 비연결 컬럼 {{count}}개 펼치기",
         "unlinkTerm": "{{name}} 용어 연결 해제",
         "unlinkTableTerm": "테이블 용어 연결 해제",
-        "retiredTerm": "삭제된 사전 용어에 연결됨"
+        "retiredTerm": "삭제된 사전 용어에 연결됨",
+        "inferredTerm": "논리명으로 자동 연결됨",
+        "pinTerm": "{{name}} 용어 연결 고정",
+        "pinTableTerm": "테이블 용어 연결 고정"
       },
-      "retiredBadge": "폐기"
+      "retiredBadge": "폐기",
+      "inferredBadge": "자동"
     },
     "colorPicker": {
       "title": "색상 선택",

@@ -31,7 +31,7 @@ for (const language of ['ko', 'en']) {
             targetHandlePlacements: [],
             sourceHandlePlacements: [],
             warning: { status: null },
-            retired,
+            linkBadge: retired ? 'retired' : undefined,
           }),
         ),
       );
@@ -43,3 +43,27 @@ for (const language of ['ko', 'en']) {
     assert.ok(!render(false).includes(`>${label}<`));
   });
 }
+
+test('P6: 자동 연결 컬럼은 자동 연결 배지를 보인다', async () => {
+  const i18n = createInstance();
+  const translation = JSON.parse(readFileSync('src/i18n/locales/ko/translation.json', 'utf8'));
+  await i18n.init({ showSupportNotice: false, lng: 'ko', resources: { ko: { translation } } });
+  const html = renderToStaticMarkup(
+    createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(StaticColumnRow, {
+        col: { id: 'c', name: 'reg_dt', type: 'TIMESTAMP', logicalName: '등록 일시' },
+        nodeId: 't',
+        showTargetHandles: false,
+        showSourceHandles: false,
+        targetHandlePlacements: [],
+        sourceHandlePlacements: [],
+        warning: { status: null },
+        linkBadge: 'inferred',
+      }),
+    ),
+  );
+  assert.ok(html.includes(`>${i18n.t('erd.tableNode.inferredBadge')}<`));
+  assert.ok(html.includes(`title="${i18n.t('erd.tableNode.title.inferredTerm')}"`));
+});

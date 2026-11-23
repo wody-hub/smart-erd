@@ -1,4 +1,5 @@
 import { CSS } from '@dnd-kit/utilities';
+import type { DictionaryLinkBadgeKind } from './DictionaryLinkBadge';
 import { DndContext, closestCenter, type DragEndEvent, type SensorDescriptor } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { GripVertical } from 'lucide-react';
@@ -107,8 +108,22 @@ interface TableNodeEditableRowsProps {
   onUnlinkColumn: (colId: string) => 'applied' | 'rejected' | void;
   /** 사전 스냅샷 준비 여부 (준비 전에는 연결 해제 버튼을 숨긴다) */
   dictionaryReady: boolean;
+  /** 컬럼 연결 고정 핸들러 */
+  onPinColumn: (colId: string) => 'applied' | 'rejected' | void;
   /** ERD 카드 변형 (`ie`이면 PK 블록을 구분해 표시) */
   variant?: ErdCardVariant;
+}
+
+/**
+ * 화면용 컬럼의 사전 연결 배지 종류를 고른다.
+ *
+ * @param column 화면 컬럼 (투영값이면 link를 가진다)
+ * @returns 배지 종류 (없으면 undefined)
+ */
+function linkBadgeOf(column: ReadableColumn): DictionaryLinkBadgeKind | undefined {
+  if (!('link' in column)) return undefined;
+  if (column.link === 'retired') return 'retired';
+  return column.link === 'inferred' ? 'inferred' : undefined;
 }
 
 export function TableNodeEditableRows({
@@ -133,6 +148,7 @@ export function TableNodeEditableRows({
   onDomainChange,
   onUnlinkColumn,
   dictionaryReady,
+  onPinColumn,
   variant = 'classic',
 }: TableNodeEditableRowsProps) {
   const emphasizePk = variant === 'ie';
@@ -180,6 +196,7 @@ export function TableNodeEditableRows({
                   onDomainChange={onDomainChange}
                   onUnlink={onUnlinkColumn}
                   dictionaryReady={dictionaryReady}
+                  onPin={onPinColumn}
                 />
               </SortableColumnRow>
             );
@@ -243,7 +260,7 @@ export function TableNodeStaticRows({
           <StaticColumnRow
             key={column.id}
             col={column}
-            retired={'retired' in column && column.retired === true}
+            linkBadge={linkBadgeOf(column)}
             nodeId={nodeId}
             showTargetHandles={handleState.target}
             showSourceHandles={handleState.source}

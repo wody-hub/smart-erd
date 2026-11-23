@@ -1,5 +1,5 @@
 import { Handle } from '@xyflow/react';
-import { X, AlertTriangle, Unlink } from 'lucide-react';
+import { X, AlertTriangle, Pin, Unlink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LogicalNameResolution } from '@/lib/logical-name-resolution';
 import type { Column, ProjectedColumn, TableHandleLayout } from '@/types/erd';
@@ -15,7 +15,7 @@ import { buildColumnHandleId, buildLegacyColumnHandleId } from '@/lib/handle-id'
 import { getColumnFieldLock } from '@/lib/dictionary-link-lock';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import ColumnAutocomplete from './ColumnAutocomplete';
-import RetiredTermBadge from './RetiredTermBadge';
+import DictionaryLinkBadge from './DictionaryLinkBadge';
 import DomainSelectPopover from './DomainSelectPopover';
 import { getColumnHandlePlacements } from './columnHandleLayout';
 import { getColumnHandleRenderState } from './tableNodeHandleSignature';
@@ -70,6 +70,8 @@ export interface EditableColumnRowProps {
   onUnlink: (colId: string) => 'applied' | 'rejected' | void;
   /** 사전 스냅샷 준비 여부 (준비 전에는 저장된 명시 참조로 잠그고 연결 해제를 숨긴다) */
   dictionaryReady: boolean;
+  /** 읽기 시 자동 연결을 문서에 고정하는 핸들러 */
+  onPin: (colId: string) => 'applied' | 'rejected' | void;
 }
 
 /**
@@ -105,6 +107,7 @@ export default function EditableColumnRow({
   onDomainChange,
   onUnlink,
   dictionaryReady,
+  onPin,
 }: EditableColumnRowProps) {
   const { t } = useTranslation();
   /** 사전 소유 필드 잠금 (화면용 투영 연결 상태 기준) */
@@ -246,7 +249,20 @@ export default function EditableColumnRow({
           )}
         </div>
 
-        {col.retired && <RetiredTermBadge />}
+        {(col.link === 'retired' || col.link === 'inferred') && (
+          <DictionaryLinkBadge kind={col.link} />
+        )}
+
+        {canEdit && dictionaryReady && col.link === 'inferred' && (
+          <button
+            className="nodrag shrink-0 text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={() => onPin(col.id)}
+            title={t('erd.tableNode.title.pinTerm')}
+            aria-label={t('erd.tableNode.aria.pinTerm', { name: col.name })}
+          >
+            <Pin className="h-3 w-3" />
+          </button>
+        )}
 
         {canEdit && lock.canUnlink && (
           <button

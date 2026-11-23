@@ -127,6 +127,31 @@ export function buildColumnUnlinkUpdates(
 }
 
 /**
+ * "연결 고정" 저장 갱신을 만든다 (결정 ⑤). 읽기 시 자동 연결된 용어 ID를 문서에 기록하고 해제 표식을 지운다.
+ * 자동 연결이 아니면 고정할 것이 없다.
+ *
+ * @param column 화면용 컬럼 (사전 투영값)
+ * @returns 저장 갱신 또는 null
+ */
+export function buildColumnPinUpdates(column: ProjectedColumn): Partial<Column> | null {
+  if (column.link !== 'inferred' || column.termId == null) return null;
+  return { termId: column.termId, termUnlinked: undefined };
+}
+
+/**
+ * 테이블 "연결 고정" 저장 갱신을 만든다.
+ *
+ * @param table 화면용 테이블 (사전 투영값)
+ * @returns 저장 갱신 또는 null
+ */
+export function buildTablePinUpdates(
+  table: ProjectedTableData,
+): Partial<Pick<TableNodeData, 'tableTermId' | 'tableTermUnlinked'>> | null {
+  if (table.tableLink !== 'inferred' || table.tableTermId == null) return null;
+  return { tableTermId: table.tableTermId, tableTermUnlinked: undefined };
+}
+
+/**
  * 테이블 "연결 해제" 저장 갱신을 만든다 (보이는 값 고정 + 해제 표식).
  * 적용기는 해제 갱신의 물리명을 충돌 처리(`_1`) 없이 그대로 쓴다(보이던 이름 유지).
  *

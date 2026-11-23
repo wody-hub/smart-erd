@@ -2045,7 +2045,9 @@
         "unlinkTerm": "Unlink term (keeps the current values so you can edit them)",
         "linkedField": "Set by the dictionary term. Unlink to edit.",
         "domainOwnsType": "Set by the domain. Change or clear the domain to edit.",
-        "retiredTerm": "This dictionary term was deleted. The values it had when deleted are shown. Restore the term or unlink to edit."
+        "retiredTerm": "This dictionary term was deleted. The values it had when deleted are shown. Restore the term or unlink to edit.",
+        "inferredTerm": "Linked on screen because the logical name matches a dictionary term. Pin the link to save it in the document.",
+        "pinTerm": "Pin link (save this term link in the document)"
       },
       "aria": {
         "tableName": "Table name",
@@ -2069,9 +2071,13 @@
         "expandHiddenColumns": "Expand {{count}} hidden unconnected columns",
         "unlinkTerm": "Unlink {{name}} from its dictionary term",
         "unlinkTableTerm": "Unlink the table from its dictionary term",
-        "retiredTerm": "Linked to a deleted dictionary term"
+        "retiredTerm": "Linked to a deleted dictionary term",
+        "inferredTerm": "Linked automatically by logical name",
+        "pinTerm": "Pin the term link of {{name}}",
+        "pinTableTerm": "Pin the table term link"
       },
-      "retiredBadge": "Retired"
+      "retiredBadge": "Retired",
+      "inferredBadge": "Auto"
     },
     "colorPicker": {
       "title": "Color picker",

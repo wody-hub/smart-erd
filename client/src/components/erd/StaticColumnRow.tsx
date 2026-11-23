@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Handle } from '@xyflow/react';
 import { AlertTriangle } from 'lucide-react';
 import type { ReadableColumn } from '@/types/erd';
-import RetiredTermBadge from './RetiredTermBadge';
+import DictionaryLinkBadge, { type DictionaryLinkBadgeKind } from './DictionaryLinkBadge';
 import type { ColumnWarning } from '@/hooks/useColumnValidation';
 import { cn } from '@/lib/utils';
 import { buildColumnHandleId, buildLegacyColumnHandleId } from '@/lib/handle-id';
@@ -56,8 +56,8 @@ interface StaticColumnRowProps {
   emphasizePk?: boolean;
   /** `ie` 변형에서 PK 블록 바로 아래 첫 행인지 여부 (구분선 강조) */
   afterPkBlock?: boolean;
-  /** 폐기(삭제)된 사전 용어의 동결값을 쓰는지 */
-  retired?: boolean;
+  /** 사전 연결 상태 배지 (폐기 동결값 / 읽기 시 자동 연결) */
+  linkBadge?: DictionaryLinkBadgeKind;
 }
 
 /**
@@ -93,7 +93,7 @@ function StaticColumnRow({
   compactMode = 'off',
   emphasizePk = false,
   afterPkBlock = false,
-  retired = false,
+  linkBadge,
 }: StaticColumnRowProps) {
   /** 행 루트 공통 class (중복 논리명 경고 + `ie` PK 블록 구분) */
   const rowClassName = cn(
@@ -247,7 +247,7 @@ function StaticColumnRow({
         >
           {col.logicalName || ''}
         </span>
-        {retired && <RetiredTermBadge />}
+        {linkBadge && <DictionaryLinkBadge kind={linkBadge} />}
 
         {warning.status && validationWarningText && (
           <span

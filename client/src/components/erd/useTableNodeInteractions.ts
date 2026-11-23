@@ -13,7 +13,9 @@ import type { LogicalNameResolution } from '@/lib/logical-name-resolution';
 import type { Domain } from '@/types/dictionary';
 import type { Column, ProjectedTableData, TableNode as TableNodeType } from '@/types/erd';
 import {
+  buildColumnPinUpdates,
   buildColumnUnlinkUpdates,
+  buildTablePinUpdates,
   buildTableUnlinkUpdates,
   getColumnFieldLock,
   getTableFieldLock,
@@ -129,6 +131,19 @@ export function useTableNodeInteractions({
       return 'rejected' as const;
     }
     return applyColumnUpdates(colId, buildColumnUnlinkUpdates(viewColumn, findDomainById));
+  };
+
+  /** 컬럼 연결 고정 (읽기 시 자동 연결을 문서에 기록, 사용자 쓰기 1회). @param colId 컬럼 ID */
+  const handlePinColumn = (colId: string) => {
+    const viewColumn = view.columns.find((column) => column.id === colId);
+    const updates = viewColumn && dictionaryReady ? buildColumnPinUpdates(viewColumn) : null;
+    return updates ? applyColumnUpdates(colId, updates) : ('rejected' as const);
+  };
+
+  /** 테이블 연결 고정 (읽기 시 자동 연결을 문서에 기록, 사용자 쓰기 1회) */
+  const handlePinTable = () => {
+    const updates = dictionaryReady ? buildTablePinUpdates(view) : null;
+    return updates ? applyTableMetaUpdates(updates) : ('rejected' as const);
   };
 
   /** 테이블 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회) */
@@ -333,6 +348,8 @@ export function useTableNodeInteractions({
     handleHeaderHandleLayoutChange,
     handleUnlinkColumn,
     handleUnlinkTable,
+    handlePinColumn,
+    handlePinTable,
     tableLock,
   };
 }
