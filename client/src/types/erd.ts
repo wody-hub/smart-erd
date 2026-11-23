@@ -1,7 +1,17 @@
 import type { Edge, Node } from '@xyflow/react';
 
 /**
- * ERD 테이블의 개별 컬럼 정보.
+ * 투영(화면용) 값 브랜드. 타입 전용이며 런타임 값은 없다.
+ * 저장 타입은 이 키를 `never`로, 투영 타입은 `true`로 가져서 투영값을 저장 쓰기 API에 넘기면 컴파일 오류가 난다.
+ */
+declare const projectedBrand: unique symbol;
+
+/** 투영값 브랜드 키 타입 */
+export type ProjectedBrand = typeof projectedBrand;
+
+/**
+ * ERD 테이블의 개별 컬럼 정보 (문서 저장값, `StoredColumn`).
+ * 연결 컬럼의 name·type·logicalName·domainId는 마지막 사용자 쓰기 값이며 화면값은 읽기 시점 투영으로 정해진다.
  */
 export interface Column {
   /** 컬럼 고유 식별자 (Handle ID 구성에 사용: `{nodeId}-{colId}-{source|target}-{left|right}`) */
@@ -29,7 +39,15 @@ export interface Column {
    * termId가 있으면 무시된다(명시 연결이 우선).
    */
   termUnlinked?: boolean;
+  /** 저장값 표식: 투영값은 이 타입에 대입할 수 없다 */
+  readonly [projectedBrand]?: never;
 }
+
+/** 문서(Y.Doc)에 저장되는 컬럼. 쓰기 API는 이 타입만 받는다. */
+export type StoredColumn = Column;
+
+/** 읽기 전용 소비자(렌더·검증)가 받는 컬럼. 저장값과 투영값 모두 대입할 수 있다. */
+export type ReadableColumn = Omit<Column, ProjectedBrand>;
 
 /** 사전 연결 해석 결과 (읽기 시점 투영) */
 export type DictionaryLinkKind = 'explicit' | 'inferred' | 'retired' | 'none';
@@ -38,7 +56,9 @@ export type DictionaryLinkKind = 'explicit' | 'inferred' | 'retired' | 'none';
  * 읽기 시점 투영을 거친 화면용 컬럼. 사전 파생값(name·type·logicalName·termId·domainId)이 채워져 있다.
  * 문서(Y.Doc)에 쓰면 안 된다.
  */
-export interface ProjectedColumn extends Column {
+export interface ProjectedColumn extends Omit<Column, ProjectedBrand> {
+  /** 투영값 표식 (저장 쓰기 API에 넘길 수 없다) */
+  readonly [projectedBrand]: true;
   /** 연결 해석 결과 */
   link: DictionaryLinkKind;
   /** 폐기(소프트 삭제)된 용어의 동결값을 쓰는지 */
@@ -89,12 +109,28 @@ export interface TableNodeData extends Record<string, unknown> {
   handleLayout?: TableHandleLayout;
   /** 테이블 컬럼 목록 */
   columns: Column[];
+  /** 저장값 표식: 투영값은 이 타입에 대입할 수 없다 */
+  readonly [projectedBrand]?: never;
 }
 
 /**
  * 읽기 시점 투영을 거친 화면용 테이블 데이터. 문서(Y.Doc)에 쓰면 안 된다.
  */
-export interface ProjectedTableData extends TableNodeData {
+export interface ProjectedTableData {
+  /** 투영값 표식 (저장 쓰기 API에 넘길 수 없다) */
+  readonly [projectedBrand]: true;
+  /** 테이블 물리명 (연결 시 용어 물리명) */
+  label: string;
+  /** 테이블 논리명 (연결 시 용어 논리명) */
+  logicalTableName?: string;
+  /** 해석된 Term ID (명시·폐기·자동 연결, 없으면 undefined) */
+  tableTermId?: number;
+  /** 저장된 연결 해제 표식 */
+  tableTermUnlinked?: boolean;
+  /** 헤더 색상 프리셋 */
+  headerColor?: TableHeaderColor;
+  /** 테이블 단위 핸들 레이아웃 */
+  handleLayout?: TableHandleLayout;
   /** 테이블 용어 연결 해석 결과 */
   tableLink: DictionaryLinkKind;
   /** 테이블 용어가 폐기 용어 동결값인지 */

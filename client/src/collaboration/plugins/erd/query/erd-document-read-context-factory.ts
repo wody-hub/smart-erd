@@ -158,6 +158,7 @@ class ErdDocumentReadContext implements DocumentReadContext {
         label: tableYMap.get('label'),
         logicalTableName: tableYMap.get('logicalTableName'),
         tableTermId: tableYMap.get('tableTermId'),
+        tableTermUnlinked: tableYMap.get('tableTermUnlinked'),
         headerColor: tableYMap.get('headerColor'),
         handleLayout: tableYMap.get('handleLayout'),
         positionX: tableYMap.get('positionX'),
@@ -241,6 +242,7 @@ class ErdDocumentReadContext implements DocumentReadContext {
         logicalName: columnYMap.get('logicalName'),
         termId: columnYMap.get('termId'),
         domainId: columnYMap.get('domainId'),
+        termUnlinked: columnYMap.get('termUnlinked'),
       },
     };
   }

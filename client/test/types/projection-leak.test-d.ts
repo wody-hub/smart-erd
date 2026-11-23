@@ -1,0 +1,53 @@
+/**
+ * 투영값 누수 타입 단언 (컴파일 전용, 실행하지 않는다).
+ *
+ * 화면용 투영값(`ProjectedColumn`·`ProjectedTableData`)을 문서 저장 쓰기 API에 넘기면 컴파일 오류여야 한다.
+ * `@ts-expect-error`가 붙은 줄이 오류가 아니게 되면 tsc가 실패한다(`npm run test:unit`의 tsc 단계).
+ */
+import { createColumnYMap, createTableYMap } from '../../src/collaboration/yjsBridge.js';
+import type { DiagramErdCrudActions } from '../../src/collaboration/channel/diagram/use-diagram-erd-crud-actions.js';
+import type { CanvasState } from '../../src/stores/canvas/canvasStoreTypes.js';
+import type {
+  Column,
+  ProjectedColumn,
+  ProjectedTableData,
+  StoredColumn,
+  TableNodeData,
+} from '../../src/types/erd.js';
+
+/**
+ * 타입 단언 묶음. 호출하지 않는다.
+ *
+ * @param projected      투영 컬럼
+ * @param projectedTable 투영 테이블
+ * @param crud           문서 CRUD 액션
+ * @param store          캔버스 스토어 상태
+ */
+export function projectionLeakTypeAssertions(
+  projected: ProjectedColumn,
+  projectedTable: ProjectedTableData,
+  crud: DiagramErdCrudActions,
+  store: CanvasState,
+): void {
+  // @ts-expect-error 투영 컬럼은 Y.Map 생성 입력이 될 수 없다
+  createColumnYMap(projected);
+  // @ts-expect-error 투영 컬럼 배열로 테이블 Y.Map을 만들 수 없다
+  createTableYMap('t', { x: 0, y: 0 }, projectedTable.columns);
+  // @ts-expect-error 투영 컬럼을 펼쳐 문서 컬럼 갱신에 넘길 수 없다
+  crud.updateColumn('t', 'c', { ...projected });
+  // @ts-expect-error 캔버스 스토어 컬럼 갱신도 같다
+  store.updateColumn('t', 'c', { ...projected });
+  // @ts-expect-error 투영 테이블을 펼쳐 테이블 메타 갱신에 넘길 수 없다
+  crud.updateTableMeta('t', { ...projectedTable });
+  // @ts-expect-error 투영 컬럼은 저장 컬럼이 아니다
+  const stored: StoredColumn = projected;
+  // @ts-expect-error 투영 테이블은 저장 테이블 데이터가 아니다
+  const storedTable: TableNodeData = projectedTable;
+  // @ts-expect-error 투영 테이블 노드로 스토어 노드를 바꿀 수 없다
+  store.setNodes([{ id: 't', type: 'table', position: { x: 0, y: 0 }, data: projectedTable }]);
+
+  // 허용: 사용자가 보이는 값을 필드 단위로 명시적으로 쓰는 것은 사용자 쓰기다.
+  crud.updateColumn('t', 'c', { name: projected.name });
+  const explicit: Column = { id: projected.id, name: projected.name, type: projected.type };
+  void [stored, storedTable, explicit];
+}

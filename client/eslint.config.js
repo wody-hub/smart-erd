@@ -46,4 +46,31 @@ export default tseslint.config(
       'prettier/prettier': 'warn',
     },
   },
+  {
+    // 투영값 누수 경계: 문서(Y.Doc) 쓰기·동기화 계층은 화면용 사전 투영을 가져다 쓰지 않는다.
+    files: [
+      'src/collaboration/**/*.{ts,tsx}',
+      'src/stores/canvas/**/*.{ts,tsx}',
+      'src/stores/erd/**/*.{ts,tsx}',
+      'src/stores/useCanvasStore.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '@/lib/dictionary-projection',
+                '**/lib/dictionary-projection',
+                '**/lib/dictionary-projection.js',
+              ],
+              message:
+                '화면용 사전 투영값은 문서 쓰기·동기화 계층에서 쓰지 않는다 (투영값 누수 방지).',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

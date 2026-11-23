@@ -37,6 +37,7 @@ function toColumn(value: Record<string, unknown>): Column {
     logicalName: typeof value.logicalName === 'string' ? value.logicalName : undefined,
     termId: typeof value.termId === 'number' ? value.termId : undefined,
     domainId: typeof value.domainId === 'number' ? value.domainId : undefined,
+    ...(value.termUnlinked === true ? { termUnlinked: true } : {}),
   };
 }
 
@@ -57,6 +58,7 @@ function toTableNode(
       logicalTableName:
         typeof props.logicalTableName === 'string' ? props.logicalTableName : undefined,
       tableTermId: typeof props.tableTermId === 'number' ? props.tableTermId : undefined,
+      ...(props.tableTermUnlinked === true ? { tableTermUnlinked: true } : {}),
       headerColor:
         typeof props.headerColor === 'string'
           ? normalizeTableHeaderColor(props.headerColor as TableHeaderColor)

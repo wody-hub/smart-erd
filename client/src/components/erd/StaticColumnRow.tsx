@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { Handle } from '@xyflow/react';
 import { AlertTriangle } from 'lucide-react';
-import type { Column } from '@/types/erd';
+import type { ReadableColumn } from '@/types/erd';
 import type { ColumnWarning } from '@/hooks/useColumnValidation';
 import { cn } from '@/lib/utils';
 import { buildColumnHandleId, buildLegacyColumnHandleId } from '@/lib/handle-id';
@@ -22,7 +22,7 @@ function getLegacyHandlePlacement(
 /** StaticColumnRow 컴포넌트 props */
 interface StaticColumnRowProps {
   /** 컬럼 데이터 */
-  col: Column;
+  col: ReadableColumn;
   /** 노드 ID */
   nodeId: string;
   /** target 핸들 렌더 여부 */

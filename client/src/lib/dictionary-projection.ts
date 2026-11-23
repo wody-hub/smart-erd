@@ -7,10 +7,23 @@ import type { Domain, RetiredTerm, Term, Word } from '../types/dictionary.js';
 import type {
   Column,
   DictionaryLinkKind,
+  ProjectedBrand,
   ProjectedColumn,
   ProjectedTableData,
   TableNodeData,
 } from '../types/erd.js';
+
+/**
+ * 투영 결과에 투영 브랜드를 붙인다. 투영값을 만들 수 있는 곳은 이 모듈뿐이다(타입 전용, 런타임 비용 없음).
+ *
+ * @param value 투영 결과 (브랜드 제외)
+ * @returns 브랜드가 붙은 투영 결과
+ */
+function brandProjected<T extends ProjectedColumn | ProjectedTableData>(
+  value: Omit<T, ProjectedBrand>,
+): T {
+  return value as T;
+}
 
 /**
  * 읽기 시점 투영에 필요한 사전 조회 계약.
@@ -200,7 +213,7 @@ export function projectColumn(column: Column, source: DictionaryProjectionSource
     source,
   );
   if (derived) {
-    return {
+    return brandProjected<ProjectedColumn>({
       ...column,
       logicalName: derived.logicalName,
       name: derived.name,
@@ -209,17 +222,17 @@ export function projectColumn(column: Column, source: DictionaryProjectionSource
       type: derived.physicalType ?? column.type,
       link,
       retired: link === 'retired',
-    };
+    });
   }
   const domain = column.domainId != null ? source.findDomainById(column.domainId) : undefined;
-  return {
+  return brandProjected<ProjectedColumn>({
     ...column,
     termId: undefined,
     domainId: domain?.id,
     type: domain?.physicalType ?? column.type,
     link: 'none',
     retired: false,
-  };
+  });
 }
 
 /**
@@ -241,7 +254,7 @@ export function projectTableData(
   );
   const columns = data.columns.map((column) => projectColumn(column, source));
   if (derived) {
-    return {
+    return brandProjected<ProjectedTableData>({
       ...data,
       label: derived.name,
       logicalTableName: derived.logicalName,
@@ -249,13 +262,13 @@ export function projectTableData(
       tableLink: link,
       tableRetired: link === 'retired',
       columns,
-    };
+    });
   }
-  return {
+  return brandProjected<ProjectedTableData>({
     ...data,
     tableTermId: undefined,
     tableLink: 'none',
     tableRetired: false,
     columns,
-  };
+  });
 }

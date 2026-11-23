@@ -1,6 +1,6 @@
 import type { LogicalNameResolution } from './logical-name-resolution.js';
 import type { Domain } from '../types/dictionary.js';
-import type { Column } from '../types/erd.js';
+import type { ReadableColumn } from '../types/erd.js';
 
 /** 컬럼 유효성 검사 상태 */
 export type ValidationStatus =
@@ -79,7 +79,7 @@ export interface ColumnRenderMeta {
   domain: Domain | undefined;
 }
 
-export function countDuplicateLogicalNameColumns(columns: Column[]): number {
+export function countDuplicateLogicalNameColumns(columns: readonly ReadableColumn[]): number {
   const counts = new Map<string, number>();
   for (const column of columns) {
     const key = column.logicalName?.trim();
@@ -104,13 +104,13 @@ export function countDuplicateLogicalNameColumns(columns: Column[]): number {
 }
 
 export function buildColumnRenderMeta(
-  columns: Column[],
+  columns: readonly ReadableColumn[],
   options: {
     resolveLogicalName: (logicalName: string) => LogicalNameResolution;
     findTermById: (id: number) => { physicalName: string; domainId: number | null } | undefined;
     findDomainById: (id: number) => Domain | undefined;
   },
-  metaColumns: Column[] = columns,
+  metaColumns: readonly ReadableColumn[] = columns,
 ): {
   renderMetaById: Map<string, ColumnRenderMeta>;
   duplicateLogicalNameColumnCount: number;

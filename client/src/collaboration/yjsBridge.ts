@@ -150,6 +150,7 @@ export function yTableYMapToNode(tableId: string, tableYMap: Y.Map<unknown>): No
         logicalName: (colYMap.get('logicalName') as string) ?? undefined,
         termId: (colYMap.get('termId') as number) ?? undefined,
         domainId: (colYMap.get('domainId') as number) ?? undefined,
+        ...(colYMap.get('termUnlinked') === true ? { termUnlinked: true } : {}),
       });
     });
   }
@@ -162,6 +163,7 @@ export function yTableYMapToNode(tableId: string, tableYMap: Y.Map<unknown>): No
       label: (tableYMap.get('label') as string) ?? 'Untitled',
       logicalTableName: (tableYMap.get('logicalTableName') as string) ?? undefined,
       tableTermId: (tableYMap.get('tableTermId') as number) ?? undefined,
+      ...(tableYMap.get('tableTermUnlinked') === true ? { tableTermUnlinked: true } : {}),
       headerColor: normalizeTableHeaderColor(
         (tableYMap.get('headerColor') as TableHeaderColor) ?? undefined,
       ),
@@ -278,6 +280,7 @@ export function migrateJsonToYDoc(doc: Y.Doc, json: string, origin: unknown): vo
           {
             logicalTableName: node.data?.logicalTableName,
             tableTermId: node.data?.tableTermId,
+            tableTermUnlinked: node.data?.tableTermUnlinked,
             headerColor: node.data?.headerColor,
             handleLayout: node.data?.handleLayout,
           },
@@ -461,6 +464,7 @@ function columnFields(column: Column): Record<string, unknown> {
     ...(column.logicalName !== undefined ? { logicalName: column.logicalName } : {}),
     ...(column.termId !== undefined ? { termId: column.termId } : {}),
     ...(column.domainId !== undefined ? { domainId: column.domainId } : {}),
+    ...(column.termUnlinked === true ? { termUnlinked: true } : {}),
   };
 }
 
@@ -616,6 +620,8 @@ interface CreateTableOptions {
   logicalTableName?: string;
   /** 연결된 Term ID */
   tableTermId?: number;
+  /** 사용자 테이블 용어 연결 해제 표식 */
+  tableTermUnlinked?: boolean;
   /** 헤더 색상 프리셋 */
   headerColor?: TableHeaderColor;
   /** 핸들 레이아웃 */
@@ -645,6 +651,7 @@ export function createTableYMap(
 
   if (options?.logicalTableName) tableYMap.set('logicalTableName', options.logicalTableName);
   if (options?.tableTermId != null) tableYMap.set('tableTermId', options.tableTermId);
+  if (options?.tableTermUnlinked === true) tableYMap.set('tableTermUnlinked', true);
   if (options?.headerColor && options.headerColor !== 'default') {
     tableYMap.set('headerColor', options.headerColor);
   }

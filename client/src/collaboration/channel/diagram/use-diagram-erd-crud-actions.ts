@@ -1,12 +1,22 @@
 import { useMemo } from 'react';
 import type { DdlParseResult } from '@/lib/ddl-parser';
 import { useErdDocumentActions } from '@/collaboration/plugins/erd/use-erd-document-actions';
-import type { Column, TableHeaderColor, TableNodeData } from '@/types/erd';
+import type { Column, ProjectedBrand, TableHeaderColor, TableNodeData } from '@/types/erd';
 import { resolveDiagramDocumentStatus } from '@/collaboration/channel/diagram/diagram-session-action-utils';
 import { useDiagramRejectedCommandToast } from '@/collaboration/channel/diagram/use-diagram-command-feedback';
 
+/** 테이블 메타 저장 갱신 (투영 브랜드 키를 포함해 화면용 투영값 전달을 컴파일 단계에서 막는다) */
 type TableMetaUpdates = Partial<
-  Pick<TableNodeData, 'label' | 'logicalTableName' | 'tableTermId' | 'headerColor' | 'handleLayout'>
+  Pick<
+    TableNodeData,
+    | 'label'
+    | 'logicalTableName'
+    | 'tableTermId'
+    | 'tableTermUnlinked'
+    | 'headerColor'
+    | 'handleLayout'
+    | ProjectedBrand
+  >
 >;
 
 type AppliedStatus = 'applied' | 'rejected';

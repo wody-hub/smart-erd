@@ -2,15 +2,16 @@ import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import type { LogicalNameResolution } from '@/lib/logical-name-resolution';
 import type { Domain } from '@/types/dictionary';
-import type { Column } from '@/types/erd';
+import type { ReadableColumn } from '@/types/erd';
 import {
   buildColumnRenderMeta,
   countDuplicateLogicalNameColumns,
   getValidationStatusI18nKey,
 } from '@/hooks/useColumnValidation';
 
-interface UseTableColumnRenderModelOptions {
-  columns: Column[];
+interface UseTableColumnRenderModelOptions<TColumn extends ReadableColumn> {
+  /** 렌더할 컬럼 (편집 캔버스는 사전 투영값, 미리보기는 초안값) */
+  columns: TColumn[];
   t: TFunction;
   resolveLogicalName: (logicalName: string) => LogicalNameResolution;
   findTermById: (id: number) => { physicalName: string; domainId: number | null } | undefined;
@@ -23,13 +24,13 @@ interface UseTableColumnRenderModelOptions {
  * 경고/도메인/중복 논리명/가시 컬럼 계산을 한 군데로 모아
  * 대형 TableNode/PreviewTableNodes가 정책 계산을 직접 들고 있지 않게 만든다.
  */
-export function useTableColumnRenderModel({
+export function useTableColumnRenderModel<TColumn extends ReadableColumn>({
   columns,
   t,
   resolveLogicalName,
   findTermById,
   findDomainById,
-}: UseTableColumnRenderModelOptions) {
+}: UseTableColumnRenderModelOptions<TColumn>) {
   const visibleColumns = columns;
 
   const duplicateLogicalNameColumnCount = useMemo(
