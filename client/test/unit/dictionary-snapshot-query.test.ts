@@ -4,8 +4,11 @@ import { QueryClient, QueryObserver } from '@tanstack/query-core';
 import {
   createDictionarySnapshotQueryFn,
   dictionarySnapshotRevision,
+  resolveDictionarySnapshotState,
 } from '../../src/lib/dictionary-snapshot-query.js';
 import type {
+  Domain,
+  Term,
   DictionarySnapshot,
   DictionarySnapshotFetchResult,
   DictionarySnapshotState,
@@ -196,4 +199,39 @@ test('C1: revision은 서버 세트 버전에서만 정해진다 (조회 시각�
   assert.equal(dictionarySnapshotRevision(state), '7:12');
   assert.equal(dictionarySnapshotRevision({ snapshot: snapshot(12), etag: 'x' }), '7:12');
   assert.equal(dictionarySnapshotRevision(undefined), '');
+});
+
+test('F: 다른 세트의 200 응답, 지원하지 않는 projectionSchema, 형태가 깨진 원소는 거절한다', () => {
+  const ok: DictionarySnapshotFetchResult = {
+    notModified: false,
+    etag: null,
+    snapshot: snapshot(3),
+  };
+  assert.equal(resolveDictionarySnapshotState(undefined, ok, 7).snapshot.version, 3);
+  assert.throws(() => resolveDictionarySnapshotState(undefined, ok, 8), /setId/);
+  assert.throws(
+    () =>
+      resolveDictionarySnapshotState(undefined, {
+        ...ok,
+        snapshot: { ...snapshot(3), projectionSchema: 2 },
+      }),
+    /projectionSchema/,
+  );
+  const brokenTerm = { ...snapshot(3).terms[0], physicalName: undefined } as unknown as Term;
+  assert.throws(
+    () =>
+      resolveDictionarySnapshotState(undefined, {
+        ...ok,
+        snapshot: { ...snapshot(3), terms: [brokenTerm] },
+      }),
+    /incomplete/,
+  );
+  assert.throws(
+    () =>
+      resolveDictionarySnapshotState(undefined, {
+        ...ok,
+        snapshot: { ...snapshot(3), domains: [{ id: 'x' } as unknown as Domain] },
+      }),
+    /incomplete/,
+  );
 });

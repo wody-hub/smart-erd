@@ -29,7 +29,6 @@ import Spinner from '@/components/ui/spinner';
 import useCanvasStore from '@/stores/erd/useCanvasStore';
 import useCollaborationStore from '@/stores/erd/useCollaborationStore';
 import { DocumentMutationSessionProvider } from '@/collaboration/core/session/document-mutation-session';
-import type { PreviewSyncStatus } from '@/collaboration/core/collaboration-preview-sync-status';
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { isTextInputLikeTarget } from '@/constants/canvas-history';
@@ -40,7 +39,6 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useRecentProjectContext } from '@/hooks/useRecentProjectContext';
 import { useTeamRole } from '@/hooks/useTeamRole';
 import { useSidebarResize, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/hooks/useSidebarResize';
-import { useDiagramDictionaryReconciliation } from '@/hooks/useDiagramDictionaryReconciliation';
 import { useDiagramSharedSchemaDraft } from '@/collaboration/channel/diagram/use-diagram-shared-schema-draft';
 import { useDiagramDocumentSession } from '@/collaboration/channel/diagram/use-diagram-document-session';
 import { createDiagramWorkModeCapabilities } from '@/lib/diagram-work-mode';
@@ -63,21 +61,6 @@ const DdlCodeEditorPanel = lazy(() => import('@/components/erd/DdlCodeEditorPane
 
 /** 빈 핸들러 (오버레이 retry prop용, 현재 syncStage 고정이므로 미사용). @returns 없음 */
 const noop = () => {};
-
-function DiagramDictionaryReconciler({
-  canEdit,
-  diagramId,
-  isPreviewMode,
-  previewSyncStatus,
-}: {
-  canEdit: boolean;
-  diagramId: string;
-  isPreviewMode: boolean;
-  previewSyncStatus: PreviewSyncStatus;
-}) {
-  useDiagramDictionaryReconciliation({ canEdit, diagramId, isPreviewMode, previewSyncStatus });
-  return null;
-}
 
 /**
  * 다이어그램 편집 페이지.
@@ -453,12 +436,6 @@ export default function DiagramPage() {
     <ReactFlowProvider>
       <DocumentMutationSessionProvider value={documentMutationSession}>
         <ErdDictionaryProvider teamId={teamId!} setId={dictionaryContextSetId}>
-          <DiagramDictionaryReconciler
-            canEdit={canEdit}
-            diagramId={diagramId!}
-            isPreviewMode={isPreviewMode}
-            previewSyncStatus={previewSyncStatus}
-          />
           <DiagramWorkModeProvider
             mode={workMode}
             capabilities={workModeCapabilities}

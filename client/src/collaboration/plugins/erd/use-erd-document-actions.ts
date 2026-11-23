@@ -2,7 +2,6 @@ import type { CodeBlockCommit, CodeBlockCommitResult } from '@/lib/code-block-co
 import type { PositionBatch } from './erd-position-batch';
 import { useMemo } from 'react';
 import type { DdlParseResult } from '@/lib/ddl-parser';
-import type { DiagramDictionaryReconciliationPlan } from '@/lib/diagram-dictionary-reconciliation';
 import type { ApplyDiffResult } from '@/lib/erd-diff-apply';
 import type { DiffPlan } from '@/lib/erd-diff-plan';
 import type { EdgeRoutingType, RelationType, Waypoint } from '@/types/erd';
@@ -137,10 +136,6 @@ export interface ErdDocumentActions {
     plan: DiffPlan,
     meta?: MutationMeta,
   ) => DocumentCommandDispatchResult<ApplyDiffResult>;
-  reconcileDictionary: (
-    plan: DiagramDictionaryReconciliationPlan,
-    meta?: MutationMeta,
-  ) => DocumentCommandDispatchStatus;
   updateTableMeta: (
     tableId: string,
     updates: TableMetaUpdates,
@@ -186,7 +181,6 @@ const UNAVAILABLE_ACTIONS: ErdDocumentActions = {
   importDdl: () => 'unavailable',
   replaceFromDdl: () => 'unavailable',
   applyDiffPlan: () => ({ status: 'unavailable' }),
-  reconcileDictionary: () => 'unavailable',
   updateTableMeta: () => 'unavailable',
   updateColumn: () => 'unavailable',
 };
@@ -282,7 +276,6 @@ function createErdDocumentActions(
     replaceFromDdl: (result, meta) => emitCommand(canvasAdapter.replaceFromDdl(result), meta),
     applyDiffPlan: (plan, meta) =>
       emitCommandWithResult<ApplyDiffResult>(canvasAdapter.applyDiffPlan(plan), meta),
-    reconcileDictionary: (plan, meta) => emitCommand(canvasAdapter.reconcileDictionary(plan), meta),
     updateTableMeta: (tableId, updates, meta) =>
       emitCommand(canvasAdapter.updateTableMeta(tableId, updates), meta),
     updateColumn: (tableId, colId, updates, meta) =>

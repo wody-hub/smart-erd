@@ -42,10 +42,6 @@ import {
   type DiagramErdApplyActions,
 } from '../../src/collaboration/channel/diagram/use-diagram-erd-apply-actions.js';
 import {
-  useDiagramDictionaryReconciliationActions,
-  type DiagramDictionaryReconciliationActions,
-} from '../../src/collaboration/channel/diagram/use-diagram-dictionary-reconciliation-actions.js';
-import {
   createEdgeYMap,
   createWaypointsYArray,
   getEdgesMap,
@@ -60,8 +56,7 @@ import {
 type Actions = DiagramErdCrudActions &
   DiagramErdEdgeActions &
   DiagramErdApplyActions &
-  DiagramErdDragActions &
-  DiagramDictionaryReconciliationActions;
+  DiagramErdDragActions;
 const ddl = {
   tables: [{ name: 'imported', columns: [] }],
   relations: [],
@@ -112,14 +107,6 @@ const cases: { key: string; run: (actions: Actions) => unknown; success?: unknow
       }),
   },
   { key: 'group:update-tables', run: (a) => a.updateGroupTables('g', ['b'], ['a']) },
-  {
-    key: 'dictionary:reconcile',
-    run: (a) =>
-      a.reconcile({
-        tableMetaUpdates: [],
-        columnUpdates: [{ nodeId: 'a', colId: 'id', updates: { logicalName: '사전 이름' } }],
-      }),
-  },
 ];
 /** 실제 문서 명령과 캔버스 투영을 연결하고 훅의 반환 액션을 얻는다. */
 async function harness(language: string, mode: string) {
@@ -227,7 +214,6 @@ async function harness(language: string, mode: string) {
       ...useDiagramErdEdgeActions(),
       ...useDiagramErdApplyActions(),
       ...useDiagramErdDragActions(),
-      ...useDiagramDictionaryReconciliationActions(),
     };
     return null;
   }

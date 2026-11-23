@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchDictionarySnapshot } from '@/api/dictionarySnapshotApi';
 import { queryKeys } from '@/constants/query-keys';
@@ -6,6 +6,7 @@ import { DICTIONARY_SNAPSHOT_POLICY } from '@/constants/dictionary-snapshot';
 import {
   createDictionarySnapshotQueryFn,
   dictionarySnapshotRevision,
+  isSnapshotVerifiedForWrites,
 } from '@/lib/dictionary-snapshot-query';
 import { buildWordMatchIndex, type WordMatchIndex } from '@/lib/word-composition';
 import {
@@ -222,7 +223,8 @@ const EMPTY_RETIRED_TERMS: RetiredTerm[] = [];
  * 창 포커스 때 다시 조회한다. 조회 실패·부분 응답은 이전 스냅샷을 유지하므로 "사전에서 삭제됨"으로
  * 해석되는 빈 목록이 생기지 않는다. revision은 서버 세트 버전이다.
  *
- * 폴링·백그라운드 조회 상태는 반환값에 넣지 않는다(4초마다 모든 TableNode가 다시 그려지지 않게).
+ * 폴링·백그라운드 조회 상태는 파생 불리언으로만 반환한다(값이 같으면 컨텍스트가 바뀌지 않아
+ * 4초마다 모든 TableNode가 다시 그려지지 않는다).
  *
  * @param teamId 팀 ID
  * @param setId  사전 세트 ID
@@ -230,6 +232,8 @@ const EMPTY_RETIRED_TERMS: RetiredTerm[] = [];
  */
 export function useErdDictionaryData(teamId: string | undefined, setId: string | undefined) {
   const queryClient = useQueryClient();
+  /** 이 화면이 사전을 쓰기 시작한 시각 (이전 세션 캐시와 이번 세션 확인값을 가른다) */
+  const [observedSince] = useState(() => Date.now());
   const enabled = !!teamId && !!setId;
   const snapshotKey = queryKeys.dictionary.snapshot(teamId!, setId!);
   const snapshotQuery = useQuery({
@@ -237,6 +241,7 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
     queryFn: createDictionarySnapshotQueryFn(
       (etag) => fetchDictionarySnapshot(teamId!, setId!, etag),
       () => queryClient.getQueryData<DictionarySnapshotState>(snapshotKey),
+      Number(setId),
     ),
     enabled,
     staleTime: 0,
@@ -249,15 +254,25 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
   const domains = state?.snapshot.domains ?? EMPTY_DOMAINS;
   const words = state?.snapshot.words ?? EMPTY_WORDS;
   const retiredTerms = state?.snapshot.retiredTerms ?? EMPTY_RETIRED_TERMS;
-  /** 첫 스냅샷을 받는 중 (백그라운드 폴링은 포함하지 않는다) */
-  const isDictionaryFetching = enabled && snapshotQuery.isLoading;
-  /** 한 번이라도 완전한 스냅샷을 받았으면 준비됨 (이후 실패는 이전 스냅샷 유지) */
+  /** 표시용 준비: 캐시를 포함해 스냅샷이 하나라도 있으면 true */
   const isDictionaryReady = enabled && state !== undefined;
   /**
-   * 스냅샷은 한 DB 시점의 전체 목록이라 받은 값은 항상 완전하다.
-   * "목록에 없음"을 연결 해제로 이어 가는 소비자는 이 값이 true일 때만 적용한다.
+   * 쓰기용 확인: 이번 세션에서 서버가 확인한 스냅샷이고 마지막 조회가 성공했을 때만 true.
+   * DSL 적용처럼 "목록에 없음"을 결과로 쓰는 경로는 이 값이 true일 때만 적용한다(P1-1).
    */
-  const isDictionaryComplete = isDictionaryReady;
+  const isDictionaryComplete =
+    enabled &&
+    isSnapshotVerifiedForWrites(
+      {
+        data: state,
+        status: snapshotQuery.status,
+        dataUpdatedAt: snapshotQuery.dataUpdatedAt,
+      },
+      observedSince,
+    );
+  /** 확인 전 조회 진행 중 (확인 뒤 백그라운드 폴링은 포함하지 않는다) */
+  const isDictionaryFetching =
+    enabled && !isDictionaryComplete && snapshotQuery.fetchStatus === 'fetching';
   const dictionaryRevision = dictionarySnapshotRevision(state);
 
   const view = useMemo(
