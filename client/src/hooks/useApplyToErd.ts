@@ -712,6 +712,8 @@ export function useApplyToErd({
             diagramErdApplyRuntime.getCurrentNodes(),
           ),
         );
+        // 적용이 성공하면 편집기 원문이 문서와 맞춰졌다: 복원 세션도 끝난다(이후 편집은 사용자 편집이다).
+        restoredOriginRef.current = null;
         if (source === 'manual') {
           onManualSchemaApplied?.(parseResult);
           onManualApplySuccess?.();
@@ -749,6 +751,8 @@ export function useApplyToErd({
             diagramErdApplyRuntime.getCurrentNodes(),
           ),
         );
+        // 적용이 성공하면 편집기 원문이 문서와 맞춰졌다: 복원 세션도 끝난다(이후 편집은 사용자 편집이다).
+        restoredOriginRef.current = null;
         if (source === 'manual') {
           onManualSchemaApplied?.(parseResult);
         }

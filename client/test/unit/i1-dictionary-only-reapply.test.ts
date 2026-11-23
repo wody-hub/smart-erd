@@ -1810,3 +1810,52 @@ for (const path of ['diff', 'replace'] as const) {
     doc.destroy();
   });
 }
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`리뷰 20 (${path}): 복원 세션에서 승인이 성공하면 복원 원문도 해제된다 — 이후 다시 쓴 \`::TEXT\`는 일반 편집으로 자동 반영`, async () => {
+    const nodes: TableNode[] = [
+      {
+        id: 't',
+        type: 'table',
+        position: { x: 0, y: 0 },
+        data: {
+          label: '회원',
+          logicalTableName: '회원',
+          columns: [{ id: 'n', name: 'no', type: 'TEXT', logicalName: '번호' }],
+        },
+      },
+    ];
+    const draftText = 'Table 회원 {\n  번호 ::TEXT\n}\nTable 주문 {\n  번호\n}\n';
+    const v1 = dictionaryOf(V1);
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
+    const generated = generateDsl(projectNodesForOutput(nodes, v1.project), [], V1_LOOKUPS);
+    const synced = {
+      text: generated,
+      parsed: parseDsl(generated, v1.dsl).result,
+      project: v1.project,
+    };
+    const apply = applyHarness(doc, path);
+    apply.restore(draftText, synced);
+    const draft = parseDsl(draftText, v1.dsl).result;
+    await apply.manual(draft, v1.project);
+    assert.equal(storedNodes(doc)[0].data.columns[0].termUnlinked, true, '승인으로 해제됨');
+    // 승인 뒤 이번 세션의 일반 편집: 타입을 지웠다가(적용) 캔버스에서 연결을 되살리고, 다시 `::TEXT`를 쓴다.
+    const plain = parseDsl(draftText.replace('번호 ::TEXT', '번호'), v1.dsl).result;
+    assert.equal(await apply(plain, v1.project), true);
+    // 전체 교체 경로는 ID를 새로 만든다: 회원 테이블의 번호 컬럼을 찾아 표식을 지운다
+    const member = storedNodes(doc).find((node) => node.data.logicalTableName === '회원')!;
+    const memberColumn = member.data.columns.find((c) => c.logicalName === '번호')!;
+    const tableMap = getTablesMap(doc).get(member.id) as Y.Map<unknown>;
+    const column = (tableMap.get('columnsById') as Y.Map<Y.Map<unknown>>).get(memberColumn.id)!;
+    doc.transact(() => column.delete('termUnlinked'));
+    const memberAgain = () =>
+      storedNodes(doc)
+        .find((node) => node.data.logicalTableName === '회원')!
+        .data.columns.find((c) => c.logicalName === '번호')!;
+    assert.equal(memberAgain().termUnlinked, undefined);
+    assert.equal(await apply(draft, v1.project), true, '자동 반영');
+    assert.equal(memberAgain().termUnlinked, true);
+    doc.destroy();
+  });
+}
