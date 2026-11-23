@@ -838,6 +838,8 @@ function newDslColumn(column: ParsedColumn, view: ProjectedColumn): ParsedColumn
  * @param currentKeys 현재 항목의 투영 키
  * @param storedKeys  현재 항목의 저장 물리명 키 (DSL이면 null)
  * @param allowStoredFallback 파싱 위치별 저장명 대응 허용 여부 (기준선과 같은 항목만 — 명시 연결 개명은 R2로 간다)
+ * @param logicalNames 기준선과 같은 항목의 마지막 대응 — 파싱 논리명과 현재 화면 논리명 (DDL만). 사전이 물리명만
+ *   바꿔 화면 키가 달라진 항목을 기준선의 같은 항목으로 잇는다(I1)
  * @returns 파싱 위치별 현재 항목 위치
  */
 function matchKeys(
@@ -845,6 +847,10 @@ function matchKeys(
   currentKeys: readonly string[],
   storedKeys: readonly string[] | null,
   allowStoredFallback: readonly boolean[],
+  logicalNames?: {
+    parsed: readonly (string | undefined)[];
+    current: readonly (string | undefined)[];
+  },
 ): (number | undefined)[] {
   const byKey = new Map(currentKeys.map((key, index) => [key, index]));
   const used = new Set<number>();
@@ -855,10 +861,21 @@ function matchKeys(
   });
   if (!storedKeys) return matches;
   const byStored = new Map(storedKeys.map((key, index) => [key, index]));
-  return matches.map((index, position) => {
+  const withStored = matches.map((index, position) => {
     if (index !== undefined || !allowStoredFallback[position]) return index;
     const fallback = byStored.get(parsedKeys[position]);
     if (fallback === undefined || used.has(fallback)) return undefined;
+    used.add(fallback);
+    return fallback;
+  });
+  if (!logicalNames) return withStored;
+  return withStored.map((index, position) => {
+    const logicalName = logicalNames.parsed[position];
+    if (index !== undefined || !allowStoredFallback[position] || !logicalName) return index;
+    const fallback = logicalNames.current.findIndex(
+      (name, candidate) => name === logicalName && !used.has(candidate),
+    );
+    if (fallback < 0) return undefined;
     used.add(fallback);
     return fallback;
   });
@@ -884,6 +901,46 @@ interface FieldChange {
  */
 function isUnchanged(change: FieldChange | null): boolean {
   return change != null && !change.name && !change.type && !change.logical && !change.domain;
+}
+
+/**
+ * R2 검사용 컬럼: 기준선 대비 바뀌지 않은 필드는 현재 화면값으로 바꿔 검사에서 뺀다.
+ *
+ * @param column 파싱 컬럼
+ * @param view   현재 투영 컬럼
+ * @param change 기준선 대비 바뀐 필드
+ * @returns 검사용 컬럼
+ */
+function onlyChangedFields(
+  column: ParsedColumn,
+  view: ProjectedColumn,
+  change: FieldChange,
+): ParsedColumn {
+  return {
+    ...column,
+    ...(change.type ? {} : { type: view.type, typeExplicit: false }),
+    ...(change.domain ? {} : { domainId: view.domainId ?? undefined, domainExplicit: false }),
+  };
+}
+
+/**
+ * 기준선 대비 바뀌지 않은 사전 관련 필드는 저장값을 그대로 둔다(I1).
+ *
+ * @param column 승계한 컬럼
+ * @param stored 저장 컬럼
+ * @param change 기준선 대비 바뀐 필드
+ * @returns 저장용 컬럼
+ */
+function keepUnchangedStoredFields(
+  column: ParsedColumn,
+  stored: Column,
+  change: FieldChange,
+): ParsedColumn {
+  return {
+    ...column,
+    ...(change.type || change.domain ? {} : { type: stored.type, domainId: stored.domainId }),
+    ...(change.logical ? {} : { logicalName: stored.logicalName }),
+  };
 }
 
 /** 저장 컬럼과 투영의 대응 */
@@ -918,18 +975,21 @@ function firstDuplicateIndex(names: readonly string[], dialect?: DbmsType): numb
  * @param result 파싱 결과 (DSL 또는 SQL DDL)
  * @param currentNodes 현재 문서의 저장 노드 (가져오기는 빈 배열 — 모든 항목이 새 키)
  * @param projectTable 현재 사전으로 투영하는 함수
- * @param baseline 기준선 파싱 결과 — 편집기가 문서와 마지막으로 맞춰졌을 때의 텍스트(문서로 생성한 텍스트 또는
+ * @param baselineInput 기준선 파싱 결과 — 편집기가 문서와 마지막으로 맞춰졌을 때의 텍스트(문서로 생성한 텍스트 또는
  *   마지막으로 적용한 원문)를 파싱한 것. 항목별로 기준선 대비 사용자가 바꾼 필드에만 규칙 T·R2를 쓰고 나머지는
- *   저장값을 둔다(I1). null이면 기준선을 모르므로 사전 소유 필드(해제 표식)를 쓰지 않는다.
+ *   저장값을 둔다(I1). null이면 기준선을 모르므로 사전 소유 필드(해제 표식)를 쓰지 않는다(빈 문서는 빈 기준선).
  * @returns 조정된 결과, 승인 결과(위반 없을 때), 첫 위반 및 사라질 저장 상태 개수
  */
 export function planParsedSchemaWrite(
   result: DdlParseResult,
   currentNodes: readonly TableNode[],
   projectTable: ProjectTableFn,
-  baseline: DdlParseResult | null = null,
+  baselineInput: DdlParseResult | null = null,
 ): ParsedSchemaWritePlan {
   const { dialect } = result;
+  // 빈 문서의 기준선은 모름이 아니라 빈 스키마다(텍스트 전체가 사용자가 쓴 새 항목).
+  const baseline =
+    baselineInput ?? (currentNodes.length === 0 ? { ...result, tables: [], relations: [] } : null);
   /** 텍스트 테이블 키 (R1: DDL 물리명, DSL 논리명) */
   const tableTextKey = (table: ParsedTable) =>
     dialect ? table.name : logicalKey(tableLabel(table));
@@ -962,24 +1022,42 @@ export function planParsedSchemaWrite(
     ),
   );
   const parsedTableKeys = ordinalKeys(result.tables.map(tableTextKey));
-  /** 기준선 대비 테이블 이름·논리명 변경 (null: 기준선 모름, true: 바뀜 또는 새 항목) */
-  const tableChanges = result.tables.map((table, index) => {
+  /** 테이블 텍스트 논리명 (DDL 주석) */
+  const tableLogical = (table: ParsedTable) => table.logicalTableName ?? table.comment;
+  /** 기준선 대비 테이블 이름·논리명 변경 (null: 기준선 모름; 새 항목은 모두 바뀜) */
+  const tableFieldChanges = result.tables.map((table, index) => {
     if (!baselineTables) return null;
     const base = baselineTables.get(parsedTableKeys[index]);
-    return (
-      !base ||
-      (!!dialect && table.name !== base.name) ||
-      (table.logicalTableName ?? table.comment ?? '') !==
-        (base.logicalTableName ?? base.comment ?? '')
-    );
+    return {
+      name: !base || (!!dialect && table.name !== base.name),
+      logical: !base || (tableLogical(table) ?? '') !== (tableLogical(base) ?? ''),
+    };
   });
+  /** 기준선 대비 테이블 변경 여부 (null: 기준선 모름) */
+  const tableChanges = tableFieldChanges.map((change) =>
+    change ? change.name || change.logical : null,
+  );
   const tableMatches = matchKeys(
     parsedTableKeys,
     currentTableKeys,
     dialect ? ordinalKeys(currentTables.map(({ data }) => data.label)) : null,
-    // 저장명 대응은 기준선과 같은(사용자가 바꾸지 않은) 항목에만 쓴다 — 사전 변경으로 화면명만 바뀐 경우(I1).
+    // 저장명·논리명 대응은 기준선과 같은(사용자가 바꾸지 않은) 항목에만 쓴다 — 사전 변경으로 화면명만 바뀐 경우(I1).
     tableChanges.map((changed) => changed === false),
+    dialect
+      ? {
+          parsed: result.tables.map(tableLogical),
+          current: currentTables.map(({ view }) => view.logicalTableName),
+        }
+      : undefined,
   );
+  // R2: 사라진 명시 연결 테이블을 같은 논리 주석의 새 DDL 테이블이 가리키면 사전 소유 이름의 개명이다.
+  const matchedTables = new Set(tableMatches.filter((index) => index !== undefined));
+  const vanishedLinkedTableLogicalNames = new Set<string>();
+  currentTables.forEach(({ data, view }, index) => {
+    if (dialect && data.tableTermId != null && !matchedTables.has(index) && view.logicalTableName) {
+      vanishedLinkedTableLogicalNames.add(view.logicalTableName);
+    }
+  });
   const tableRenames = new Map<string, string>();
   const columnRenames = new Map<string, Map<string, string>>();
   const projectedTableLabels: string[] = [];
@@ -1097,13 +1175,23 @@ export function planParsedSchemaWrite(
    *
    * @param column 파싱 컬럼
    * @param change 기준선 대비 바뀐 필드
+   * @param shownBefore 편집 전 화면값 (기존 항목). 논리명만 바꿨으면 지키는 값은 텍스트가 아니라 사용자가 보던 값이다
    * @returns DDL은 물리명·타입, DSL은 명시한 도메인·타입 (바뀐 것만; DDL 논리명이 바뀌면 물리명·타입 모두)
    */
-  const writtenValues = (column: ParsedColumn, change: FieldChange) => {
+  const writtenValues = (
+    column: ParsedColumn,
+    change: FieldChange,
+    shownBefore?: { name: string; type: string },
+  ) => {
     if (dialect) {
+      /** 바뀐 필드는 텍스트, 논리명만 바뀌었으면 편집 전 화면값 */
+      const pick = (changed: boolean, written: string, shown: string | undefined) =>
+        changed ? written : change.logical ? (shown ?? written) : undefined;
+      const name = pick(change.name, column.name, shownBefore?.name);
+      const type = pick(change.type, column.type, shownBefore?.type);
       return {
-        ...(change.name || change.logical ? { name: column.name } : {}),
-        ...(change.type || change.logical ? { type: column.type } : {}),
+        ...(name !== undefined ? { name } : {}),
+        ...(type !== undefined ? { type } : {}),
       };
     }
     if ((change.domain || change.type) && column.domainExplicit && column.domainId != null) {
@@ -1159,8 +1247,14 @@ export function planParsedSchemaWrite(
       parsedColumnKeys,
       currentColumnKeys,
       dialect && current ? ordinalKeys(current.data.columns.map(({ name }) => name)) : null,
-      // 저장명 대응은 기준선과 같은(사용자가 바꾸지 않은) 항목에만 쓴다(R2: 명시 연결 개명은 대응하지 않는다).
+      // 저장명·논리명 대응은 기준선과 같은(사용자가 바꾸지 않은) 항목에만 쓴다(R2: 명시 연결 개명은 대응하지 않는다).
       columnChanges.map(isUnchanged),
+      dialect && current
+        ? {
+            parsed: table.columns.map((column) => columnLabel(column)),
+            current: current.view.columns.map(({ logicalName }) => logicalName),
+          }
+        : undefined,
     );
     const matchedColumns = new Set(columnMatches.filter((index) => index !== undefined));
     const vanishedLinkedByLogicalName = new Map<string, CurrentColumn>();
@@ -1197,16 +1291,22 @@ export function planParsedSchemaWrite(
         if (isUnchanged(change)) {
           next = keepStoredDictionaryFields(column, match.stored);
         } else {
+          // R2는 기준선 대비 바뀐 필드만 검사한다(바꾸지 않은 필드는 화면값으로 둔다 — 사전이 바꾼 값을 탓하지 않음).
+          const checked = change ? onlyChangedFields(column, match.view, change) : column;
           const reason = explicitLink
-            ? (sameKeyColumnViolation(column, match.view, dialect) ??
-              (dialect && parsedLogical && parsedLogical !== match.view.logicalName
+            ? (sameKeyColumnViolation(checked, match.view, dialect) ??
+              (dialect &&
+              change?.logical !== false &&
+              parsedLogical &&
+              parsedLogical !== match.view.logicalName
                 ? 'logical-name-override'
                 : undefined))
             : match.view.link === 'none'
-              ? sameKeyColumnViolation(column, match.view, dialect)
+              ? sameKeyColumnViolation(checked, match.view, dialect)
               : undefined;
           if (reason) violation ??= { reason, table: tableName, column: columnName };
           next = inheritColumn(column, match.stored, match.view, dialect);
+          if (change) next = keepUnchangedStoredFields(next, match.stored, change);
           // 규칙 T는 기준선 대비 바뀐 필드에만 쓴다. 기준선을 모르면 사전 소유 필드를 쓰지 않는다(보수).
           if (!explicitLink && change) {
             if (
@@ -1217,7 +1317,7 @@ export function planParsedSchemaWrite(
             ) {
               next = { ...next, logicalName: parsedLogical };
             }
-            next = keepWrittenValueVisible(next, writtenValues(column, change));
+            next = keepWrittenValueVisible(next, writtenValues(column, change, match.view));
           }
         }
         // 규칙 T가 죽은 termId를 정리했으면 승계하지 않은 참조로 센다(적용 확인에 보인다).
@@ -1281,7 +1381,7 @@ export function planParsedSchemaWrite(
       const logicalName = table.logicalTableName ?? table.comment;
       const explicitTableLink = ['explicit', 'retired', 'unverified'].includes(view.tableLink);
       // 기준선 대비 바꾸지 않은 테이블은 저장 논리명을 둔다(I1). 바꿨거나 기준선을 모르면 텍스트를 판정한다.
-      const tableEdited = tableChanges[tableIndex] !== false;
+      const tableEdited = tableFieldChanges[tableIndex]?.logical !== false;
       const useDdlComment =
         dialect && tableEdited && !explicitTableLink && logicalName !== view.logicalTableName;
       if (
@@ -1305,6 +1405,11 @@ export function planParsedSchemaWrite(
       lostState.unlinkMarkers -= Number(data.tableTermUnlinked === true);
     } else if (!dialect && table.tableTermId != null && table.logicalTableName) {
       next.name = table.logicalTableName;
+    } else if (dialect) {
+      const logicalName = tableLogical(table);
+      if (logicalName && vanishedLinkedTableLogicalNames.has(logicalName)) {
+        violation ??= { reason: 'physical-name-override', table: logicalName };
+      }
     }
     if (dialect) {
       // 규칙 T: DDL에 적힌 테이블 이름(table.name)과 적용 뒤 화면 이름(투영)을 비교한다. 다르면 적힌 이름을
@@ -1319,10 +1424,13 @@ export function planParsedSchemaWrite(
       });
       const explicitTable = ['explicit', 'retired', 'unverified'].includes(view.tableLink);
       // 규칙 T는 기준선 대비 이름·논리명을 바꾼 테이블에만 쓴다(바꾸지 않았으면 사전 변경 — I1; 모르면 보수).
-      if (!explicitTable && tableChanges[tableIndex] === true && view.label !== table.name) {
+      // 이름을 바꾸지 않고 논리명만 바꿨으면 지키는 이름은 편집 전 화면 이름이다.
+      const writtenName =
+        current && tableFieldChanges[tableIndex]?.name === false ? current.view.label : table.name;
+      if (!explicitTable && tableChanges[tableIndex] === true && view.label !== writtenName) {
         next = {
           ...next,
-          name: table.name,
+          name: writtenName,
           // 해제 표식을 쓰면 죽은 tableTermId(사전에 없음 = 참조 없음)는 지워 함께 남지 않게 한다.
           ...(view.tableLink === 'inferred'
             ? { tableTermUnlinked: true, tableTermId: undefined }

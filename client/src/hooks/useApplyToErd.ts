@@ -194,6 +194,26 @@ interface ExecuteDiffPhaseParams {
   onFallback: (droppedCount: number, error: unknown) => void;
 }
 
+/**
+ * 승인 결과의 테이블별 컬럼 순서가 현재 문서와 같은지 판정한다. 증분 계획은 컬럼 순서를 연산으로 보지 않으므로
+ * 무변경(쓰기 생략) 판정에 따로 더한다 — 전체 교체는 텍스트의 컬럼 순서를 저장한다(dev 동작).
+ *
+ * @param approved    작성기가 승인한 파싱 결과
+ * @param beforeNodes 적용 전 저장 노드
+ * @returns 모든 테이블의 컬럼 이름 순서가 같으면 true
+ */
+function hasSameColumnOrder(approved: DdlParseResult, beforeNodes: readonly TableNode[]): boolean {
+  const byLabel = new Map(beforeNodes.map((node) => [node.data.label, node.data.columns]));
+  return approved.tables.every((table) => {
+    const columns = byLabel.get(table.name);
+    return (
+      columns !== undefined &&
+      columns.length === table.columns.length &&
+      columns.every((column, index) => column.name === table.columns[index].name)
+    );
+  });
+}
+
 /** 문서 명령 거절은 전체 교체나 일반 오류 알림으로 재시도하지 않는다. */
 class DiagramApplyRejectedError extends Error {}
 
@@ -595,7 +615,7 @@ export function useApplyToErd({
       try {
         unchanged =
           buildApprovedDiffPlan(applicableResult, beforeNodes, beforeEdges).summary
-            .totalOperations === 0;
+            .totalOperations === 0 && hasSameColumnOrder(applicableResult, beforeNodes);
       } catch {
         unchanged = false;
       }

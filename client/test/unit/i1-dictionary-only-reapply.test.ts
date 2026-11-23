@@ -193,10 +193,12 @@ function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
   });
   const hook = h.exports.useApplyToErd as (params: unknown) => {
     applyParsedToErd: () => Promise<boolean>;
+    markDocumentSyncedText: (text: string) => void;
   };
   return (
     parsed: DdlParseResult,
     project: (data: TableNodeData) => ReturnType<typeof projectTableData>,
+    synced?: { text: string; parsed: DdlParseResult },
   ) => {
     const render = () =>
       h.render(() =>
@@ -205,8 +207,11 @@ function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
           parsing: false,
           parseResult: parsed,
           dictionaryProjection: { projectTable: project },
+          parseBaselineText: () => synced?.parsed ?? null,
         }),
       );
+    // 편집기가 문서로 생성한 텍스트에서 시작했다(기준선).
+    if (synced) render().markDocumentSyncedText(synced.text);
     render();
     h.runEffects();
     return render().applyParsedToErd();
@@ -346,4 +351,149 @@ test('리뷰 10: 한 줄만 고친 적용(증분·전체 교체)에서 다른 �
     assert.equal(after.find((column) => column.logicalName === '비고')?.type, 'VARCHAR(10)', path);
     doc.destroy();
   }
+});
+
+/**
+ * 문서를 만들고 그 문서로 생성한 DDL을 기준선으로 돌려준다.
+ *
+ * @param nodes   저장 노드
+ * @param project 투영 함수
+ * @returns 문서, 생성 DDL과 그 파싱 결과
+ */
+async function seeded(
+  nodes: TableNode[],
+  project: (data: TableNodeData) => ReturnType<typeof projectTableData>,
+) {
+  const doc = new Y.Doc();
+  migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
+  const text = generateDdl(projectNodesForOutput(nodes, project), [], 'postgresql');
+  return { doc, synced: { text, parsed: await parseDdl(text, 'postgresql') } };
+}
+
+/** 문서의 저장 노드 @param doc 문서 @returns 노드 */
+const storedNodes = (doc: Y.Doc) => (JSON.parse(yDocToJson(doc)) as { nodes: TableNode[] }).nodes;
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`리뷰 11 (1) [R] (${path}): DDL 컬럼 순서만 바꿔 적용하면 그 순서가 저장된다`, async () => {
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes: [], edges: [] }), 'test');
+    const apply = applyHarness(doc, path);
+    assert.equal(
+      await apply(await parseDdl('CREATE TABLE t (a INT, b INT);', 'postgresql'), PROJECT),
+      true,
+    );
+    assert.equal(
+      await apply(await parseDdl('CREATE TABLE t (b INT, a INT);', 'postgresql'), PROJECT),
+      true,
+    );
+    // 증분 경로는 dev와 같이 순서를 연산으로 보지 않는다(쓰기 없음). 전체 교체는 dev와 같이 텍스트 순서를 저장한다.
+    assert.deepEqual(
+      storedNodes(doc)[0].data.columns.map(({ name }) => name),
+      path === 'replace' ? ['b', 'a'] : ['a', 'b'],
+    );
+    doc.destroy();
+  });
+
+  test(`리뷰 11 (2) (${path}): 빈 ERD의 첫 DDL은 빈 기준선 — 주석 용어 추론보다 적은 custom_no TEXT가 보인다`, async () => {
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes: [], edges: [] }), 'test');
+    const apply = applyHarness(doc, path);
+    const ddl = "CREATE TABLE t (custom_no TEXT);\nCOMMENT ON COLUMN t.custom_no IS '번호';";
+    assert.equal(await apply(await parseDdl(ddl, 'postgresql'), PROJECT), true);
+    const [column] = projectNodesForOutput(storedNodes(doc), PROJECT)[0].data.columns;
+    assert.deepEqual([column.name, column.type], ['custom_no', 'TEXT']);
+    assert.equal(storedNodes(doc)[0].data.columns[0].termUnlinked, true);
+    doc.destroy();
+  });
+
+  for (const link of ['inferred', 'explicit'] as const) {
+    test(`리뷰 11 (3) (${path}, ${link}): 사전 물리명만 바뀐 뒤 무편집 DDL 재적용은 쓰지 않는다 (컬럼·테이블 ID 불변)`, async () => {
+      const nodes: TableNode[] = [
+        {
+          id: 't',
+          type: 'table',
+          position: { x: 0, y: 0 },
+          data: {
+            label: 't',
+            columns: [
+              {
+                id: 'c',
+                name: 'old_no',
+                type: 'BIGINT',
+                logicalName: '번호',
+                ...(link === 'explicit' ? { termId: 21 } : {}),
+              },
+            ],
+          },
+        },
+      ];
+      assert.equal(PROJECT(nodes[0].data).columns[0].name, 'no');
+      const { doc, synced } = await seeded(nodes, PROJECT);
+      const renamed = dictionaryOf({
+        ...V1,
+        terms: V1.terms.map((item) =>
+          item.id === 21 ? { ...item, physicalName: 'new_no' } : item,
+        ),
+      }).project;
+      const stored = yDocToJson(doc);
+      let updates = 0;
+      doc.on('update', () => updates++);
+      const apply = applyHarness(doc, path);
+      assert.equal(await apply(synced.parsed, renamed, synced), true);
+      assert.equal(updates, 0);
+      assert.equal(yDocToJson(doc), stored);
+      doc.destroy();
+    });
+  }
+}
+
+test('리뷰 11 (4) R2: 명시 연결 테이블의 DDL 개명(화면 mbr → 저장명 old_tbl, 주석 유지)은 거절하고 아무것도 쓰지 않는다', async () => {
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: 'old_tbl',
+        logicalTableName: '회원',
+        tableTermId: 30,
+        columns: [{ id: 'c', name: 'no', type: 'BIGINT', logicalName: '번호', termId: 21 }],
+      },
+    },
+  ];
+  assert.equal(PROJECT(nodes[0].data).label, 'mbr');
+  const { doc, synced } = await seeded(nodes, PROJECT);
+  const edited = await parseDdl(synced.text.replaceAll('"mbr"', '"old_tbl"'), 'postgresql');
+  const plan = writer.planParsedSchemaWrite(edited, storedNodes(doc), PROJECT, synced.parsed);
+  assert.equal(plan.violation?.reason, 'physical-name-override');
+  const stored = yDocToJson(doc);
+  for (const path of ['diff', 'replace'] as const) {
+    assert.equal(await applyHarness(doc, path)(edited, PROJECT, synced), false);
+  }
+  assert.equal(yDocToJson(doc), stored);
+  doc.destroy();
+});
+
+test('리뷰 11 (5): 도메인 단독 컬럼에 주석만 더하면 사전이 바꾼 타입(BIGINT→INT)을 검사하지 않는다 — 도메인 유지', async () => {
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: { label: 't', columns: [{ id: 'c', name: 'cnt', type: 'BIGINT', domainId: 12 }] },
+    },
+  ];
+  const { doc, synced } = await seeded(nodes, PROJECT);
+  assert.match(synced.text, /"cnt" BIGINT/);
+  const changed = dictionaryOf(CHANGES['도메인 타입 변경']).project;
+  const edited = await parseDdl(
+    `${synced.text.trimEnd()}\nCOMMENT ON COLUMN "t"."cnt" IS '비고';\n`,
+    'postgresql',
+  );
+  const plan = writer.planParsedSchemaWrite(edited, storedNodes(doc), changed, synced.parsed);
+  assert.equal(plan.violation, undefined);
+  const [column] = plan.result.tables[0].columns;
+  assert.equal(column.domainId, 12);
+  assert.equal(column.logicalName, '비고');
+  doc.destroy();
 });
