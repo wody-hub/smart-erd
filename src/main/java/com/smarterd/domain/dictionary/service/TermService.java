@@ -142,7 +142,7 @@ public class TermService {
             normalizedKeyword == null
                 ? termRepository.findByDictionarySet(context.dictionarySet(), pageable)
                 : termRepository.searchByDictionarySet(context.dictionarySet(), normalizedKeyword, pageable)
-        ).map(this::toTermResult);
+        ).map(TermService::toTermResult);
         return resultPage;
     }
 
@@ -159,7 +159,7 @@ public class TermService {
         final var terms = termRepository
             .findByDictionarySetOrderByLogicalNameAscIdAsc(context.dictionarySet())
             .stream()
-            .map(this::toTermResult)
+            .map(TermService::toTermResult)
             .toList();
         return new TermExportResult(context.dictionarySet().getName(), terms);
     }
@@ -425,7 +425,7 @@ public class TermService {
      * @param term 용어 엔티티
      * @return 서비스 계층 용어 결과
      */
-    private TermResult toTermResult(Term term) {
+    static TermResult toTermResult(Term term) {
         final var domain = term.getDomain();
         return new TermResult(
             term.getId(),

@@ -62,7 +62,7 @@ public class WordController {
             request.physicalName(),
             request.description()
         );
-        return ResponseEntity.status(HttpStatus.CREATED).body(toWordResponse(result));
+        return ResponseEntity.status(HttpStatus.CREATED).body(WordResponse.from(result));
     }
 
     @Operation(summary = "단어 목록 조회")
@@ -82,7 +82,7 @@ public class WordController {
     ) {
         final var resultPage = wordService
             .getWords(jwt.getSubject(), teamId, setId, page, size, keyword)
-            .map(this::toWordResponse);
+            .map(WordResponse::from);
         return ResponseEntity.ok(PageResponse.from(resultPage));
     }
 
@@ -96,7 +96,7 @@ public class WordController {
         @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
         @Parameter(description = "단어 ID") @PathVariable Long wordId
     ) {
-        return ResponseEntity.ok(toWordResponse(wordService.getWord(jwt.getSubject(), teamId, setId, wordId)));
+        return ResponseEntity.ok(WordResponse.from(wordService.getWord(jwt.getSubject(), teamId, setId, wordId)));
     }
 
     @Operation(summary = "단어 수정")
@@ -112,7 +112,7 @@ public class WordController {
         @Valid @RequestBody UpdateWordRequest request
     ) {
         return ResponseEntity.ok(
-            toWordResponse(
+            WordResponse.from(
                 wordService.updateWord(
                     jwt.getSubject(),
                     teamId,
@@ -143,25 +143,5 @@ public class WordController {
     ) {
         wordService.deleteWord(jwt.getSubject(), teamId, setId, wordId, expectedVersion);
         return ResponseEntity.noContent().build();
-    }
-
-    /**
-     * 서비스 계층 단어 결과를 HTTP 응답 DTO로 변환한다.
-     *
-     * @param result 서비스 계층 결과
-     * @return HTTP 응답 DTO
-     */
-    private WordResponse toWordResponse(WordResult result) {
-        return new WordResponse(
-            result.id(),
-            result.logicalName(),
-            result.physicalName(),
-            result.description(),
-            result.teamId(),
-            result.dictionarySetId(),
-            result.createdAt(),
-            result.updatedAt(),
-            result.version()
-        );
     }
 }

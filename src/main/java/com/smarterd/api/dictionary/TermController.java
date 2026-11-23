@@ -75,7 +75,7 @@ public class TermController {
             request.domainId(),
             request.description()
         );
-        return ResponseEntity.status(HttpStatus.CREATED).body(toTermResponse(result));
+        return ResponseEntity.status(HttpStatus.CREATED).body(TermResponse.from(result));
     }
 
     /**
@@ -102,7 +102,7 @@ public class TermController {
     ) {
         final var resultPage = termService
             .getTerms(jwt.getSubject(), teamId, setId, page, size, keyword)
-            .map(this::toTermResponse);
+            .map(TermResponse::from);
         return ResponseEntity.ok(PageResponse.from(resultPage));
     }
 
@@ -124,7 +124,7 @@ public class TermController {
         @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
         @Parameter(description = "용어 ID") @PathVariable Long termId
     ) {
-        return ResponseEntity.ok(toTermResponse(termService.getTerm(jwt.getSubject(), teamId, setId, termId)));
+        return ResponseEntity.ok(TermResponse.from(termService.getTerm(jwt.getSubject(), teamId, setId, termId)));
     }
 
     /**
@@ -149,7 +149,7 @@ public class TermController {
         @Valid @RequestBody UpdateTermRequest request
     ) {
         return ResponseEntity.ok(
-            toTermResponse(
+            TermResponse.from(
                 termService.updateTerm(
                     jwt.getSubject(),
                     teamId,
@@ -216,28 +216,6 @@ public class TermController {
         @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
         @Parameter(description = "삭제된 용어 ID") @PathVariable Long termId
     ) {
-        return ResponseEntity.ok(toTermResponse(termService.restoreTerm(jwt.getSubject(), teamId, setId, termId)));
-    }
-
-    /**
-     * 서비스 계층 용어 결과를 HTTP 응답 DTO로 변환한다.
-     *
-     * @param result 서비스 계층 결과
-     * @return HTTP 응답 DTO
-     */
-    private TermResponse toTermResponse(TermResult result) {
-        return new TermResponse(
-            result.id(),
-            result.logicalName(),
-            result.physicalName(),
-            result.description(),
-            result.teamId(),
-            result.dictionarySetId(),
-            result.domainId(),
-            result.domainLogicalName(),
-            result.createdAt(),
-            result.updatedAt(),
-            result.version()
-        );
+        return ResponseEntity.ok(TermResponse.from(termService.restoreTerm(jwt.getSubject(), teamId, setId, termId)));
     }
 }

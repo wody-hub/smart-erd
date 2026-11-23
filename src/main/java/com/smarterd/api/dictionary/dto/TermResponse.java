@@ -1,6 +1,7 @@
 package com.smarterd.api.dictionary.dto;
 
 import com.smarterd.domain.dictionary.entity.Term;
+import com.smarterd.domain.dictionary.service.TermService.TermResult;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 
@@ -63,6 +64,28 @@ public record TermResponse(
             term.getCreatedAt(),
             term.getUpdatedAt(),
             term.getVersion()
+        );
+    }
+
+    /**
+     * 서비스 계층 결과로부터 응답 DTO를 생성한다.
+     *
+     * @param result 서비스 계층 결과
+     * @return 응답 DTO
+     */
+    public static TermResponse from(TermResult result) {
+        return new TermResponse(
+            result.id(),
+            result.logicalName(),
+            result.physicalName(),
+            result.description(),
+            result.teamId(),
+            result.dictionarySetId(),
+            result.domainId(),
+            result.domainLogicalName(),
+            result.createdAt(),
+            result.updatedAt(),
+            result.version()
         );
     }
 }

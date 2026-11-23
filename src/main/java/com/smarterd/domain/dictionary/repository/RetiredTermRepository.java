@@ -17,6 +17,14 @@ public interface RetiredTermRepository extends JpaRepository<RetiredTerm, Long>,
     List<RetiredTerm> findByDictionarySetIdOrderByLogicalNameAscIdAsc(Long dictionarySetId);
 
     /**
+     * 세트의 묘비 수를 센다.
+     *
+     * @param dictionarySetId 사전 세트 ID
+     * @return 묘비 수
+     */
+    long countByDictionarySetId(Long dictionarySetId);
+
+    /**
      * 세트의 묘비를 삭제한다 (세트 삭제 시).
      *
      * @param dictionarySetId 사전 세트 ID

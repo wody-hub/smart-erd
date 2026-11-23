@@ -154,7 +154,7 @@ public class DomainService {
             normalizedKeyword == null
                 ? domainRepository.findByDictionarySet(context.dictionarySet(), pageable)
                 : domainRepository.searchByDictionarySet(context.dictionarySet(), normalizedKeyword, pageable)
-        ).map(this::toDomainResult);
+        ).map(DomainService::toDomainResult);
         return resultPage;
     }
 
@@ -171,7 +171,7 @@ public class DomainService {
         final var domains = domainRepository
             .findByDictionarySetOrderByLogicalNameAscIdAsc(context.dictionarySet())
             .stream()
-            .map(this::toDomainResult)
+            .map(DomainService::toDomainResult)
             .toList();
         return new DomainExportResult(context.dictionarySet().getName(), domains);
     }
@@ -391,7 +391,7 @@ public class DomainService {
      * @param domain 도메인 엔티티
      * @return 서비스 계층 도메인 결과
      */
-    private DomainResult toDomainResult(Domain domain) {
+    static DomainResult toDomainResult(Domain domain) {
         final var typeComponents = DomainPhysicalTypeSupport.resolve(
             domain.getPhysicalType(),
             domain.getDataType(),

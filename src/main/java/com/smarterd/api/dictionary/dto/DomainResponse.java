@@ -1,6 +1,7 @@
 package com.smarterd.api.dictionary.dto;
 
 import com.smarterd.domain.dictionary.entity.Domain;
+import com.smarterd.domain.dictionary.service.DomainService.DomainResult;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 
@@ -74,6 +75,31 @@ public record DomainResponse(
             domain.getCreatedAt(),
             domain.getUpdatedAt(),
             domain.getVersion()
+        );
+    }
+
+    /**
+     * 서비스 계층 결과로부터 응답 DTO를 생성한다.
+     *
+     * @param result 서비스 계층 결과
+     * @return 응답 DTO
+     */
+    public static DomainResponse from(DomainResult result) {
+        return new DomainResponse(
+            result.id(),
+            result.logicalName(),
+            result.domainGroup(),
+            result.domainClassification(),
+            result.dataType(),
+            result.dataLength(),
+            result.dataScale(),
+            result.physicalType(),
+            result.description(),
+            result.teamId(),
+            result.dictionarySetId(),
+            result.createdAt(),
+            result.updatedAt(),
+            result.version()
         );
     }
 }

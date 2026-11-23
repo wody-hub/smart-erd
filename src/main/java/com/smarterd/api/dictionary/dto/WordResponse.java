@@ -1,6 +1,7 @@
 package com.smarterd.api.dictionary.dto;
 
 import com.smarterd.domain.dictionary.entity.Word;
+import com.smarterd.domain.dictionary.service.WordResult;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 
@@ -31,6 +32,26 @@ public record WordResponse(
             word.getCreatedAt(),
             word.getUpdatedAt(),
             word.getVersion()
+        );
+    }
+
+    /**
+     * 서비스 계층 결과로부터 응답 DTO를 생성한다.
+     *
+     * @param result 서비스 계층 결과
+     * @return 응답 DTO
+     */
+    public static WordResponse from(WordResult result) {
+        return new WordResponse(
+            result.id(),
+            result.logicalName(),
+            result.physicalName(),
+            result.description(),
+            result.teamId(),
+            result.dictionarySetId(),
+            result.createdAt(),
+            result.updatedAt(),
+            result.version()
         );
     }
 }

@@ -79,7 +79,7 @@ public class DomainController {
             request.dataScale(),
             request.description()
         );
-        return ResponseEntity.status(HttpStatus.CREATED).body(toDomainResponse(result));
+        return ResponseEntity.status(HttpStatus.CREATED).body(DomainResponse.from(result));
     }
 
     /**
@@ -106,7 +106,7 @@ public class DomainController {
     ) {
         final var resultPage = domainService
             .getDomains(jwt.getSubject(), teamId, setId, page, size, keyword)
-            .map(this::toDomainResponse);
+            .map(DomainResponse::from);
         return ResponseEntity.ok(PageResponse.from(resultPage));
     }
 
@@ -128,7 +128,9 @@ public class DomainController {
         @Parameter(description = "사전 세트 ID") @PathVariable Long setId,
         @Parameter(description = "도메인 ID") @PathVariable Long domainId
     ) {
-        return ResponseEntity.ok(toDomainResponse(domainService.getDomain(jwt.getSubject(), teamId, setId, domainId)));
+        return ResponseEntity.ok(
+            DomainResponse.from(domainService.getDomain(jwt.getSubject(), teamId, setId, domainId))
+        );
     }
 
     /**
@@ -153,7 +155,7 @@ public class DomainController {
         @Valid @RequestBody UpdateDomainRequest request
     ) {
         return ResponseEntity.ok(
-            toDomainResponse(
+            DomainResponse.from(
                 domainService.updateDomain(
                     jwt.getSubject(),
                     teamId,
@@ -198,30 +200,5 @@ public class DomainController {
     ) {
         domainService.deleteDomain(jwt.getSubject(), teamId, setId, domainId, expectedVersion);
         return ResponseEntity.noContent().build();
-    }
-
-    /**
-     * 서비스 계층 도메인 결과를 HTTP 응답 DTO로 변환한다.
-     *
-     * @param result 서비스 계층 결과
-     * @return HTTP 응답 DTO
-     */
-    private DomainResponse toDomainResponse(DomainResult result) {
-        return new DomainResponse(
-            result.id(),
-            result.logicalName(),
-            result.domainGroup(),
-            result.domainClassification(),
-            result.dataType(),
-            result.dataLength(),
-            result.dataScale(),
-            result.physicalType(),
-            result.description(),
-            result.teamId(),
-            result.dictionarySetId(),
-            result.createdAt(),
-            result.updatedAt(),
-            result.version()
-        );
     }
 }

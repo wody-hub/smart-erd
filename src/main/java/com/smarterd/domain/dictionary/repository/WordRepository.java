@@ -19,6 +19,14 @@ public interface WordRepository extends JpaRepository<Word, Long> {
 
     List<Word> findByDictionarySetOrderByLogicalNameAscIdAsc(DictionarySet dictionarySet);
 
+    /**
+     * 세트에 속한 항목 수를 센다.
+     *
+     * @param dictionarySet 사전 세트
+     * @return 항목 수
+     */
+    long countByDictionarySet(DictionarySet dictionarySet);
+
     Page<Word> findByDictionarySet(DictionarySet dictionarySet, Pageable pageable);
 
     @Query(
