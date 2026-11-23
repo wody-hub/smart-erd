@@ -501,9 +501,9 @@ export class YjsProvider {
         if (payload.length === 1 && payload[0] >= 1 && payload[0] <= CLIENT_PROTOCOL_VERSION) {
           const requestedVersion = this.requestedProtocolVersion();
           this.negotiatedProtocolVersion = payload[0];
+          // 요청보다 낮은 capability는 모두 강등(4→3 포함): 이 세션의 투영·handoff 계약을 보장할 수 없다.
           this.protocolDowngraded =
-            requestedVersion >= MIN_HANDOFF_PROTOCOL_VERSION &&
-            payload[0] < MIN_HANDOFF_PROTOCOL_VERSION;
+            requestedVersion >= MIN_HANDOFF_PROTOCOL_VERSION && payload[0] < requestedVersion;
           probeMark('ws-protocol-negotiated', {
             requestedVersion,
             negotiatedVersion: payload[0],

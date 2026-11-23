@@ -151,9 +151,10 @@ for (const room of ['empty', 'snapshot-null-content', 'populated']) {
     clock.advance(1_000);
     await new Promise<void>((resolve) => setImmediate(resolve));
     sockets[1].open();
-    sockets[1].receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 3]));
+    // 재연결도 요청과 같은 capability(4)로 확정돼야 한다(낮으면 강등 종결).
+    sockets[1].receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
     sockets[1].receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP2, 0, 0]));
-    assert.equal(ready(), false, 'v3 peer의 빈 STEP2는 편집이나 전체 저장을 허용하지 않는다');
+    assert.equal(ready(), false, 'peer의 빈 STEP2는 편집이나 전체 저장을 허용하지 않는다');
     assert.equal(runtime.getHydratedSnapshot(), null);
     sockets[0].receive(new Uint8Array([0x0f]));
     sockets[0].receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP2, 0, 0]));
@@ -259,11 +260,13 @@ for (const negotiated of [undefined, 1, 2, 3, 4]) {
       onInitializationDelayed: (() => void) | null;
       onSyncStateChange: ((next: boolean) => void) | null;
     };
-    // 명시적 v1/v2 요청은 기존 STEP2 규칙을 쓴다. 기본 요청(4)은 서버가 4를 수락했을 때 handoff만 기다린다.
+    // 명시적 v1/v2 요청은 기존 STEP2 규칙을 쓴다. 요청과 같은 capability만 확정이다(낮으면 강등).
     const provider = new Provider(doc, {
       diagramId: 'd',
       getTicket: async () => ({ ticket: '' }),
-      ...(negotiated === 1 || negotiated === 2 ? { protocolVersion: negotiated } : {}),
+      ...(negotiated === 1 || negotiated === 2 || negotiated === 3
+        ? { protocolVersion: negotiated }
+        : {}),
     });
     let delayed = 0;
     let hydratedBaseline: Uint8Array | null = null;
@@ -579,54 +582,164 @@ test('E (Sol ⑤): 오프라인 변경은 onopen에서도 capability 확정 전�
   doc.destroy();
 });
 
-test('E: 강등 종결·다시 연결에서 미송신 편집은 세션이 보존해 다음 문서에 되살리고 협상 뒤 보낸다', async () => {
+
+/** 가짜 소켓 provider 하네스. @returns 하네스 */
+function providerHarness() {
+  const clock = testClock();
+  const sockets: Array<{
+    readyState: number;
+    sent: Uint8Array[];
+    closed: boolean;
+    onopen: () => void;
+    onclose: (event: unknown) => void;
+    onmessage: (event: { data: ArrayBuffer }) => void;
+    receive: (bytes: Uint8Array) => void;
+    open: () => void;
+    close: () => void;
+  }> = [];
+  class Socket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    sent: Uint8Array[] = [];
+    closed = false;
+    onopen = () => {};
+    onclose = (_event: unknown) => {};
+    onmessage = (_event: { data: ArrayBuffer }) => {};
+    constructor() {
+      sockets.push(this);
+    }
+    send(bytes: Uint8Array) {
+      this.sent.push(bytes);
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+      this.onclose({ code: 1000, reason: '' });
+    }
+    receive(bytes: Uint8Array) {
+      this.onmessage({ data: bytes.buffer as ArrayBuffer });
+    }
+    open() {
+      this.readyState = 1;
+      this.onopen();
+    }
+  }
+  const h = sourceHookHarness(
+    'src/collaboration/YjsProvider.ts',
+    {
+      yjs: Y,
+      'collaboration-protocol': {
+        ...protocolConstants,
+        collaborationProtocolGate: new ClientProtocolGate(),
+        isProtocolTooOldError,
+      },
+      ws,
+      platform: { getWsBaseUrl: () => 'ws://local' },
+    },
+    { WebSocket: Socket, TextEncoder, ArrayBuffer, ...clock.globals },
+  );
+  const Provider = h.exports.YjsProvider as new (...args: unknown[]) => {
+    connect: () => void;
+    destroy: () => void;
+    isSynced: () => boolean;
+    hasUnsentLocalChanges: () => boolean;
+    onConnectionIssueDetected: ((issue: string | null) => void) | null;
+  };
+  const updates = (socket: { sent: Uint8Array[] }) =>
+    socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.YJS_UPDATE);
+  return { clock, sockets, Provider, updates, settle: () => new Promise<void>((r) => setImmediate(r)) };
+}
+
+test('Astra 공백 1: 4→3 capability는 강등으로 종결된다 — 대기 0x03 0건, 스냅샷 뒤에도 편집 잠김, 자동 재연결 없음', async () => {
+  const { clock, sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  doc.getMap('tables').set('offline', 'edit');
+  const provider = new Provider(doc, { diagramId: 'd', getTicket: async () => ({ ticket: '' }) });
+  const issues: (string | null)[] = [];
+  provider.onConnectionIssueDetected = (issue) => issues.push(issue);
+  provider.connect();
+  await settle();
+  sockets[0].open();
+  sockets[0].receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 3]));
+  assert.equal(sockets[0].closed, true);
+  assert.equal(issues.at(-1), 'server-protocol-unsupported');
+  assert.equal(updates(sockets[0]).length, 0, '4→3에서도 대기 변경을 보내지 않는다');
+  const remote = new Y.Doc();
+  remote.getMap('tables').set('server', 'x');
+  sockets[0].receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(remote)]));
+  assert.equal(provider.isSynced(), false);
+  clock.advance(120_000);
+  await settle();
+  assert.equal(sockets.length, 1);
+  assert.equal(doc.getMap('tables').get('offline'), 'edit', '미송신 편집은 문서에 남아 있다(폐기·되살리기 없음)');
+  remote.destroy();
+  provider.destroy();
+  doc.destroy();
+});
+
+test('Astra 공백 1: 연속 재연결 — 오프라인 편집은 협상 확정된 첫 연결에서 한 번 보내 상대 Y.Doc에 닿고, 재연결에서 다시 보내지 않는다', async () => {
+  const { clock, sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const provider = new Provider(doc, { diagramId: 'd', getTicket: async () => ({ ticket: '' }) });
+  // 오프라인(소켓 전) 편집은 provider의 대기 로컬 상태로 큐에 남는다.
+  doc.getMap('tables').set('offline', 'edit');
+  provider.connect();
+  await settle();
+  sockets[0].open();
+  assert.equal(updates(sockets[0]).length, 0);
+  sockets[0].receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+  assert.equal(updates(sockets[0]).length, 1);
+  const peer = new Y.Doc();
+  Y.applyUpdate(peer, updates(sockets[0])[0].subarray(1));
+  assert.equal(peer.getMap('tables').get('offline'), 'edit', '상대 Y.Doc에 닿는다');
+  assert.equal(provider.hasUnsentLocalChanges(), false);
+  // 연결이 끊기고 재연결
+  sockets[0].close();
+  clock.advance(5_000);
+  await settle();
+  assert.equal(sockets.length, 2, '비정상 종료는 재연결한다');
+  sockets[1].open();
+  sockets[1].receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+  assert.equal(updates(sockets[1]).length, 0, '이미 보낸 편집은 다시 보내지 않는다');
+  doc.getMap('tables').set('after', 'reconnect');
+  assert.equal(updates(sockets[1]).length, 1, '새 편집은 즉시 보낸다');
+  peer.destroy();
+  provider.destroy();
+  doc.destroy();
+});
+
+test('Astra 공백 1: 문서 전환(A→B)에서 세션은 되살리기를 하지 않으므로 A 상태가 B로 새지 않는다', async () => {
   const { DiagramCollaborationProviderSession } = await import(
     '../../src/collaboration/channel/diagram/diagram-collaboration-provider-session.js'
   );
-  const first = new Y.Doc();
-  first.getMap('tables').set('unsent', 'edit');
-  let recovered: Uint8Array | null = null;
-  const fakeProvider = { hasUnsentLocalChanges: () => true };
-  const makeSession = (doc: Y.Doc) =>
+  const makeSession = (doc: Y.Doc, id: string) =>
     new DiagramCollaborationProviderSession({
       collaborationBootstrap: { content: null, hasYdocSnapshot: false, contentRevision: '1' },
       sharedDocumentEngine: { getDocument: () => doc } as never,
       snapshotCodec: {} as never,
-      diagramId: 'd',
+      diagramId: id,
       teamId: 't',
       projectId: 'p',
       initYDoc: () => {},
       destroyYDoc: () => {},
       resetCollaboration: () => {},
       resetRuntimeState: () => {},
-      createProviderLifecycle: ((options: { onProviderReady: (p: unknown) => void }) => ({
-        setup: async () => options.onProviderReady(fakeProvider),
-        dispose: () => {},
-      })) as never,
+      createProviderLifecycle: (() => ({ setup: async () => {}, dispose: () => {} })) as never,
       updatePreviewMode: () => {},
       onProviderReady: () => {},
       onProviderDisposed: () => {},
-      takeRecoveredLocalState: () => {
-        const value = recovered;
-        recovered = null;
-        return value;
-      },
-      onUnsentLocalState: (update: Uint8Array) => {
-        recovered = update;
-      },
     });
-  const session1 = makeSession(first);
-  await session1.setup();
-  session1.dispose();
-  assert.ok(recovered, '미송신 편집을 보존했다');
-  const second = new Y.Doc();
-  const sent: unknown[] = [];
-  second.on('update', (_u: Uint8Array, origin: unknown) => sent.push(origin));
-  const session2 = makeSession(second);
-  await session2.setup();
-  assert.equal(second.getMap('tables').get('unsent'), 'edit', '새 문서에 되살렸다');
-  assert.deepEqual(sent, ['recovered-local'], '로컬 origin이라 provider가 협상 뒤 보낸다');
-  session2.dispose();
-  first.destroy();
-  second.destroy();
+  const a = new Y.Doc();
+  a.getMap('tables').set('unsent-in-a', 'edit');
+  const sessionA = makeSession(a, 'A');
+  await sessionA.setup();
+  sessionA.dispose();
+  const b = new Y.Doc();
+  const sessionB = makeSession(b, 'B');
+  await sessionB.setup();
+  assert.equal(b.getMap('tables').size, 0, 'B 문서는 비어 있다');
+  sessionB.dispose();
+  a.destroy();
+  b.destroy();
 });
