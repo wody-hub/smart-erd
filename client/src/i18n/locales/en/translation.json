@@ -1883,6 +1883,8 @@
       "confirmLostDictionaryState": "Applying removes {{references}} dictionary references and {{unlinkMarkers}} unlink markers.",
       "confirmMatchByOrder": "Items with the same name are matched from top to bottom.",
       "dictionaryFieldLockedApply": "The dictionary term controls the physical name, domain and type of {{table}}.{{column}}. Restore the original value or unlink the column on the canvas.",
+      "dictionaryTableLockedApply": "The dictionary term controls the name and logical name of table {{table}}. Restore the original name or unlink the table on the canvas.",
+      "dictionaryLinkedMissingApply": "{{target}} is linked to a dictionary term but was not found in the text, so no changes were applied. To delete it, refresh the editor and remove its line.",
       "duplicateTablePhysicalNameApply": "The physical name of {{table}} collides with the stored name of another table. No changes were applied.",
       "largeDiagramWarning": "Large diagram range detected ({{count}} tables). Auto-apply is limited; manual apply is recommended.",
       "diffFallbackApplied": "Incremental apply failed, so full replacement was used. {{dropped}} group memberships were excluded.",

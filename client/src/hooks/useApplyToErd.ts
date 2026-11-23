@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
 import {
+  annotateBaseline,
   buildApprovedDiffPlan,
   planParsedSchemaWrite,
   type DictionaryWriteApproved,
@@ -195,23 +196,29 @@ interface ExecuteDiffPhaseParams {
 }
 
 /**
- * 승인 결과의 테이블별 컬럼 순서가 현재 문서와 같은지 판정한다. 증분 계획은 컬럼 순서를 연산으로 보지 않으므로
- * 무변경(쓰기 생략) 판정에 따로 더한다 — 전체 교체는 텍스트의 컬럼 순서를 저장한다(dev 동작).
+ * 승인 결과의 테이블 순서와 테이블별 컬럼 순서가 현재 문서와 같은지 판정한다. 증분 계획은 순서를 연산으로
+ * 보지 않으므로 무변경(쓰기 생략) 판정에 따로 더한다 — 전체 교체는 텍스트의 순서를 저장한다(dev 동작).
  *
  * @param approved    작성기가 승인한 파싱 결과
  * @param beforeNodes 적용 전 저장 노드
- * @returns 모든 테이블의 컬럼 이름 순서가 같으면 true
+ * @returns 테이블·컬럼 이름 순서가 모두 같으면 true
  */
-function hasSameColumnOrder(approved: DdlParseResult, beforeNodes: readonly TableNode[]): boolean {
+function hasSameOrder(approved: DdlParseResult, beforeNodes: readonly TableNode[]): boolean {
   const byLabel = new Map(beforeNodes.map((node) => [node.data.label, node.data.columns]));
-  return approved.tables.every((table) => {
-    const columns = byLabel.get(table.name);
-    return (
-      columns !== undefined &&
-      columns.length === table.columns.length &&
-      columns.every((column, index) => column.name === table.columns[index].name)
-    );
-  });
+  const sameTableOrder =
+    approved.tables.length === beforeNodes.length &&
+    approved.tables.every((table, index) => table.name === beforeNodes[index].data.label);
+  return (
+    sameTableOrder &&
+    approved.tables.every((table) => {
+      const columns = byLabel.get(table.name);
+      return (
+        columns !== undefined &&
+        columns.length === table.columns.length &&
+        columns.every((column, index) => column.name === table.columns[index].name)
+      );
+    })
+  );
 }
 
 /** 문서 명령 거절은 전체 교체나 일반 오류 알림으로 재시도하지 않는다. */
@@ -427,9 +434,15 @@ export function useApplyToErd({
       // 파싱이 끝나기 전에는 기준선을 모른다(보수).
       const seq = setBaseline(null);
       if (!parseBaselineText) return;
+      // 기준선 줄이 가리키는 문서 항목은 텍스트를 넣는 지금의 문서·사전으로 표시한다(파싱이 늦게 끝나도).
+      const nodesAtSync = diagramErdApplyRuntime.getCurrentNodes();
+      const { projectTable } = dictionaryProjection;
       const accept = (parsed: DdlParseResult | null) => {
         if (seq !== baselineSeqRef.current) return;
-        baselineRef.current = parsed && parsed.errors.length === 0 ? parsed : null;
+        baselineRef.current =
+          parsed && parsed.errors.length === 0
+            ? annotateBaseline(parsed, nodesAtSync, projectTable)
+            : null;
       };
       // 빈 텍스트는 빈 스키마다(파서마다 빈 입력 처리가 달라 직접 정한다).
       if (!text.trim()) {
@@ -447,7 +460,7 @@ export function useApplyToErd({
         accept(null);
       }
     },
-    [parseBaselineText, setBaseline],
+    [diagramErdApplyRuntime, dictionaryProjection, parseBaselineText, setBaseline],
   );
   /** 다이어그램별 동기화 정책 */
   const syncPolicy = useMemo(
@@ -572,8 +585,16 @@ export function useApplyToErd({
                 ? t('erd.codeEditor.duplicatePhysicalNameApply', { table, column })
                 : t('erd.codeEditor.duplicateTablePhysicalNameApply', { table }),
             );
-          } else {
+          } else if (violation.reason === 'linked-item-missing') {
+            toast.error(
+              t('erd.codeEditor.dictionaryLinkedMissingApply', {
+                target: column ? `${table}.${column}` : table,
+              }),
+            );
+          } else if (column) {
             toast.error(t('erd.codeEditor.dictionaryFieldLockedApply', { table, column }));
+          } else {
+            toast.error(t('erd.codeEditor.dictionaryTableLockedApply', { table }));
           }
         }
         return false;
@@ -615,12 +636,18 @@ export function useApplyToErd({
       try {
         unchanged =
           buildApprovedDiffPlan(applicableResult, beforeNodes, beforeEdges).summary
-            .totalOperations === 0 && hasSameColumnOrder(applicableResult, beforeNodes);
+            .totalOperations === 0 && hasSameOrder(applicableResult, beforeNodes);
       } catch {
         unchanged = false;
       }
       if (unchanged) {
-        setBaseline(parseResult);
+        setBaseline(
+          annotateBaseline(
+            parseResult,
+            diagramErdApplyRuntime.getCurrentNodes(),
+            dictionaryProjection.projectTable,
+          ),
+        );
         if (source === 'manual') {
           onManualSchemaApplied?.(parseResult);
           onManualApplySuccess?.();
@@ -651,7 +678,13 @@ export function useApplyToErd({
         });
         const replaceDurationMs = performance.now() - replaceStart;
         // 적용한 원문이 새 기준선이다(편집기 텍스트 = 문서).
-        setBaseline(parseResult);
+        setBaseline(
+          annotateBaseline(
+            parseResult,
+            diagramErdApplyRuntime.getCurrentNodes(),
+            dictionaryProjection.projectTable,
+          ),
+        );
         if (source === 'manual') {
           onManualSchemaApplied?.(parseResult);
         }

@@ -5,6 +5,7 @@
  * 실제 파서 → 저장 모델 작성기 → useApplyToErd(같은 훅 인스턴스 유지) → 실제 문서 적용기(Y.Doc).
  */
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
 import * as Y from 'yjs';
 import { sourceHookHarness } from '../helpers/source-hook-harness.js';
@@ -155,8 +156,22 @@ function dictionaryOf(version: DictionaryVersion) {
 function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
   const applier = new ErdDocumentMutationApplier(new YjsSharedDocumentEngine(doc));
   const nodes = () => (JSON.parse(yDocToJson(doc)) as { nodes: TableNode[] }).nodes;
+  /** 오류 토스트 (키와 값) */
+  const toasts: string[] = [];
   const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
-    'react-i18next': { useTranslation: () => ({ t: (key: string) => key }) },
+    'react-i18next': {
+      useTranslation: () => ({
+        t: (key: string, values?: object) => (values ? `${key} ${JSON.stringify(values)}` : key),
+      }),
+    },
+    sonner: {
+      toast: {
+        error: (message: string) => toasts.push(message),
+        success: () => undefined,
+        info: () => undefined,
+        warning: () => undefined,
+      },
+    },
     useAuthStore: { __esModule: true, default: () => 'user' },
     'use-diagram-erd-apply-actions': {
       useDiagramErdApplyActions: () => ({
@@ -193,29 +208,61 @@ function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
   });
   const hook = h.exports.useApplyToErd as (params: unknown) => {
     applyParsedToErd: () => Promise<boolean>;
+    executeApply: () => void;
     markDocumentSyncedText: (text: string) => void;
   };
-  return (
+  /** 투영 함수 */
+  type Project = (data: TableNodeData) => ReturnType<typeof projectTableData>;
+  /**
+   * 기준선을 정하고 렌더한다.
+   *
+   * @param parsed  적용할 파싱 결과
+   * @param project 적용 시점 사전
+   * @param synced  편집기가 문서로 생성한 텍스트에서 시작했으면 그 텍스트·파싱·당시 사전
+   * @returns 렌더 함수
+   */
+  const prepare = (
     parsed: DdlParseResult,
-    project: (data: TableNodeData) => ReturnType<typeof projectTableData>,
-    synced?: { text: string; parsed: DdlParseResult },
+    project: Project,
+    synced?: { text: string; parsed: DdlParseResult; project?: Project },
   ) => {
-    const render = () =>
+    const renderWith = (projectTable: Project) =>
       h.render(() =>
         hook({
           canEdit: true,
           parsing: false,
           parseResult: parsed,
-          dictionaryProjection: { projectTable: project },
+          dictionaryProjection: { projectTable },
           parseBaselineText: () => synced?.parsed ?? null,
         }),
       );
-    // 편집기가 문서로 생성한 텍스트에서 시작했다(기준선).
-    if (synced) render().markDocumentSyncedText(synced.text);
-    render();
+    // 편집기가 문서로 생성한 텍스트에서 시작했다(기준선 — 생성 당시 사전).
+    if (synced) renderWith(synced.project ?? project).markDocumentSyncedText(synced.text);
+    renderWith(project);
     h.runEffects();
-    return render().applyParsedToErd();
+    return () => renderWith(project);
   };
+  const apply = (
+    parsed: DdlParseResult,
+    project: Project,
+    synced?: { text: string; parsed: DdlParseResult; project?: Project },
+  ) => prepare(parsed, project, synced)().applyParsedToErd();
+  /**
+   * 수동 적용(확인 후 실행)한다.
+   *
+   * @param parsed  적용할 파싱 결과
+   * @param project 적용 시점 사전
+   * @param synced  기준선
+   */
+  const manual = async (
+    parsed: DdlParseResult,
+    project: Project,
+    synced?: { text: string; parsed: DdlParseResult; project?: Project },
+  ) => {
+    prepare(parsed, project, synced)().executeApply();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  return Object.assign(apply, { toasts, manual });
 }
 
 const DSL_TEXT = 'Table 회원 {\n  등록 일시\n  비고 ::TEXT\n  번호 ::BIGINT\n  수량\n}';
@@ -495,5 +542,208 @@ test('리뷰 11 (5): 도메인 단독 컬럼에 주석만 더하면 사전이 �
   const [column] = plan.result.tables[0].columns;
   assert.equal(column.domainId, 12);
   assert.equal(column.logicalName, '비고');
+  doc.destroy();
+});
+
+/** 사전 물리명(·논리명)만 바꾼 판 @param physicalName 물리명 @param logicalName 논리명 @returns 투영 */
+const renamedTerm21 = (physicalName: string, logicalName = '번호') =>
+  dictionaryOf({
+    ...V1,
+    terms: V1.terms.map((item) => (item.id === 21 ? { ...item, physicalName, logicalName } : item)),
+  }).project;
+
+/** 명시 연결(termId 21) 컬럼 하나짜리 문서 @param name 저장 물리명 @returns 노드 */
+const explicitDoc = (name = 'old_no'): TableNode[] => [
+  {
+    id: 't',
+    type: 'table',
+    position: { x: 0, y: 0 },
+    data: {
+      label: 't',
+      columns: [
+        { id: 'k', name: 'id', type: 'BIGINT' },
+        { id: 'c', name, type: 'BIGINT', logicalName: '번호', termId: 21 },
+      ],
+    },
+  },
+];
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`리뷰 12 (1) [R] (${path}): DDL 테이블 순서만 바꿔 적용하면 전체 교체는 그 순서를 저장한다`, async () => {
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes: [], edges: [] }), 'test');
+    const apply = applyHarness(doc, path);
+    const ab = 'CREATE TABLE a (x INT);\nCREATE TABLE b (y INT);';
+    const ba = 'CREATE TABLE b (y INT);\nCREATE TABLE a (x INT);';
+    assert.equal(await apply(await parseDdl(ab, 'postgresql'), PROJECT), true);
+    assert.equal(await apply(await parseDdl(ba, 'postgresql'), PROJECT), true);
+    assert.deepEqual(
+      storedNodes(doc).map(({ data }) => data.label),
+      path === 'replace' ? ['b', 'a'] : ['a', 'b'],
+    );
+    doc.destroy();
+  });
+
+  test(`리뷰 12 (2) (${path}): 사전 물리명 변경 뒤 명시 연결 컬럼의 주석만 바꾸면 R2 거절 (ID·termId 유지)`, async () => {
+    const { doc, synced } = await seeded(explicitDoc(), PROJECT);
+    const edited = synced.text.replace("IS '번호'", "IS '비고'");
+    assert.notEqual(edited, synced.text);
+    const stored = yDocToJson(doc);
+    const apply = applyHarness(doc, path);
+    await apply.manual(await parseDdl(edited, 'postgresql'), renamedTerm21('new_no'), {
+      ...synced,
+      project: PROJECT,
+    });
+    assert.equal(yDocToJson(doc), stored);
+    assert.equal(apply.toasts.length, 1);
+    doc.destroy();
+  });
+
+  test(`리뷰 12 (3) (${path}): 사전 논리명·물리명을 함께 바꾼 뒤 무편집 DDL 재적용은 쓰지 않는다 (명시 연결 유지)`, async () => {
+    const { doc, synced } = await seeded(explicitDoc(), PROJECT);
+    const stored = yDocToJson(doc);
+    let updates = 0;
+    doc.on('update', () => updates++);
+    const apply = applyHarness(doc, path);
+    await apply.manual(synced.parsed, renamedTerm21('new_no', '새번호'), {
+      ...synced,
+      project: PROJECT,
+    });
+    assert.equal(updates, 0);
+    assert.equal(yDocToJson(doc), stored);
+    assert.deepEqual(apply.toasts, []);
+    doc.destroy();
+  });
+
+  test(`리뷰 12 원칙 (${path}): 기준선에 있던 명시 연결 줄을 사용자가 지우면 삭제(R4), 기준선에 없던(이후 생긴) 명시 연결 컬럼이 텍스트에 없으면 거절`, async () => {
+    // 사용자 삭제: 기준선의 "no" 줄과 주석을 지운다 → 적용된다
+    const deleted = await seeded(explicitDoc('no'), PROJECT);
+    const removed = deleted.synced.text
+      .replace(/,\s*"no" BIGINT/, '')
+      .replace(/COMMENT ON COLUMN "t"\."no"[^\n]*\n?/, '');
+    assert.doesNotMatch(removed, /"no"/);
+    const applyDeleted = applyHarness(deleted.doc, path);
+    await applyDeleted.manual(await parseDdl(removed, 'postgresql'), PROJECT, deleted.synced);
+    // 전체 교체는 dev와 같이 ID를 새로 만든다 — 이름으로 확인한다
+    assert.deepEqual(
+      storedNodes(deleted.doc)[0].data.columns.map(({ name }) => name),
+      ['id'],
+    );
+    deleted.doc.destroy();
+    // 기준선 뒤에 생긴 명시 연결 컬럼: 기준선은 id만 있던 문서에서 생성했다 → 거절
+    const later = explicitDoc('no');
+    const { doc, synced } = await seeded(
+      [{ ...later[0], data: { ...later[0].data, columns: [later[0].data.columns[0]] } }],
+      PROJECT,
+    );
+    doc.destroy();
+    const live = new Y.Doc();
+    migrateJsonToYDoc(live, JSON.stringify({ nodes: later, edges: [] }), 'test');
+    const stored = yDocToJson(live);
+    const apply = applyHarness(live, path);
+    // 기준선 표시는 id만 있던 문서 시점이다
+    const before = new Y.Doc();
+    migrateJsonToYDoc(
+      before,
+      JSON.stringify({
+        nodes: [{ ...later[0], data: { ...later[0].data, columns: [later[0].data.columns[0]] } }],
+        edges: [],
+      }),
+      'test',
+    );
+    const plan = writer.planParsedSchemaWrite(
+      synced.parsed,
+      later,
+      PROJECT,
+      writer.annotateBaseline(synced.parsed, storedNodes(before), PROJECT),
+    );
+    assert.equal(plan.violation?.reason, 'linked-item-missing');
+    before.destroy();
+    await apply.manual(synced.parsed, PROJECT);
+    assert.equal(
+      yDocToJson(live),
+      stored,
+      '훅 기준선(적용 직전 문서와 맞춘 적 없음)에서도 지우지 않는다',
+    );
+    live.destroy();
+  });
+
+  test(`리뷰 12 (5) (${path}): 도메인 단독 컬럼에 용어 주석만 더하면 저장 타입은 그대로 (투영값을 저장하지 않음)`, async () => {
+    const nodes: TableNode[] = [
+      {
+        id: 't',
+        type: 'table',
+        position: { x: 0, y: 0 },
+        data: { label: 't', columns: [{ id: 'c', name: 'cnt', type: 'BIGINT', domainId: 12 }] },
+      },
+    ];
+    const { doc, synced } = await seeded(nodes, PROJECT);
+    const changed = dictionaryOf(CHANGES['도메인 타입 변경']).project;
+    const edited = `${synced.text.trimEnd()}\nCOMMENT ON COLUMN "t"."cnt" IS '번호';\n`;
+    const apply = applyHarness(doc, path);
+    await apply.manual(await parseDdl(edited, 'postgresql'), changed, {
+      ...synced,
+      project: PROJECT,
+    });
+    const [column] = storedNodes(doc)[0].data.columns;
+    assert.equal(column.type, 'BIGINT', '저장 타입 유지');
+    assert.equal(column.domainId, 12);
+    assert.equal(column.termUnlinked, true);
+    const [shown] = projectNodesForOutput(storedNodes(doc), changed)[0].data.columns;
+    assert.deepEqual([shown.name, shown.type], ['cnt', 'INT']);
+    doc.destroy();
+  });
+}
+
+test('리뷰 12 (4): 공유 원문 복원 뒤 새로 쓴 `번호 ::TEXT`는 규칙 T — 복원 경로가 문서 생성문을 기준선으로 둔다', () => {
+  const dsl = dictionaryOf(V1).dsl;
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: '회원',
+        logicalTableName: '회원',
+        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
+      },
+    },
+  ];
+  const generated = 'Table 회원 {\n  수량\n}';
+  const baseline = writer.annotateBaseline(parseDsl(generated, dsl).result, nodes, PROJECT);
+  const restoredThenTyped = parseDsl('Table 회원 {\n  수량\n  번호 ::TEXT\n}', dsl).result;
+  const plan = writer.planParsedSchemaWrite(restoredThenTyped, nodes, PROJECT, baseline);
+  assert.equal(plan.violation, undefined);
+  const added = plan.result.tables[0].columns[1];
+  assert.deepEqual([added.type, added.termUnlinked], ['TEXT', true]);
+  // 패널: 복원 경로마다 문서 생성문을 기준선으로 기록한다
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  const restores = panel.match(/markRestoredDraftBaseline\(\);\n\s*syncCodeChange\(/g) ?? [];
+  assert.ok(restores.length >= 4, `복원 경로 ${restores.length}곳`);
+});
+
+test('리뷰 12 (6): 테이블 단위 거절은 테이블 문구로 알린다 (컬럼 빈 서식 없음)', async () => {
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: 'old_tbl',
+        logicalTableName: '회원',
+        tableTermId: 30,
+        columns: [{ id: 'c', name: 'no', type: 'BIGINT', logicalName: '번호', termId: 21 }],
+      },
+    },
+  ];
+  const { doc, synced } = await seeded(nodes, PROJECT);
+  const apply = applyHarness(doc, 'diff');
+  await apply.manual(
+    await parseDdl(synced.text.replaceAll('"mbr"', '"old_tbl"'), 'postgresql'),
+    PROJECT,
+    { ...synced, project: PROJECT },
+  );
+  assert.equal(apply.toasts.length, 1);
+  assert.match(apply.toasts[0], /^erd\.codeEditor\.dictionaryTableLockedApply /);
   doc.destroy();
 });

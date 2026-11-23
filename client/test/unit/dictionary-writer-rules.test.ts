@@ -20,6 +20,7 @@ import {
 import { parseDdl, type DdlParseResult } from '../../src/lib/ddl-parser.js';
 import type { Domain, Term } from '../../src/types/dictionary.js';
 import type { TableNode, TableNodeData } from '../../src/types/erd.js';
+import { documentBaseline } from '../helpers/document-baseline.js';
 
 /** 테스트 용어. @param id ID @param logicalName 논리명 @param physicalName 물리명 @param domainId 도메인 @returns 용어 */
 function term(
@@ -182,7 +183,8 @@ test('R3: DDL에서 연결 컬럼을 지우고 같은 위치에 주석 없는 �
     'postgresql',
   );
   assert.deepEqual(ddl.errors, []);
-  const plan = planParsedSchemaWrite(ddl, DDL_DOC, project);
+  // 기준선(문서 생성문)의 연결 컬럼 줄을 사용자가 지웠다 → 삭제(R4)
+  const plan = planParsedSchemaWrite(ddl, DDL_DOC, project, documentBaseline(DDL_DOC, project, 'postgresql'));
   assert.equal(plan.violation, undefined, '위치로 개명을 추정하지 않는다');
   const other = plan.result.tables[0].columns[0];
   assert.equal(other.name, 'other');

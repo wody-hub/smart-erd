@@ -145,6 +145,7 @@ test('schema success followed by layout rejection reports partial apply without 
         lostState: { references: 0, unlinkMarkers: 0 },
       }),
       buildApprovedDiffPlan: () => ({ tables: [] }),
+      annotateBaseline: (result: unknown) => result,
     },
     'react-i18next': translation,
     useAuthStore: { __esModule: true, default: () => 'user' },
@@ -159,6 +160,7 @@ test('schema success followed by layout rejection reports partial apply without 
     'use-diagram-erd-apply-runtime': {
       useDiagramErdApplyRuntime: () => ({
         currentNodes: [],
+        getCurrentNodes: () => [],
         captureBeforeState: () => ({ nodes: [], edges: [], groups: [], layoutNodes: [] }),
         applyLayout: () => 'rejected',
         getCurrentState: () => ({ nodes, edges: [] }),
@@ -240,6 +242,7 @@ for (const rejection of ['diff', 'replace']) {
           approved: result,
           lostState: { references: 0, unlinkMarkers: 0 },
         }),
+        annotateBaseline: (result: unknown) => result,
         buildApprovedDiffPlan: () => {
           if (rejection === 'group') throw new Error('계획 생성 실패');
           return { tables: [] };
@@ -358,6 +361,7 @@ for (const rejectGroup of [false, true]) {
           approved: result,
           lostState: { references: 0, unlinkMarkers: 0 },
         }),
+        annotateBaseline: (result: unknown) => result,
         buildApprovedDiffPlan: () => {
           throw new Error('계획 생성 실패');
         },

@@ -620,6 +620,8 @@ export type DictionaryReconcileViolationReason =
   /** 연결 테이블·컬럼의 논리명을 SQL COMMENT로 바꿈 (사전 소유 필드) */
   | 'logical-name-override'
   | 'duplicate-name'
+  /** 명시 연결 항목을 텍스트에서 찾지 못함 (기준선 줄을 지운 사용자 삭제가 아님 — 사전 개명 등) */
+  | 'linked-item-missing'
   /** 확인되지 않은 사전으로는 자동 연결 여부(규칙 T)를 판정할 수 없다 (I3) */
   | 'dictionary-unverified';
 
@@ -840,6 +842,7 @@ function newDslColumn(column: ParsedColumn, view: ProjectedColumn): ParsedColumn
  * @param allowStoredFallback 파싱 위치별 저장명 대응 허용 여부 (기준선과 같은 항목만 — 명시 연결 개명은 R2로 간다)
  * @param logicalNames 기준선과 같은 항목의 마지막 대응 — 파싱 논리명과 현재 화면 논리명 (DDL만). 사전이 물리명만
  *   바꿔 화면 키가 달라진 항목을 기준선의 같은 항목으로 잇는다(I1)
+ * @param identities 파싱 위치별 기준선이 가리키던 문서 항목 ID와 현재 항목 ID (기준선에 표시된 경우)
  * @returns 파싱 위치별 현재 항목 위치
  */
 function matchKeys(
@@ -851,34 +854,64 @@ function matchKeys(
     parsed: readonly (string | undefined)[];
     current: readonly (string | undefined)[];
   },
+  identities?: {
+    parsed: readonly (string | undefined)[];
+    current: readonly string[];
+  },
 ): (number | undefined)[] {
   const byKey = new Map(currentKeys.map((key, index) => [key, index]));
   const used = new Set<number>();
-  const matches = parsedKeys.map((key) => {
+  let matches = parsedKeys.map((key) => {
     const index = byKey.get(key);
     if (index !== undefined) used.add(index);
     return index;
   });
-  if (!storedKeys) return matches;
-  const byStored = new Map(storedKeys.map((key, index) => [key, index]));
-  const withStored = matches.map((index, position) => {
-    if (index !== undefined || !allowStoredFallback[position]) return index;
-    const fallback = byStored.get(parsedKeys[position]);
-    if (fallback === undefined || used.has(fallback)) return undefined;
-    used.add(fallback);
-    return fallback;
-  });
-  if (!logicalNames) return withStored;
-  return withStored.map((index, position) => {
-    const logicalName = logicalNames.parsed[position];
-    if (index !== undefined || !allowStoredFallback[position] || !logicalName) return index;
-    const fallback = logicalNames.current.findIndex(
-      (name, candidate) => name === logicalName && !used.has(candidate),
+  /**
+   * 맞지 않은 위치를 한 번 더 맞춘다.
+   *
+   * @param find    위치별 후보 찾기 (없으면 -1)
+   * @param allowed 위치별 허용 여부
+   */
+  const fill = (find: (position: number) => number, allowed: (position: number) => boolean) => {
+    matches = matches.map((index, position) => {
+      if (index !== undefined || !allowed(position)) return index;
+      const fallback = find(position);
+      if (fallback < 0 || used.has(fallback)) return undefined;
+      used.add(fallback);
+      return fallback;
+    });
+  };
+  // 기준선이 가리키던 문서 항목(같은 텍스트 줄 = 같은 항목). 사전 개명으로 화면 키가 달라져도 잇는다.
+  if (identities) {
+    fill(
+      (position) => {
+        const id = identities.parsed[position];
+        return id === undefined ? -1 : identities.current.indexOf(id);
+      },
+      () => true,
     );
-    if (fallback < 0) return undefined;
-    used.add(fallback);
-    return fallback;
-  });
+  }
+  if (storedKeys) {
+    const byStored = new Map(storedKeys.map((key, index) => [key, index]));
+    fill(
+      (position) => byStored.get(parsedKeys[position]) ?? -1,
+      (position) => allowStoredFallback[position],
+    );
+  }
+  if (logicalNames) {
+    fill(
+      (position) => {
+        const logicalName = logicalNames.parsed[position];
+        return logicalName
+          ? logicalNames.current.findIndex(
+              (name, candidate) => name === logicalName && !used.has(candidate),
+            )
+          : -1;
+      },
+      (position) => allowStoredFallback[position],
+    );
+  }
+  return matches;
 }
 
 /** 기준선 대비 사용자가 바꾼 사전 관련 필드 */
@@ -966,6 +999,105 @@ function firstDuplicateIndex(names: readonly string[], dialect?: DbmsType): numb
   });
 }
 
+/** 기준선 테이블이 가리키던 문서 테이블 ID */
+const baselineTableIds = new WeakMap<ParsedTable, string>();
+/** 기준선 컬럼이 가리키던 문서 컬럼 ID */
+const baselineColumnIds = new WeakMap<ParsedColumn, string>();
+/** 문서 항목을 표시한 기준선 */
+const annotatedBaselines = new WeakSet<DdlParseResult>();
+
+/**
+ * 텍스트 테이블 키 (R1: DDL 물리명, DSL 논리명).
+ *
+ * @param table   파싱 테이블
+ * @param dialect SQL 방언 (DSL이면 undefined)
+ * @returns 키
+ */
+function textTableKey(table: ParsedTable, dialect: DbmsType | undefined): string {
+  return dialect ? table.name : logicalKey(tableLabel(table));
+}
+
+/**
+ * 텍스트 컬럼 키 (R1: DDL 물리명, DSL 논리명).
+ *
+ * @param column  파싱 컬럼
+ * @param dialect SQL 방언 (DSL이면 undefined)
+ * @returns 키
+ */
+function textColumnKey(column: ParsedColumn, dialect: DbmsType | undefined): string {
+  return dialect ? column.name : logicalKey(columnLabel(column) ?? '') || logicalKey(column.name);
+}
+
+/**
+ * 화면 테이블 키 (텍스트 키와 같은 규칙으로 투영값에서 만든다).
+ *
+ * @param view    투영 테이블
+ * @param dialect SQL 방언 (DSL이면 undefined)
+ * @returns 키
+ */
+function viewTableKey(view: ProjectedTableData, dialect: DbmsType | undefined): string {
+  return dialect ? view.label : logicalKey(view.logicalTableName ?? '') || logicalKey(view.label);
+}
+
+/**
+ * 화면 컬럼 키 (텍스트 키와 같은 규칙으로 투영값에서 만든다).
+ *
+ * @param view    투영 컬럼
+ * @param dialect SQL 방언 (DSL이면 undefined)
+ * @returns 키
+ */
+function viewColumnKey(view: ProjectedColumn, dialect: DbmsType | undefined): string {
+  return dialect ? view.name : logicalKey(view.logicalName ?? '') || logicalKey(view.name);
+}
+
+/**
+ * 기준선의 각 줄이 가리키는 문서 항목을 표시한다. 기준선 텍스트가 문서와 맞춰진 시점(문서로 생성한 직후,
+ * 적용 직후)의 문서·사전으로 호출한다 — 그 시점 화면 키 = 텍스트 키이므로 키로 맞춘다. 이후 사전이 이름을
+ * 바꿔도 작성기는 이 표시로 같은 항목을 찾고(I1·R2), 명시 연결 항목이 텍스트에서 사라졌는지 판정한다.
+ *
+ * @param baseline     기준선 파싱 결과
+ * @param nodes        그 시점의 저장 노드
+ * @param projectTable 그 시점의 사전 투영
+ * @returns 표시한 기준선 (입력은 바꾸지 않는다)
+ */
+export function annotateBaseline(
+  baseline: DdlParseResult,
+  nodes: readonly TableNode[],
+  projectTable: ProjectTableFn,
+): DdlParseResult {
+  const { dialect } = baseline;
+  const views = nodes.map((node) => ({ node, view: projectTable(node.data) }));
+  const byTableKey = new Map(
+    ordinalKeys(views.map(({ view }) => viewTableKey(view, dialect))).map((key, index) => [
+      key,
+      views[index],
+    ]),
+  );
+  const tables = baseline.tables.map((table) => ({
+    ...table,
+    columns: table.columns.map((column) => ({ ...column })),
+  }));
+  const tableKeys = ordinalKeys(tables.map((table) => textTableKey(table, dialect)));
+  tables.forEach((table, tableIndex) => {
+    const current = byTableKey.get(tableKeys[tableIndex]);
+    if (!current) return;
+    baselineTableIds.set(table, current.node.id);
+    const byColumnKey = new Map(
+      ordinalKeys(current.view.columns.map((view) => viewColumnKey(view, dialect))).map(
+        (key, index) => [key, current.node.data.columns[index].id],
+      ),
+    );
+    const columnKeys = ordinalKeys(table.columns.map((column) => textColumnKey(column, dialect)));
+    table.columns.forEach((column, index) => {
+      const id = byColumnKey.get(columnKeys[index]);
+      if (id !== undefined) baselineColumnIds.set(column, id);
+    });
+  });
+  const annotated = { ...baseline, tables };
+  annotatedBaselines.add(annotated);
+  return annotated;
+}
+
 /**
  * 파싱 결과에 현재 문서의 사전 상태를 되살리고 쓰기를 판정한다.
  * 이름과 순번이 같은 항목만 저장 상태를 승계한다(R1·R2). DDL은 투영 물리명을, DSL은 투영 논리명(없으면
@@ -991,11 +1123,15 @@ export function planParsedSchemaWrite(
   const baseline =
     baselineInput ?? (currentNodes.length === 0 ? { ...result, tables: [], relations: [] } : null);
   /** 텍스트 테이블 키 (R1: DDL 물리명, DSL 논리명) */
-  const tableTextKey = (table: ParsedTable) =>
-    dialect ? table.name : logicalKey(tableLabel(table));
+  const tableTextKey = (table: ParsedTable) => textTableKey(table, dialect);
   /** 텍스트 컬럼 키 (R1: DDL 물리명, DSL 논리명) */
-  const columnTextKey = (column: ParsedColumn) =>
-    dialect ? column.name : logicalKey(columnLabel(column) ?? '') || logicalKey(column.name);
+  const columnTextKey = (column: ParsedColumn) => textColumnKey(column, dialect);
+  /** 기준선이 문서 항목을 가리키는지 (모르면 명시 연결 항목이 사라진 이유를 판정할 수 없다) */
+  const identityKnown = baseline != null && annotatedBaselines.has(baseline);
+  /** 기준선이 가리키던 문서 테이블 ID 목록 */
+  const baselineTableIdSet = new Set(
+    (baseline?.tables ?? []).flatMap((table) => baselineTableIds.get(table) ?? []),
+  );
   /** 기준선 테이블 (텍스트 키 → 테이블). null이면 기준선을 알 수 없다 */
   const baselineTables = baseline
     ? new Map(
@@ -1017,9 +1153,7 @@ export function planParsedSchemaWrite(
     return { data, view: projectTable(data) };
   });
   const currentTableKeys = ordinalKeys(
-    currentTables.map(({ view }) =>
-      dialect ? view.label : logicalKey(view.logicalTableName ?? '') || logicalKey(view.label),
-    ),
+    currentTables.map(({ view }) => viewTableKey(view, dialect)),
   );
   const parsedTableKeys = ordinalKeys(result.tables.map(tableTextKey));
   /** 테이블 텍스트 논리명 (DDL 주석) */
@@ -1049,6 +1183,13 @@ export function planParsedSchemaWrite(
           current: currentTables.map(({ view }) => view.logicalTableName),
         }
       : undefined,
+    {
+      parsed: parsedTableKeys.map((key) => {
+        const base = baselineTables?.get(key);
+        return base ? baselineTableIds.get(base) : undefined;
+      }),
+      current: currentNodes.map(({ id }) => id),
+    },
   );
   // R2: 사라진 명시 연결 테이블을 같은 논리 주석의 새 DDL 테이블이 가리키면 사전 소유 이름의 개명이다.
   const matchedTables = new Set(tableMatches.filter((index) => index !== undefined));
@@ -1130,15 +1271,15 @@ export function planParsedSchemaWrite(
       );
     };
     if (matchesWritten(column)) return column;
-    // 필요한 만큼만 정리한다: 텍스트 값 + (추론이면) 해제 표식 → 그래도 남은 도메인이 화면 타입을 바꾸면 도메인 정리.
+    // 필요한 만큼만 정리한다: (추론이면) 해제 표식 → 텍스트 값 → 그래도 남은 도메인이 화면 타입을 바꾸면 도메인 정리.
     // 해제 표식을 쓰는 컬럼의 죽은 termId(사전에 없음 = 참조 없음)는 지워 termId·표식이 함께 남지 않게 한다.
+    // 저장 이름·타입은 해제 표식만으로 화면값이 지켜지지 않을 때만 바꾼다(투영값을 저장하지 않는다 — R5).
     let candidate: ParsedColumn = {
       ...column,
-      name,
-      type,
       ...(written.domainId !== undefined ? { domainId: written.domainId } : {}),
       ...(view.link === 'inferred' ? { termUnlinked: true, termId: undefined } : {}),
     };
+    if (!matchesWritten(candidate)) candidate = { ...candidate, name, type };
     if (
       !matchesWritten(candidate) &&
       written.domainId === undefined &&
@@ -1223,9 +1364,7 @@ export function planParsedSchemaWrite(
     const tableMatch = tableMatches[tableIndex];
     const current = tableMatch === undefined ? undefined : currentTables[tableMatch];
     const currentColumnKeys = ordinalKeys(
-      (current?.view.columns ?? []).map((column) =>
-        dialect ? column.name : logicalKey(column.logicalName ?? '') || logicalKey(column.name),
-      ),
+      (current?.view.columns ?? []).map((column) => viewColumnKey(column, dialect)),
     );
     const parsedColumnKeys = ordinalKeys(table.columns.map(columnTextKey));
     const baseTable = baselineTables?.get(parsedTableKeys[tableIndex]);
@@ -1253,6 +1392,18 @@ export function planParsedSchemaWrite(
         ? {
             parsed: table.columns.map((column) => columnLabel(column)),
             current: current.view.columns.map(({ logicalName }) => logicalName),
+          }
+        : undefined,
+      current &&
+        tableMatch !== undefined &&
+        baseTable &&
+        baselineTableIds.get(baseTable) === currentNodes[tableMatch].id
+        ? {
+            parsed: parsedColumnKeys.map((key) => {
+              const baseColumn = baseColumns?.get(key);
+              return baseColumn ? baselineColumnIds.get(baseColumn) : undefined;
+            }),
+            current: current.data.columns.map(({ id }) => id),
           }
         : undefined,
     );
@@ -1370,6 +1521,24 @@ export function planParsedSchemaWrite(
       return next;
     });
 
+    // 명시 연결(저장 termId) 컬럼을 텍스트에서 찾지 못하면 삭제가 아니라 거절한다. 단 기준선에 그 컬럼의 줄이
+    // 있었는데 텍스트에서 사라졌으면 사용자가 지운 것이다(R4). 줄이 텍스트에 남아 있으면 위에서 기준선 표시로
+    // 대응됐을 것이므로, 대응되지 않은 경우는 "기준선에 없던 컬럼"이거나 "기준선이 가리키는지 모름"이다.
+    const baseColumnIdSet = new Set(
+      (baseTable?.columns ?? []).flatMap((column) => baselineColumnIds.get(column) ?? []),
+    );
+    current?.data.columns.forEach((stored, index) => {
+      if (stored.termId == null || matchedColumns.has(index)) return;
+      const deletedByUser = identityKnown && baseColumnIdSet.has(stored.id);
+      if (!deletedByUser) {
+        violation ??= {
+          reason: 'linked-item-missing',
+          table: current.view.logicalTableName ?? current.view.label,
+          column: current.view.columns[index].logicalName ?? current.view.columns[index].name,
+        };
+      }
+    });
+
     let next: ParsedTable = {
       ...table,
       tableTermId: undefined,
@@ -1483,6 +1652,16 @@ export function planParsedSchemaWrite(
     return next;
   });
 
+  // 명시 연결(테이블 용어·컬럼 용어)을 가진 테이블을 텍스트에서 찾지 못하면 삭제가 아니라 거절한다. 기준선에
+  // 그 테이블의 줄이 있었는데 사라졌으면 사용자가 지운 것이다(R4).
+  currentTables.forEach(({ data, view }, index) => {
+    const hasExplicitLink =
+      data.tableTermId != null || data.columns.some((column) => column.termId != null);
+    const deletedByUser = identityKnown && baselineTableIdSet.has(currentNodes[index].id);
+    if (hasExplicitLink && !matchedTables.has(index) && !deletedByUser) {
+      violation ??= { reason: 'linked-item-missing', table: view.logicalTableName ?? view.label };
+    }
+  });
   const duplicateTableIndex = Math.max(
     firstDuplicateIndex(
       tables.map(({ name }) => name),

@@ -795,6 +795,13 @@ export default function DslCodeEditorPanel({
     },
     [markDocumentSyncedText, syncCodeChange],
   );
+  /**
+   * 공유·로컬 초안 원문을 복원할 때 기준선은 그 시점 문서 생성문이다. 복원 원문이 생성문과 다르면 그 차이는
+   * 사용자 변경으로 본다(작성기가 규칙 T·R2를 적용한다).
+   */
+  const markRestoredDraftBaseline = useCallback(() => {
+    markDocumentSyncedText(generateFromErd());
+  }, [generateFromErd, markDocumentSyncedText]);
   const handleUserCodeChangeRef = useRef<(value: string | undefined) => void>(() => {});
   const shouldIgnoreChangeRef = useRef(shouldIgnoreChange);
   const markLocalEditStartedRef = useRef(markLocalEditStarted);
@@ -1765,6 +1772,7 @@ export default function DslCodeEditorPanel({
       });
       consumeRestoredTextKey(legacySharedDraft.text, lastSharedDraftWriteKeyRef.current);
       restoredTextRef.current = legacySharedDraft.text;
+      markRestoredDraftBaseline();
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1796,6 +1804,7 @@ export default function DslCodeEditorPanel({
         },
       );
       lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
+      markRestoredDraftBaseline();
       syncCodeChange(sharedSchemaDraftBootstrapText);
     } else if (storedDraft != null) {
       draftBaselineRevisionRef.current = storedDraft.baselineRevision ?? currentBaselineRevision;
@@ -1814,6 +1823,7 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(storedDraft.previewPositions);
+      markRestoredDraftBaseline();
       syncCodeChange(storedDraft.text);
     } else {
       if (persistedDiagramHasContent && !hasNodes) {
@@ -1842,6 +1852,7 @@ export default function DslCodeEditorPanel({
     hasNodes,
     hasDictionary,
     markDocumentSyncedText,
+    markRestoredDraftBaseline,
     onPreviewPositionOverridesChange,
     persistedDiagramHasContent,
     persistDraft,
@@ -2029,11 +2040,13 @@ export default function DslCodeEditorPanel({
     } else {
       lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
     }
+    markRestoredDraftBaseline();
     syncCodeChange(nextText);
   }, [
     codeModeSharedDraftBootstrap,
     consumeRestoredTextKey,
     draftHydrated,
+    markRestoredDraftBaseline,
     onPreviewPositionOverridesChange,
     persistDraft,
     readCurrentDslText,

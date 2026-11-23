@@ -27,6 +27,7 @@ import { buildErdTableDiffPlan } from '../../src/lib/erd-diff-builder.js';
 import { applyDiffToYDoc } from '../../src/lib/erd-diff-apply.js';
 import type { Domain, Term, Word } from '../../src/types/dictionary.js';
 import type { ERDEdge, TableNode, TableNodeData } from '../../src/types/erd.js';
+import { documentBaseline } from '../helpers/document-baseline.js';
 
 /** 테스트 용어. @param id ID @param logicalName 논리명 @param physicalName 물리명 @param domainId 도메인 @returns 용어 */
 function term(
@@ -456,7 +457,13 @@ for (const dbms of ['mysql', 'postgresql', 'sqlserver'] as const) {
 
     const changedName = await parseDdl(ddl.replaceAll('member_no', 'member_number'), dbms);
     assert.deepEqual(changedName.errors, []);
-    const plan = planParsedSchemaWrite(changedName, ROUND_TRIP_NODES, roundTripProject);
+    // 기준선(문서 생성문)의 member_no 줄이 텍스트에서 사라졌다 — 같은 주석이 남으면 개명 거절, 없으면 사용자 삭제(R4)
+    const plan = planParsedSchemaWrite(
+      changedName,
+      ROUND_TRIP_NODES,
+      roundTripProject,
+      documentBaseline(ROUND_TRIP_NODES, roundTripProject, dbms),
+    );
     if (/회원 번호/.test(ddl)) {
       // 같은 논리 주석이 텍스트에 남아 사라진 연결 컬럼을 가리킨다 → 사전 소유 물리명 개명으로 거절.
       assert.equal(plan.violation?.reason, 'physical-name-override');
@@ -510,7 +517,13 @@ test('DSL rejects table labels that collide only after inheriting stored ownersh
 test('DSL omitted domain leaves a detached stored domain and type intact in Y.Doc', () => {
   const { result } = parseDsl('Table 주문 {\n  수량\n}', ROUND_TRIP_DICTIONARY);
   assert.deepEqual(result.errors, []);
-  const reconciled = planParsedSchemaWrite(result, ROUND_TRIP_NODES, roundTripProject);
+  // 기준선(문서 생성문)의 회원 테이블을 사용자가 지웠다 → 삭제(R4)
+  const reconciled = planParsedSchemaWrite(
+    result,
+    ROUND_TRIP_NODES,
+    roundTripProject,
+    documentBaseline(ROUND_TRIP_NODES, roundTripProject),
+  );
   assert.equal(reconciled.violation, undefined);
   for (const mode of ['replace', 'diff'] as const) {
     assert.deepEqual(

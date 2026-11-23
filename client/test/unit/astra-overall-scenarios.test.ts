@@ -43,6 +43,7 @@ import { writeSharedSchemaDraftSnapshot } from '../../src/lib/shared-schema-draf
 import { buildWordMatchIndex } from '../../src/lib/word-composition.js';
 import type { Domain, Term, Word } from '../../src/types/dictionary.js';
 import type { ERDEdge, TableNode, TableNodeData } from '../../src/types/erd.js';
+import { documentBaseline } from '../helpers/document-baseline.js';
 
 /** 테스트 용어. @param id ID @param logicalName 논리명 @param physicalName 물리명 @param domainId 도메인 @returns 용어 */
 function term(
@@ -287,7 +288,8 @@ for (const mode of ['diff', 'replace'] as const) {
       'CREATE TABLE member (other INT NOT NULL, code VARCHAR(20), memo TEXT);',
       'postgresql',
     );
-    const plan = planParsedSchemaWrite(ddl, REAPPLY, project);
+    // 기준선(문서 생성문)에 있던 연결 컬럼 줄을 사용자가 지웠다 → 삭제(R4)
+    const plan = planParsedSchemaWrite(ddl, REAPPLY, project, documentBaseline(REAPPLY, project, 'postgresql'));
     assert.equal(plan.violation, undefined);
     assert.ok(plan.approved);
     const [table] = applyTo(plan.approved, mode);

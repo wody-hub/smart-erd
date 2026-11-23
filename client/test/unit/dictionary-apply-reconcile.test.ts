@@ -24,6 +24,7 @@ import {
 import { parseDdl, type DdlParseResult } from '../../src/lib/ddl-parser.js';
 import type { Domain, RetiredTerm, Term, Word } from '../../src/types/dictionary.js';
 import type { Column, TableNode, TableNodeData } from '../../src/types/erd.js';
+import { documentBaseline } from '../helpers/document-baseline.js';
 
 /** 테스트 용어. @param id ID @param logicalName 논리명 @param physicalName 물리명 @param domainId 도메인 @returns 용어 */
 function term(id: number, logicalName: string, physicalName: string, domainId: number | null): Term {
@@ -419,7 +420,8 @@ test('R1/R4 결정적 키: 다른 테이블로 옮긴 컬럼은 새 항목(상�
     { name: 'a', logicalTableName: 'A', columns: [col('memo', '비고', { type: 'TEXT' })] },
     { name: 'b', logicalTableName: 'B', columns: [col('cust_no', '고객 번호', { type: 'BIGINT', termId: 8, domainId: 12 })] },
   ]);
-  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
+  // 기준선(문서 생성문)의 a.cust_no 줄을 사용자가 옮겼다(원래 자리는 사용자 삭제)
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable, documentBaseline(current, projectTable));
   assert.equal(violation, undefined, '모호 거절 없음');
   assert.equal(result.tables[1].columns[0].termId, undefined, '새 키의 컬럼은 상태 없음(읽을 때 자동 연결)');
   assert.equal(result.tables[1].columns[0].domainId, undefined, '명시하지 않은 도메인은 기록하지 않는다(R3)');
@@ -437,7 +439,7 @@ test('R4: 연결·해제 컬럼의 이름을 텍스트로 바꾸면 삭제+추�
     col('other', '다른 이름', { type: 'BIGINT' }),
     col('reg_dt', '등록 일시', { type: 'TIMESTAMP', termId: 20, domainId: 13 }),
   ] }]);
-  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable, documentBaseline(current, projectTable));
   assert.equal(violation, undefined);
   assert.deepEqual(result.tables[0].columns.map((c) => [c.termId, c.termUnlinked, c.domainId]), [
     [undefined, undefined, undefined],
@@ -466,7 +468,7 @@ test('R1: 테이블 논리명과 라벨을 둘 다 바꾸면 새 테이블이고
     ] } },
   ];
   const parsed = parsedResult([{ name: 'z', logicalTableName: 'Z', columns: [col('cust_no', '고객 번호', { type: 'BIGINT', termId: 8 })] }]);
-  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable);
+  const { result, violation } = planParsedSchemaWrite(parsed, current, projectTable, documentBaseline(current, projectTable));
   assert.equal(violation, undefined);
   assert.equal(result.tables[0].tableTermUnlinked, undefined);
   assert.equal(result.tables[0].columns[0].termId, undefined);
