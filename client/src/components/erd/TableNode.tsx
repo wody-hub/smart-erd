@@ -23,7 +23,11 @@ import { useTableNodeInteractions } from './useTableNodeInteractions';
 import { TableNodeEditableRows, TableNodeStaticRows } from './TableNodeRows';
 import { useCompactTableRowExpansion } from './useCompactTableRowExpansion';
 import { getTableNodeHandleRenderSignature } from './tableNodeHandleSignature';
-import { projectTableData, type DictionaryProjectionSource } from '@/lib/dictionary-projection';
+import {
+  projectTableData,
+  projectTableDataPending,
+  type DictionaryProjectionSource,
+} from '@/lib/dictionary-projection';
 import {
   probeAggregateEnd,
   probeAggregateStart,
@@ -113,15 +117,24 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
     return () => probeCounter('table-node-unmount');
   }, []);
 
-  const { findTermById, findRetiredTermById, findDomainById, resolveLogicalName } =
-    useErdDictionary();
+  const {
+    findTermById,
+    findRetiredTermById,
+    findDomainById,
+    resolveLogicalName,
+    isDictionaryReady,
+  } = useErdDictionary();
   /** 읽기 시점 투영 입력 (사전 스냅샷이 바뀔 때만 새로 만든다) */
   const projectionSource = useMemo<DictionaryProjectionSource>(
     () => ({ findTermById, findRetiredTermById, findDomainById, resolveLogicalName }),
     [findTermById, findRetiredTermById, findDomainById, resolveLogicalName],
   );
-  /** 화면용 투영 (저장값 + 사전 스냅샷). 문서에 쓰지 않는다. */
-  const view = useMemo(() => projectTableData(data, projectionSource), [data, projectionSource]);
+  /** 화면용 투영 (저장값 + 사전 스냅샷, 첫 스냅샷 전에는 저장값 + 명시 참조 잠금). 문서에 쓰지 않는다. */
+  const view = useMemo(
+    () =>
+      isDictionaryReady ? projectTableData(data, projectionSource) : projectTableDataPending(data),
+    [data, isDictionaryReady, projectionSource],
+  );
   const columns = view.columns;
   const { canNavigateToCode, navigateToCode } = useDiagramCodeNavigation();
   const { canEdit: permissionCanEdit } = useErdPermission();
@@ -223,6 +236,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
     logicalTableName,
     columns: storedColumns,
     view,
+    dictionaryReady: isDictionaryReady,
     resolveLogicalName,
     findDomainById,
     canNavigateToCode,
@@ -307,6 +321,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
           }
           onDomainChange={handleDomainChange}
           onUnlinkColumn={handleUnlinkColumn}
+          dictionaryReady={isDictionaryReady}
           variant={isIe ? 'ie' : 'classic'}
         />
       ) : (

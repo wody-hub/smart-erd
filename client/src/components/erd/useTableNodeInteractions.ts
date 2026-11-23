@@ -15,6 +15,7 @@ import type { Column, ProjectedTableData, TableNode as TableNodeType } from '@/t
 import {
   buildColumnUnlinkUpdates,
   buildTableUnlinkUpdates,
+  getColumnFieldLock,
   getTableFieldLock,
   isLockedColumnUpdate,
 } from '@/lib/dictionary-link-lock';
@@ -35,6 +36,8 @@ interface UseTableNodeInteractionsOptions {
   columns: Column[];
   /** 화면용 투영 테이블 (잠금 판정·연결 해제 시 보이는 값 고정에만 쓴다) */
   view: ProjectedTableData;
+  /** 사전 스냅샷 준비 여부 (준비 전에는 연결 해제를 막는다) */
+  dictionaryReady: boolean;
   resolveLogicalName: (logicalName: string) => LogicalNameResolution;
   findDomainById: (id: number) => Domain | undefined;
   canNavigateToCode: boolean;
@@ -61,6 +64,7 @@ export function useTableNodeInteractions({
   logicalTableName,
   columns,
   view,
+  dictionaryReady,
   resolveLogicalName,
   findDomainById,
   canNavigateToCode,
@@ -78,7 +82,7 @@ export function useTableNodeInteractions({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const tableLock = getTableFieldLock(view);
+  const tableLock = getTableFieldLock(view, dictionaryReady);
 
   const applyTableMetaUpdates = (
     updates: Partial<
@@ -121,7 +125,7 @@ export function useTableNodeInteractions({
   /** 컬럼 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회). @param colId 컬럼 ID */
   const handleUnlinkColumn = (colId: string) => {
     const viewColumn = view.columns.find((column) => column.id === colId);
-    if (!viewColumn || viewColumn.link === 'none') {
+    if (!viewColumn || !getColumnFieldLock(viewColumn, dictionaryReady).canUnlink) {
       return 'rejected' as const;
     }
     return applyColumnUpdates(colId, buildColumnUnlinkUpdates(viewColumn));
@@ -151,13 +155,18 @@ export function useTableNodeInteractions({
     return crudActions.renameTable(nodeId, trimmed);
   };
 
+  /**
+   * 테이블 논리명 일반 입력. 용어 ID는 쓰지 않는다(결정 ⑤ — 연결은 읽을 때 해석, 명시 선택·고정만 기록).
+   * 단어 조합 물리명 자동 채움은 유지하고, 해제 표식은 건드리지 않는다.
+   * @param newValue 입력 값
+   */
   const handleTableLogicalNameChange = (newValue: string) => {
     const trimmed = newValue.trim();
     const resolution = resolveLogicalName(newValue);
     return applyTableMetaUpdates({
       logicalTableName: trimmed || undefined,
       label: resolution.isWordCompleteMatch ? resolution.physicalName : label,
-      tableTermId: resolution.isRegisteredTerm ? resolution.termId : undefined,
+      tableTermId: undefined,
     });
   };
 
@@ -190,6 +199,12 @@ export function useTableNodeInteractions({
     }
   };
 
+  /**
+   * 컬럼 논리명 일반 입력. 용어 ID는 쓰지 않는다(결정 ⑤ — 연결은 읽을 때 해석, 명시 선택·고정만 기록).
+   * 단어 조합 물리명 자동 채움은 유지하고, 해제 표식은 건드리지 않는다.
+   * @param colId    컬럼 ID
+   * @param newValue 입력 값
+   */
   const handleLogicalNameChange = (colId: string, newValue: string) => {
     const column = columns.find((item) => item.id === colId);
     const resolution = resolveLogicalName(newValue);
@@ -198,23 +213,13 @@ export function useTableNodeInteractions({
       termId: undefined,
       domainId: undefined,
     };
-
     if (resolution.isWordCompleteMatch) {
       updates.name = resolution.physicalName;
     }
-
-    if (resolution.isRegisteredTerm) {
-      updates.termId = resolution.termId;
-      updates.domainId = resolution.domainId ?? undefined;
-      if (resolution.physicalType) {
-        updates.type = resolution.physicalType;
-      } else {
-        updates.type = revertDomainTypeIfNeeded(column, findDomainById) ?? updates.type;
-      }
-    } else {
-      updates.type = revertDomainTypeIfNeeded(column, findDomainById) ?? updates.type;
+    const revertedType = revertDomainTypeIfNeeded(column, findDomainById);
+    if (revertedType) {
+      updates.type = revertedType;
     }
-
     return applyColumnUpdates(colId, updates);
   };
 

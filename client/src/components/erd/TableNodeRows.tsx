@@ -105,6 +105,8 @@ interface TableNodeEditableRowsProps {
   onDomainChange: (colId: string, domainId: number | null, physicalType?: string) => void;
   /** 컬럼 용어 연결 해제 핸들러 */
   onUnlinkColumn: (colId: string) => 'applied' | 'rejected' | void;
+  /** 사전 스냅샷 준비 여부 (준비 전에는 연결 해제 버튼을 숨긴다) */
+  dictionaryReady: boolean;
   /** ERD 카드 변형 (`ie`이면 PK 블록을 구분해 표시) */
   variant?: ErdCardVariant;
 }
@@ -130,6 +132,7 @@ export function TableNodeEditableRows({
   onRegisterNew,
   onDomainChange,
   onUnlinkColumn,
+  dictionaryReady,
   variant = 'classic',
 }: TableNodeEditableRowsProps) {
   const emphasizePk = variant === 'ie';
@@ -176,6 +179,7 @@ export function TableNodeEditableRows({
                   onRegisterNew={onRegisterNew}
                   onDomainChange={onDomainChange}
                   onUnlink={onUnlinkColumn}
+                  dictionaryReady={dictionaryReady}
                 />
               </SortableColumnRow>
             );

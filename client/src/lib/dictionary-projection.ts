@@ -276,3 +276,28 @@ export function projectTableData(
     columns,
   });
 }
+
+/**
+ * 첫 사전 스냅샷을 받기 전의 화면용 테이블을 만든다 (순수 함수, 입력 불변).
+ *
+ * 값은 저장값 그대로 보이고, 연결 여부는 저장된 명시 참조(해제 표식 없음)만으로 정한다.
+ * 그래서 스냅샷이 오기 전에도 명시 연결 필드는 잠긴다(P1-1). 자동 연결·폐기 판정은 하지 않는다.
+ *
+ * @param data 저장 테이블 데이터
+ * @returns 화면용 테이블 데이터 (대기 상태)
+ */
+export function projectTableDataPending(data: TableNodeData): ProjectedTableData {
+  const columns = data.columns.map((column) =>
+    brandProjected<ProjectedColumn>({
+      ...column,
+      link: column.termId != null && !column.termUnlinked ? 'explicit' : 'none',
+      retired: false,
+    }),
+  );
+  return brandProjected<ProjectedTableData>({
+    ...data,
+    tableLink: data.tableTermId != null && !data.tableTermUnlinked ? 'explicit' : 'none',
+    tableRetired: false,
+    columns,
+  });
+}

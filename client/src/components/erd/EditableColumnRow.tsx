@@ -67,6 +67,8 @@ export interface EditableColumnRowProps {
   onDomainChange: (colId: string, domainId: number | null, physicalType?: string) => void;
   /** 용어 연결 해제 핸들러 (보이는 값을 사용자 값으로 고정) */
   onUnlink: (colId: string) => 'applied' | 'rejected' | void;
+  /** 사전 스냅샷 준비 여부 (준비 전에는 저장된 명시 참조로 잠그고 연결 해제를 숨긴다) */
+  dictionaryReady: boolean;
 }
 
 /**
@@ -101,12 +103,14 @@ export default function EditableColumnRow({
   onRegisterNew,
   onDomainChange,
   onUnlink,
+  dictionaryReady,
 }: EditableColumnRowProps) {
   const { t } = useTranslation();
   /** 사전 소유 필드 잠금 (화면용 투영 연결 상태 기준) */
-  const lock = getColumnFieldLock(col);
-  const linkedFieldTitle = lock.canUnlink ? t('erd.tableNode.title.linkedField') : undefined;
-  const typeLockedTitle = lock.canUnlink
+  const lock = getColumnFieldLock(col, dictionaryReady);
+  const termLocked = lock.name;
+  const linkedFieldTitle = termLocked ? t('erd.tableNode.title.linkedField') : undefined;
+  const typeLockedTitle = termLocked
     ? t('erd.tableNode.title.linkedField')
     : t('erd.tableNode.title.domainOwnsType');
   const targetHandlePlacements = getColumnHandlePlacements(handleLayout, 'target');

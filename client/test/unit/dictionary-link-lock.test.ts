@@ -11,6 +11,7 @@ import {
   createDictionaryProjectionSource,
   projectColumn,
   projectTableData,
+  projectTableDataPending,
 } from '../../src/lib/dictionary-projection.js';
 import type { Term, Domain, Word } from '../../src/types/dictionary.js';
 import type { Column } from '../../src/types/erd.js';
@@ -215,4 +216,49 @@ test('C2: 연결 테이블은 물리명·논리명이 잠기고 해제는 보이
     logicalTableName: false,
     canUnlink: false,
   });
+});
+
+test('B: 첫 스냅샷 전에는 저장된 명시 termId만으로 잠그고 연결 해제는 막는다', () => {
+  const pending = projectTableDataPending({
+    label: 't',
+    tableTermId: 30,
+    columns: [
+      { id: 'c1', name: 'reg_dt', type: 'DATE', logicalName: '등록 일시', termId: 20 },
+      {
+        id: 'c2',
+        name: 'x',
+        type: 'DATE',
+        logicalName: '등록 일시',
+        termId: 20,
+        termUnlinked: true,
+      },
+      { id: 'c3', name: 'amt', type: 'INT', domainId: 11 },
+      { id: 'c4', name: 'memo', type: 'TEXT' },
+    ],
+  });
+  const [linked, unlinked, domainOnly, free] = pending.columns.map((column) =>
+    getColumnFieldLock(column, false),
+  );
+  assert.deepEqual(linked, {
+    name: true,
+    logicalName: true,
+    type: true,
+    domain: true,
+    canUnlink: false,
+  });
+  assert.equal(unlinked.name, false);
+  assert.equal(domainOnly.type, true);
+  assert.deepEqual(free, {
+    name: false,
+    logicalName: false,
+    type: false,
+    domain: false,
+    canUnlink: false,
+  });
+  assert.deepEqual(getTableFieldLock(pending, false), {
+    label: true,
+    logicalTableName: true,
+    canUnlink: false,
+  });
+  assert.equal(pending.columns[0].name, 'reg_dt', '캐시가 없으면 저장값을 그대로 보인다');
 });

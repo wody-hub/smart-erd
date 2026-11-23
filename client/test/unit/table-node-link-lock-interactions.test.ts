@@ -83,7 +83,7 @@ const STORED: TableNodeData = {
       termId: 20,
       domainId: 11,
     },
-    { id: 'c2', name: 'memo', type: 'TEXT', logicalName: '비고' },
+    { id: 'c2', name: 'memo', type: 'TEXT', logicalName: '비고', termUnlinked: true },
   ] satisfies Column[],
 };
 
@@ -92,7 +92,7 @@ const STORED: TableNodeData = {
  *
  * @returns 훅 반환값과 쓰기 기록
  */
-function renderInteractions() {
+function renderInteractions(stored: TableNodeData = STORED) {
   const columnWrites: Array<{ colId: string; updates: Partial<Column> }> = [];
   const tableWrites: Array<Record<string, unknown>> = [];
   const renames: string[] = [];
@@ -119,14 +119,15 @@ function renderInteractions() {
   const useTableNodeInteractions = harness.exports.useTableNodeInteractions as (
     options: Record<string, unknown>,
   ) => Record<string, (...args: unknown[]) => unknown>;
-  const view = projectTableData(STORED, SOURCE);
+  const view = projectTableData(stored, SOURCE);
   const hook = harness.render(() =>
     useTableNodeInteractions({
       nodeId: 't1',
-      label: STORED.label,
-      logicalTableName: STORED.logicalTableName,
-      columns: STORED.columns,
+      label: stored.label,
+      logicalTableName: stored.logicalTableName,
+      columns: stored.columns,
       view,
+      dictionaryReady: true,
       resolveLogicalName: SOURCE.resolveLogicalName,
       findDomainById: SOURCE.findDomainById,
       canNavigateToCode: false,
@@ -197,4 +198,30 @@ test('C2: 연결 테이블의 이름·논리명 편집은 거절, 연결 해제�
       logicalTableName: '등록 일시',
     },
   ]);
+});
+
+test('C(P1-2): 해제 표식 컬럼에 등록 논리명을 입력해도 termId를 쓰지 않고 표식을 지우지 않는다', () => {
+  const { hook, columnWrites } = renderInteractions();
+  assert.equal(hook.handleLogicalNameChange('c2', '등록 일시'), 'applied');
+  const [write] = columnWrites;
+  assert.equal(write.colId, 'c2');
+  assert.equal(write.updates.termId, undefined);
+  assert.equal('termUnlinked' in write.updates, false, '일반 입력은 해제 표식을 건드리지 않는다');
+  assert.equal(write.updates.logicalName, '등록 일시');
+  assert.equal(write.updates.name, 'reg_dt', '단어 조합 물리명 자동 채움은 유지');
+  assert.equal('type' in write.updates && write.updates.type === 'TIMESTAMP', false);
+});
+
+test('C(P1-2): 테이블 논리명 일반 입력도 tableTermId를 쓰지 않는다', () => {
+  const { hook, tableWrites } = renderInteractions({
+    ...STORED,
+    tableTermId: undefined,
+    tableTermUnlinked: true,
+    logicalTableName: '비고',
+  });
+  assert.equal(hook.handleTableLogicalNameChange('등록 일시'), 'applied');
+  assert.equal(tableWrites.length, 1);
+  assert.equal(tableWrites[0].tableTermId, undefined);
+  assert.equal('tableTermUnlinked' in tableWrites[0], false);
+  assert.equal(tableWrites[0].logicalTableName, '등록 일시');
 });

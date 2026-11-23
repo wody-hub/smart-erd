@@ -30,15 +30,18 @@ export interface TableFieldLock {
  * - 용어 연결(명시·폐기·읽기 시 자동): 물리명·논리명·타입·도메인 모두 잠금, 연결 해제 제공.
  * - 비연결 + 도메인: 타입만 잠금(도메인 타입). 도메인 선택·해제는 사용자 값이다.
  * - 그 외: 잠금 없음.
+ * 첫 스냅샷 전(`dictionaryReady=false`)에는 보이는 값이 사전값이 아니므로 연결 해제를 막는다.
  *
- * @param column 화면용 컬럼 (사전 투영값)
+ * @param column          화면용 컬럼 (사전 투영값 또는 대기 상태 값)
+ * @param dictionaryReady 사전 스냅샷 준비 여부
  * @returns 필드 잠금
  */
 export function getColumnFieldLock(
   column: Pick<ProjectedColumn, 'link' | 'domainId'>,
+  dictionaryReady = true,
 ): ColumnFieldLock {
   if (column.link !== 'none') {
-    return { name: true, logicalName: true, type: true, domain: true, canUnlink: true };
+    return { name: true, logicalName: true, type: true, domain: true, canUnlink: dictionaryReady };
   }
   const domainOwnsType = column.domainId != null;
   return { name: false, logicalName: false, type: domainOwnsType, domain: false, canUnlink: false };
@@ -47,12 +50,16 @@ export function getColumnFieldLock(
 /**
  * 화면용 테이블의 필드 잠금을 계산한다 (순수 함수).
  *
- * @param table 화면용 테이블 (사전 투영값)
+ * @param table           화면용 테이블 (사전 투영값 또는 대기 상태 값)
+ * @param dictionaryReady 사전 스냅샷 준비 여부
  * @returns 필드 잠금
  */
-export function getTableFieldLock(table: Pick<ProjectedTableData, 'tableLink'>): TableFieldLock {
+export function getTableFieldLock(
+  table: Pick<ProjectedTableData, 'tableLink'>,
+  dictionaryReady = true,
+): TableFieldLock {
   const linked = table.tableLink !== 'none';
-  return { label: linked, logicalTableName: linked, canUnlink: linked };
+  return { label: linked, logicalTableName: linked, canUnlink: linked && dictionaryReady };
 }
 
 /** 잠금 대상 필드와 그 잠금 키 */
