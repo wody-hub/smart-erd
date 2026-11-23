@@ -925,6 +925,8 @@ interface FieldChange {
   logical: boolean;
   /** 명시 도메인 (DSL) */
   domain: boolean;
+  /** 기준선에 있던 논리명을 사용자가 비움 (DDL 주석 삭제 또는 빈 값) */
+  logicalCleared: boolean;
 }
 
 /**
@@ -1249,6 +1251,8 @@ export function planParsedSchemaWrite(
     return {
       name: !base || (!!dialect && table.name !== base.name),
       logical: !base || (tableLogical(table) ?? '') !== (tableLogical(base) ?? ''),
+      /** 기준선에 있던 논리명을 사용자가 비움 */
+      logicalCleared: !!dialect && !!base && !!tableLogical(base) && !tableLogical(table),
     };
   });
   /** 기준선 대비 테이블 변경 여부 (null: 기준선 모름) */
@@ -1391,7 +1395,8 @@ export function planParsedSchemaWrite(
    * @returns 바뀐 필드
    */
   const changedFields = (column: ParsedColumn, base: ParsedColumn | undefined): FieldChange => {
-    if (!base) return { name: true, type: true, logical: true, domain: true };
+    if (!base)
+      return { name: true, type: true, logical: true, domain: true, logicalCleared: false };
     const writtenType = (item: ParsedColumn) =>
       dialect || item.typeExplicit ? typeKey(item.type, dialect) : null;
     const writtenDomain = (item: ParsedColumn) =>
@@ -1401,6 +1406,7 @@ export function planParsedSchemaWrite(
       type: writtenType(column) !== writtenType(base),
       logical: (columnLabel(column) ?? '') !== (columnLabel(base) ?? ''),
       domain: writtenDomain(column) !== writtenDomain(base),
+      logicalCleared: !!dialect && !!columnLabel(base) && !columnLabel(column),
     };
   };
 
@@ -1541,8 +1547,8 @@ export function planParsedSchemaWrite(
             ? (sameKeyColumnViolation(checked, match.view, dialect) ??
               (dialect &&
               change?.logical !== false &&
-              parsedLogical &&
-              parsedLogical !== match.view.logicalName
+              ((parsedLogical && parsedLogical !== match.view.logicalName) ||
+                change?.logicalCleared)
                 ? 'logical-name-override'
                 : undefined))
             : match.view.link === 'none'
@@ -1551,6 +1557,8 @@ export function planParsedSchemaWrite(
           if (reason) violation ??= { reason, table: tableName, column: columnName };
           next = inheritColumn(column, match.stored, match.view, dialect);
           if (change) next = keepUnchangedStoredFields(next, match.stored, change);
+          // 기준선에 있던 논리명을 사용자가 비웠으면 빈 값을 쓴다(명시 연결은 위에서 R2 거절).
+          if (!explicitLink && change?.logicalCleared) next = { ...next, logicalName: undefined };
           // 규칙 T는 기준선 대비 바뀐 필드에만 쓴다. 기준선을 모르면 사전 소유 필드를 쓰지 않는다(보수).
           if (!explicitLink && change) {
             if (
@@ -1646,12 +1654,12 @@ export function planParsedSchemaWrite(
       const tableEdited = tableFieldChanges[tableIndex]?.logical !== false;
       const useDdlComment =
         dialect && tableEdited && !explicitTableLink && logicalName !== view.logicalTableName;
+      const tableLogicalCleared = tableFieldChanges[tableIndex]?.logicalCleared === true;
       if (
         dialect &&
         tableEdited &&
         explicitTableLink &&
-        logicalName &&
-        logicalName !== view.logicalTableName
+        ((logicalName && logicalName !== view.logicalTableName) || tableLogicalCleared)
       ) {
         violation ??= { reason: 'logical-name-override', table: tableName };
       }
@@ -1659,7 +1667,10 @@ export function planParsedSchemaWrite(
         ...next,
         name: data.label,
         comment: undefined,
-        logicalTableName: (useDdlComment && logicalName) || data.logicalTableName,
+        // 기준선에 있던 논리명을 사용자가 비웠으면 빈 값을 쓴다(명시 연결은 위에서 R2 거절).
+        logicalTableName: tableLogicalCleared
+          ? undefined
+          : (useDdlComment && logicalName) || data.logicalTableName,
         tableTermId: data.tableTermId,
         tableTermUnlinked: data.tableTermUnlinked,
       };

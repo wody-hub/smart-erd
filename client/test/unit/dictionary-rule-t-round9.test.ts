@@ -466,7 +466,8 @@ function oneColumn(column: TableNode['data']['columns'][number]): TableNode[] {
 test('리뷰 5 항목 2: 사전에 없는 저장 termId는 참조 없음(계약) — 규칙 T로 승인하고 죽은 termId를 정리한다 (표식과 공존 없음)', async () => {
   const { stored, shown, lostState } = await applyStored(
     oneColumn({ id: 'c', name: 'old', type: 'INT', logicalName: '번호', termId: 99 }),
-    'CREATE TABLE t (id TEXT);',
+    // 주석을 남긴다: 주석을 지우면 논리명을 비운 사용자 변경이다(리뷰 14) — 여기서는 같은 논리명의 추론을 본다.
+    "CREATE TABLE t (id TEXT);\nCOMMENT ON COLUMN t.id IS '번호';",
   );
   assert.deepEqual(shown, [['id', 'TEXT']]);
   assert.equal(lostState.references, 1, '정리한 죽은 참조는 적용 확인에 집계한다');

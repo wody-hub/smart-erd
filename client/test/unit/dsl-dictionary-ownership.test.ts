@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import * as Y from 'yjs';
-import { planParsedSchemaWrite } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
+import {
+  annotateBaseline,
+  planParsedSchemaWrite,
+} from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
 import {
   createDictionaryProjectionSource,
   getColumnDictionaryLinkBadge,
@@ -462,7 +465,8 @@ for (const dbms of ['mysql', 'postgresql', 'sqlserver'] as const) {
       changedName,
       ROUND_TRIP_NODES,
       roundTripProject,
-      documentBaseline(ROUND_TRIP_NODES, roundTripProject, dbms),
+      // 실제 생성문(방언별 주석 유무 포함)을 기준선으로 쓴다 — SQL Server 생성문에는 논리명 주석이 없다.
+      annotateBaseline(await parseDdl(ddl, dbms), ROUND_TRIP_NODES, roundTripProject),
     );
     if (/회원 번호/.test(ddl)) {
       // 같은 논리 주석이 텍스트에 남아 사라진 연결 컬럼을 가리킨다 → 사전 소유 물리명 개명으로 거절.

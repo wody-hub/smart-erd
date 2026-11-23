@@ -915,3 +915,160 @@ for (const path of ['diff', 'replace'] as const) {
     doc.destroy();
   });
 }
+
+/** 사전에 없는 논리명을 단 테이블·컬럼 문서 */
+const PLAIN_LOGICAL: TableNode[] = [
+  {
+    id: 'o',
+    type: 'table',
+    position: { x: 0, y: 0 },
+    data: {
+      label: 'orders',
+      logicalTableName: '주문기록',
+      columns: [{ id: 'oi', name: 'id', type: 'BIGINT', logicalName: '일련값' }],
+    },
+  },
+];
+
+for (const path of ['diff', 'replace'] as const) {
+  for (const how of ['삭제', "IS ''"] as const) {
+    test(`리뷰 14 (1) [R] (${path}, ${how}): 사전 미연결 테이블·컬럼의 논리명을 DDL에서 비우면 비운 값이 저장된다`, async () => {
+      assert.equal(PROJECT(PLAIN_LOGICAL[0].data).tableLink, 'none');
+      const { doc, synced } = await seeded(PLAIN_LOGICAL, PROJECT);
+      assert.match(synced.text, /IS '주문기록'/);
+      const edited =
+        how === '삭제'
+          ? synced.text.replace(/COMMENT ON [^\n]*\n?/g, '')
+          : synced.text.replace("IS '주문기록'", "IS ''").replace("IS '일련값'", "IS ''");
+      assert.notEqual(edited, synced.text);
+      const apply = applyHarness(doc, path);
+      assert.equal(await apply(await parseDdl(edited, 'postgresql'), PROJECT, synced), true);
+      const [table] = storedNodes(doc);
+      assert.ok(!table.data.logicalTableName, '테이블 논리명 비움');
+      assert.ok(!table.data.columns[0].logicalName, '컬럼 논리명 비움');
+      doc.destroy();
+    });
+  }
+}
+
+test('리뷰 14 (1): 기준선에도 논리명이 없던 줄은 텍스트가 비어 있어도 저장 논리명을 유지한다', async () => {
+  const before: TableNode[] = [
+    {
+      ...PLAIN_LOGICAL[0],
+      data: {
+        label: 'orders',
+        columns: [{ id: 'oi', name: 'id', type: 'BIGINT' }],
+      },
+    },
+  ];
+  const text = generateDdl(projectNodesForOutput(before, PROJECT), [], 'postgresql');
+  const parsed = await parseDdl(text, 'postgresql');
+  const baseline = writer.annotateBaseline(parsed, before, PROJECT);
+  // 기준선 뒤에 다른 사용자가 논리명을 달았다
+  const plan = writer.planParsedSchemaWrite(parsed, PLAIN_LOGICAL, PROJECT, baseline);
+  assert.equal(plan.violation, undefined);
+  assert.equal(plan.result.tables[0].logicalTableName, '주문기록');
+  assert.equal(plan.result.tables[0].columns[0].logicalName, '일련값');
+});
+
+for (const path of ['diff', 'replace'] as const) {
+  for (const target of ['table', 'column'] as const) {
+    test(`리뷰 14 (2) (${path}, ${target}): 명시 연결의 논리명을 IS ''로 비우면 R2 거절 — 성공을 보고하지 않고 문서도 그대로`, async () => {
+      const nodes: TableNode[] = [
+        {
+          id: 't',
+          type: 'table',
+          position: { x: 0, y: 0 },
+          data: {
+            label: 'mbr',
+            logicalTableName: '회원',
+            tableTermId: 30,
+            columns: [{ id: 'c', name: 'no', type: 'BIGINT', logicalName: '번호', termId: 21 }],
+          },
+        },
+      ];
+      const { doc, synced } = await seeded(nodes, PROJECT);
+      const edited = synced.text.replace(target === 'table' ? "IS '회원'" : "IS '번호'", "IS ''");
+      assert.notEqual(edited, synced.text);
+      const parsed = await parseDdl(edited, 'postgresql');
+      const plan = writer.planParsedSchemaWrite(
+        parsed,
+        nodes,
+        PROJECT,
+        synced.parsed && writer.annotateBaseline(synced.parsed, nodes, PROJECT),
+      );
+      assert.equal(plan.violation?.reason, 'logical-name-override');
+      const stored = yDocToJson(doc);
+      const apply = applyHarness(doc, path);
+      assert.equal(await apply(parsed, PROJECT, synced), false);
+      assert.equal(yDocToJson(doc), stored);
+      doc.destroy();
+    });
+  }
+}
+
+/** QA r18 항목 4 사전: 고객번호·고객식별(같은 물리명·도메인), 주문번호(다른 물리명·도메인) */
+const QA18 = dictionaryOf({
+  terms: [
+    term(41, '고객번호', 'customer_no', 1),
+    term(42, '고객식별', 'customer_no', 1),
+    term(43, '주문번호', 'order_no', 3),
+  ],
+  domains: [domain(1, '정수', 'BIGINT'), domain(3, '문자', 'TEXT')],
+  words: words([
+    ['고객번호', 'customer_no'],
+    ['고객식별', 'customer_no'],
+    ['주문번호', 'order_no'],
+  ]),
+}).project;
+/** 저장 code_x|TEXT, 화면은 추론 연결 customer_no|BIGINT */
+const QA18_DOC: TableNode[] = [
+  {
+    id: 't',
+    type: 'table',
+    position: { x: 0, y: 0 },
+    data: {
+      label: 't',
+      columns: [{ id: 'c', name: 'code_x', type: 'TEXT', logicalName: '고객번호' }],
+    },
+  },
+];
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`QA r18 항목 4 (${path}): 주석 변경으로 추론이 다른 화면값을 내면, 사용자가 보던 화면값(이름·타입)을 해제 표식과 함께 저장한다 (규칙 T)`, async () => {
+    const shown = QA18(QA18_DOC[0].data).columns[0];
+    assert.deepEqual([shown.name, shown.type, shown.link], ['customer_no', 'BIGINT', 'inferred']);
+    const { doc, synced } = await seeded(QA18_DOC, QA18);
+    const edited = synced.text.replace("IS '고객번호'", "IS '주문번호'");
+    assert.notEqual(edited, synced.text);
+    const apply = applyHarness(doc, path);
+    assert.equal(
+      await apply(await parseDdl(edited, 'postgresql'), QA18, { ...synced, project: QA18 }),
+      true,
+    );
+    const [column] = storedNodes(doc)[0].data.columns;
+    assert.deepEqual(
+      [column.name, column.type, column.logicalName, column.termUnlinked],
+      ['customer_no', 'BIGINT', '주문번호', true],
+    );
+    const [after] = projectNodesForOutput(storedNodes(doc), QA18)[0].data.columns;
+    assert.deepEqual([after.name, after.type], ['customer_no', 'BIGINT'], '사용자가 보던 값');
+    doc.destroy();
+  });
+
+  test(`QA r18 항목 4 대조 (${path}): 주석을 바꿔도 추론 화면값이 그대로면 저장 이름·타입을 유지하고 해제 표식도 쓰지 않는다`, async () => {
+    const { doc, synced } = await seeded(QA18_DOC, QA18);
+    const edited = synced.text.replace("IS '고객번호'", "IS '고객식별'");
+    const apply = applyHarness(doc, path);
+    assert.equal(
+      await apply(await parseDdl(edited, 'postgresql'), QA18, { ...synced, project: QA18 }),
+      true,
+    );
+    const [column] = storedNodes(doc)[0].data.columns;
+    assert.deepEqual(
+      [column.name, column.type, column.logicalName, column.termUnlinked],
+      ['code_x', 'TEXT', '고객식별', undefined],
+    );
+    doc.destroy();
+  });
+}
