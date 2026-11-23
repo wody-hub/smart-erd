@@ -8,6 +8,7 @@ import {
   readSharedSchemaDraftSnapshot,
   type SharedSchemaDraftSnapshot,
 } from '@/lib/shared-schema-draft';
+import { observeCodeModeSharedDraft } from '@/lib/code-mode-shared-draft';
 
 interface UseDiagramSharedSchemaDraftResult {
   sharedSchemaDraft: SharedSchemaDraftSnapshot | null;
@@ -36,8 +37,11 @@ export function useDiagramSharedSchemaDraft(
 
     syncSharedSchemaDraft();
     draftMap.observe(syncSharedSchemaDraft);
+    // 구조는 원문에서 파생하므로 원문(Y.Text) 변경도 구독한다(I1).
+    const unobserveText = observeCodeModeSharedDraft(ydoc, syncSharedSchemaDraft);
     return () => {
       draftMap.unobserve(syncSharedSchemaDraft);
+      unobserveText();
     };
   }, [ydoc]);
 

@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { mergeThreeWayText } from './text-three-way-merge.js';
 import type { PreviewDraftOverlayGraph } from './preview-draft-merge.js';
 
 /** code 모드 shared draft Y.Map 키 */
@@ -67,11 +68,79 @@ export function getCodeModeSharedDraftText(doc: Y.Doc): Y.Text | null {
 
 /** 준비된 쓰기 트랜잭션 안에서만 누락된 텍스트를 생성한다. */
 function ensureCodeModeSharedDraftText(doc: Y.Doc): Y.Text {
-  const hasRoot = doc.share.has(CODE_MODE_SHARED_DRAFT_ROOT_TEXT_KEY);
-  const legacy = hasRoot ? '' : (getCodeModeSharedDraftText(doc)?.toString() ?? '');
-  const text = doc.getText(CODE_MODE_SHARED_DRAFT_ROOT_TEXT_KEY);
-  if (legacy) text.insert(0, legacy);
-  return text;
+  if (doc.share.has(CODE_MODE_SHARED_DRAFT_ROOT_TEXT_KEY)) {
+    return doc.getText(CODE_MODE_SHARED_DRAFT_ROOT_TEXT_KEY);
+  }
+  // 구형 중첩 Y.Text가 있으면 그대로 쓴다(루트로 복사하지 않는다). 두 협업자가 동시에 복사하면 병합본에
+  // 원문이 두 번 들어가므로, 승격은 멱등이어야 한다.
+  const legacy = getCodeModeSharedDraftText(doc);
+  if (legacy) return legacy;
+  return doc.getText(CODE_MODE_SHARED_DRAFT_ROOT_TEXT_KEY);
+}
+
+/**
+ * 공유 초안의 원문(루트·중첩 Y.Text)과 코드 모드 초안 맵 변경을 함께 구독한다.
+ * 오버레이·패널이 schema 맵만 구독하면 원문 변경 알림을 놓친다(I1).
+ *
+ * @param doc      Y.Doc
+ * @param listener 변경 콜백
+ * @returns 구독 해제 함수
+ */
+export function observeCodeModeSharedDraft(doc: Y.Doc, listener: () => void): () => void {
+  const map = getCodeModeSharedDraftMap(doc);
+  const root = doc.getText(CODE_MODE_SHARED_DRAFT_ROOT_TEXT_KEY);
+  map.observeDeep(listener);
+  root.observe(listener);
+  return () => {
+    map.unobserveDeep(listener);
+    root.unobserve(listener);
+  };
+}
+
+/** base 텍스트 기반 병합 쓰기 결과 */
+export interface CodeModeSharedDraftTextWriteResult {
+  /** 문서를 실제로 바꿨는지 */
+  changed: boolean;
+  /** 쓰기 후 공유 원문 (상대 변경과 병합됐으면 내 원문과 다를 수 있다) */
+  text: string;
+}
+
+/**
+ * 내 원문을 공유 원문에 증분으로 반영한다. 마지막 동기화 기준(base) 이후 상대가 공유 원문을 바꿨으면
+ * 줄 단위 3-way 병합으로 상대 변경을 보존한다(낡은 내 원문으로 전체를 덮지 않는다).
+ *
+ * @param doc              Y.Doc
+ * @param text             내 현재 원문
+ * @param baseText         마지막으로 동기화한 공유 원문 (모르면 undefined — 증분만 적용)
+ * @param baselineRevision persisted baseline revision
+ * @param isIntentionalBlank 의도적 빈 초안
+ * @param isConfirmedBlank 확인된 빈 초안
+ * @param origin           Yjs origin
+ * @returns 변경 여부와 쓰기 후 공유 원문
+ */
+export function writeCodeModeSharedDraftTextMerged(
+  doc: Y.Doc,
+  text: string,
+  baseText: string | undefined,
+  baselineRevision: string | null,
+  isIntentionalBlank: boolean,
+  isConfirmedBlank: boolean,
+  origin: unknown,
+): CodeModeSharedDraftTextWriteResult {
+  const current = readCodeModeSharedDraftText(doc);
+  const merged =
+    baseText !== undefined && current !== baseText && current !== text
+      ? mergeThreeWayText(baseText, text, current)
+      : text;
+  const changed = writeCodeModeSharedDraftTextSnapshot(
+    doc,
+    merged,
+    baselineRevision,
+    isIntentionalBlank,
+    isConfirmedBlank,
+    origin,
+  );
+  return { changed, text: merged };
 }
 
 /**

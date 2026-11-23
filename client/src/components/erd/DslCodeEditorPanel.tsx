@@ -57,9 +57,10 @@ import {
 } from '@/lib/shared-schema-draft';
 import {
   clearCodeModeSharedDraft,
-  getCodeModeSharedDraftMap,
   readCodeModeSharedDraftSnapshot,
-  writeCodeModeSharedDraftTextSnapshot,
+  writeCodeModeSharedDraftTextMerged,
+  observeCodeModeSharedDraft,
+  readCodeModeSharedDraftText,
   type CodeModeSharedDraftSnapshot,
 } from '@/lib/code-mode-shared-draft';
 import {
@@ -310,6 +311,8 @@ export default function DslCodeEditorPanel({
   const lastPersistedDraftRecordRef = useRef<string | null>(null);
   const pendingHydratedTextRef = useRef<string | null>(null);
   const generatedFallbackTextRef = useRef<string | null>(null);
+  /** 마지막으로 공유 원문과 동기화한 텍스트 (3-way 병합 기준; null이면 아직 동기화 전) */
+  const lastSyncedSharedTextRef = useRef<string | null>(null);
   const draftHydrationSourceRef = useRef<'shared' | 'local' | 'generated' | null>(null);
   const userStartedLocalEditRef = useRef(false);
   const finalizeRequestedRef = useRef(false);
@@ -737,7 +740,11 @@ export default function DslCodeEditorPanel({
 
       const nextBaselineRevision = buildCurrentPersistedRevisionHash();
       draftBaselineRevisionRef.current = nextBaselineRevision;
-      reconcileSharedDraftAfterPersistedApply(nextBaselineRevision, parsedSchemaHash);
+      reconcileSharedDraftAfterPersistedApply(
+        nextBaselineRevision,
+        parsedSchemaHash,
+        parsedText ?? readCurrentDslText(),
+      );
       persistDraftRecordImmediately({
         text: dslText,
         baselineRevision: nextBaselineRevision,
@@ -830,7 +837,7 @@ export default function DslCodeEditorPanel({
         isIntentionalBlank: false,
         isConfirmedBlank: false,
         sourceText: currentText,
-        clearLegacyStructure: true,
+        clearLegacyStructure: userStartedLocalEditRef.current,
       };
     }, [
       errorCount,
@@ -941,6 +948,7 @@ export default function DslCodeEditorPanel({
   function reconcileSharedDraftAfterPersistedApply(
     nextBaselineRevision: string | null,
     appliedSchemaHash: string | null,
+    appliedText: string | null = null,
   ): void {
     if (!ydoc || !isCodeEditable()) {
       return;
@@ -958,7 +966,10 @@ export default function DslCodeEditorPanel({
 
     if (shouldClearSharedSchemaDraft) {
       clearSharedSchemaDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
-      clearCodeModeSharedDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
+      // 상대가 그 사이 원문을 더 바꿨으면(주석 등) 원문은 지우지 않는다 — 적용한 원문과 같을 때만 정리한다.
+      if (appliedText === null || readCodeModeSharedDraftText(ydoc) === appliedText) {
+        clearCodeModeSharedDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
+      }
       return;
     }
 
@@ -1715,6 +1726,7 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
+      lastSyncedSharedTextRef.current = legacySharedDraft.text;
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1735,6 +1747,8 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(sharedSchemaDraftBootstrap?.positions ?? {});
+      lastSyncedSharedTextRef.current = sharedSchemaDraftBootstrapText;
+      lastSyncedSharedTextRef.current = sharedSchemaDraftBootstrapText;
       syncCodeChange(sharedSchemaDraftBootstrapText);
     } else if (storedDraft != null) {
       draftBaselineRevisionRef.current = storedDraft.baselineRevision ?? currentBaselineRevision;
@@ -1804,8 +1818,10 @@ export default function DslCodeEditorPanel({
 
     syncSharedSchemaDraft();
     draftMap.observe(syncSharedSchemaDraft);
+    const unobserveText = observeCodeModeSharedDraft(ydoc, syncSharedSchemaDraft);
     return () => {
       draftMap.unobserve(syncSharedSchemaDraft);
+      unobserveText();
     };
   }, [persistDraft, ydoc]);
 
@@ -1815,7 +1831,6 @@ export default function DslCodeEditorPanel({
       return;
     }
 
-    const draftMap = getCodeModeSharedDraftMap(ydoc);
     const syncCodeModeSharedDraft = () => {
       const nextSnapshot = readCodeModeSharedDraftSnapshot(ydoc);
       setCodeModeSharedDraftBootstrap(
@@ -1824,11 +1839,32 @@ export default function DslCodeEditorPanel({
     };
 
     syncCodeModeSharedDraft();
-    draftMap.observe(syncCodeModeSharedDraft);
+    const unobserve = observeCodeModeSharedDraft(ydoc, syncCodeModeSharedDraft);
     return () => {
-      draftMap.unobserve(syncCodeModeSharedDraft);
+      unobserve();
     };
   }, [persistDraft, ydoc]);
+
+  // 상대의 원문 변경을 편집기에 반영한다. 내 편집기가 마지막 동기화 원문과 같을 때(보류 편집 없음)만
+  // 바꿔 끼우고, 보류 편집이 있으면 다음 flush의 3-way 병합이 합친다.
+  useEffect(() => {
+    if (!persistDraft || !draftHydrated || !codeModeSharedDraftBootstrap) {
+      return;
+    }
+    const remoteText = codeModeSharedDraftBootstrap.text;
+    const synced = lastSyncedSharedTextRef.current;
+    if (synced === null || remoteText === synced || readCurrentDslText() !== synced) {
+      return;
+    }
+    lastSyncedSharedTextRef.current = remoteText;
+    syncCodeChange(remoteText);
+  }, [
+    codeModeSharedDraftBootstrap,
+    draftHydrated,
+    persistDraft,
+    readCurrentDslText,
+    syncCodeChange,
+  ]);
 
   useEffect(() => {
     if (
@@ -1978,6 +2014,7 @@ export default function DslCodeEditorPanel({
     setRequiresApplyBeforeFinalize(true);
     setRequiresPublishedSave(true);
     onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
+    lastSyncedSharedTextRef.current = codeModeSharedDraftBootstrap.text;
     syncCodeChange(codeModeSharedDraftBootstrap.text);
   }, [
     codeModeSharedDraftBootstrap,
@@ -2020,14 +2057,21 @@ export default function DslCodeEditorPanel({
       };
       let textChanged = false;
       if (persistDraft && ydoc && isCodeEditable()) {
-        textChanged = writeCodeModeSharedDraftTextSnapshot(
+        // 원문은 증분으로만 쓴다. 마지막 동기화 이후 상대가 바꾼 공유 원문은 3-way 병합으로 보존한다.
+        const written = writeCodeModeSharedDraftTextMerged(
           ydoc,
           currentText,
+          lastSyncedSharedTextRef.current ?? undefined,
           draftBaselineRevisionRef.current,
           currentText.trim().length === 0,
           currentText.trim().length === 0 && confirmedBlankDraftRef.current,
           SHARED_SCHEMA_DRAFT_ORIGIN,
         );
+        textChanged = written.changed;
+        lastSyncedSharedTextRef.current = written.text;
+        if (written.text !== currentText) {
+          syncCodeChange(written.text);
+        }
       }
       persistDraftRecordImmediately(pendingDraftRecordRef.current);
       const schemaChanged = flushSharedSchemaDraftImmediately({ skipPersistSchedule: true });

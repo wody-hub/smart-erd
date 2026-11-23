@@ -20,7 +20,7 @@ test('QA N3: 강등 화면은 제목·헤더 문구를 잠금 상태와 맞추�
   assert.match(preview, /useDictionaryProjection\(\)/);
   const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
   assert.match(panel, /projectNodesForOutput\(\s*normalizePreviewNodesForDslGeneration\(graphForGenerate\.nodes\)/);
-  assert.match(panel, /clearLegacyStructure: true/);
+  assert.match(panel, /clearLegacyStructure: userStartedLocalEditRef\.current/);
   // D: 미리보기는 적용과 같은 조정 결과로, 정의서 요청은 저장 형태로(투영은 서버)
   assert.match(panel, /buildPreviewGraphFromDslParsedSchema\(\s*reconcileParsedDictionaryState\(/);
   const previewCanvas = readFileSync('src/components/erd/PreviewCanvas.tsx', 'utf8');

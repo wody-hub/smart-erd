@@ -1,5 +1,8 @@
 import * as Y from 'yjs';
-import { readCodeModeSharedDraftText } from './code-mode-shared-draft.js';
+import {
+  readCodeModeSharedDraftSnapshot,
+  readCodeModeSharedDraftText,
+} from './code-mode-shared-draft.js';
 import type { ParsedRelation, ParsedTable, DdlParseResult } from './ddl-parser.js';
 import type { DiagramPreviewPositionRecord } from './diagram-code-draft.js';
 import { buildParsedSchemaHash } from './code-sync-schema-hash.js';
@@ -55,6 +58,8 @@ export interface SharedSchemaDraftSnapshot {
   sourceTextHash?: string | null;
   /** 초안 원문 텍스트 (코드 모드 공유 초안 Y.Text). 구조는 이 텍스트에서 현재 사전으로 파생한다. */
   text?: string;
+  /** 원문의 마지막 갱신 시각 (구형 구조와 공존할 때 우선순위 판정) */
+  textUpdatedAt?: number | null;
 }
 
 /** 원문에서 파생한 초안 구조 */
@@ -80,7 +85,12 @@ export function deriveSharedSchemaDraftStructure(
   dictionary: DslDictionary,
 ): SharedSchemaDraftStructure {
   const text = snapshot.text ?? '';
-  if (text.trim().length > 0) {
+  // 구형 구조가 원문보다 나중에 저장됐으면(원문이 더 오래됨) 구조가 우선한다.
+  const legacyIsNewer =
+    snapshot.tables.length > 0 &&
+    snapshot.updatedAt != null &&
+    (snapshot.textUpdatedAt == null || snapshot.updatedAt > snapshot.textUpdatedAt);
+  if (text.trim().length > 0 && !legacyIsNewer) {
     const parsed = parseDsl(text, dictionary).result;
     return {
       tables: parsed.tables,
@@ -228,6 +238,7 @@ export function readSharedSchemaDraftSnapshot(doc: Y.Doc): SharedSchemaDraftSnap
 
   return {
     text: readCodeModeSharedDraftText(doc),
+    textUpdatedAt: readCodeModeSharedDraftSnapshot(doc).updatedAt,
     sourceTextHash: typeof sourceTextHash === 'string' ? sourceTextHash : null,
     mode: mode === 'dsl' ? 'dsl' : 'dsl',
     baselineRevision: typeof baselineRevision === 'string' ? baselineRevision : null,

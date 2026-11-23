@@ -232,6 +232,7 @@ test('clearSharedSchemaDraft 는 snapshot 전체를 제거한다', () => {
     updatedAt: readSharedSchemaDraftSnapshot(doc).updatedAt,
     sourceTextHash: null,
     text: '',
+    textUpdatedAt: null,
   });
 });
 

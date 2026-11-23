@@ -95,7 +95,7 @@ test('동시 최초 초안 입력은 두 탭의 텍스트를 모두 보존한다
   b.destroy();
 });
 
-test('레거시 중첩 텍스트는 읽을 때 변경하지 않고 첫 쓰기에서 루트로 이관한다', () => {
+test('레거시 중첩 텍스트는 읽을 때 변경하지 않고, 쓰기도 제자리(중첩)에서 증분으로 한다 — 루트로 복사하면 동시 승격 시 원문이 중복된다', () => {
   const doc = new Y.Doc();
   const legacy = new Y.Text('legacy');
   doc.getMap('codeModeSharedDraft').set('text', legacy);
@@ -103,8 +103,9 @@ test('레거시 중첩 텍스트는 읽을 때 변경하지 않고 첫 쓰기에
   assert.equal(readCodeModeSharedDraftText(doc), 'legacy');
   assert.deepEqual(Y.encodeStateAsUpdate(doc), before);
   writeCodeModeSharedDraftTextSnapshot(doc, 'edited', 'r1', false, false, 'edit');
-  assert.equal(doc.getText('codeModeSharedDraftText').toString(), 'edited');
-  assert.equal(legacy.toString(), 'legacy');
+  assert.equal(doc.share.has('codeModeSharedDraftText'), false, '루트 텍스트를 만들지 않는다(멱등 승격)');
+  assert.equal(legacy.toString(), 'edited');
+  assert.equal(readCodeModeSharedDraftText(doc), 'edited');
   clearCodeModeSharedDraft(doc, 'clear');
   assert.equal(
     readCodeModeSharedDraftText(doc),
