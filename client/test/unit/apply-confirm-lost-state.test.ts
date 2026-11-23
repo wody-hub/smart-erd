@@ -43,6 +43,7 @@ test('O1: 컬럼 삭제+새 컬럼 추가의 적용 확인은 최신 문서 기�
     'postgresql',
   );
   const descriptions: string[] = [];
+  const writes: string[] = [];
   const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
     'react-i18next': {
       useTranslation: () => ({
@@ -51,7 +52,19 @@ test('O1: 컬럼 삭제+새 컬럼 추가의 적용 확인은 최신 문서 기�
       }),
     },
     useAuthStore: { __esModule: true, default: () => 'user' },
-    'use-diagram-erd-apply-actions': { useDiagramErdApplyActions: () => ({}) },
+    'use-diagram-erd-apply-actions': {
+      useDiagramErdApplyActions: () => ({
+        replaceFromDdl: () => {
+          writes.push('replace');
+          return 'applied';
+        },
+        applyDiffPlan: () => {
+          writes.push('diff');
+          return null;
+        },
+        updateGroupTables: () => 'applied',
+      }),
+    },
     'use-diagram-erd-apply-runtime': {
       useDiagramErdApplyRuntime: () => ({
         // 화면 구독 스냅샷은 늦다(테이블은 있으나 참조 필드가 아직 없음)
@@ -76,6 +89,7 @@ test('O1: 컬럼 삭제+새 컬럼 추가의 적용 확인은 최신 문서 기�
   });
   const hook = h.exports.useApplyToErd as (params: unknown) => {
     handleApply: () => void;
+    applyParsedToErd: () => Promise<boolean>;
     confirmDescription: string;
   };
   const options = {
@@ -84,7 +98,22 @@ test('O1: 컬럼 삭제+새 컬럼 추가의 적용 확인은 최신 문서 기�
     parseResult: parsed,
     dictionaryProjection: { projectTable: (data: TableNodeData) => projectTableData(data, SOURCE) },
   };
+  // erd-local DDL 탭은 코드→ERD 자동 반영이 켜져 있다. 사전 참조를 지우는 변경은 자동 반영하지 않고
+  // 수동 확인(사라질 참조 표시)으로 넘긴다 — 자동 반영이 먼저 지우면 확인 대화상자가 0개를 보인다(O1 브라우저).
+  assert.equal(await h.render(() => hook(options)).applyParsedToErd(), false);
+  assert.deepEqual(writes, [], '자동 반영은 사전 참조를 지우지 않는다');
   h.render(() => hook(options)).handleApply();
   descriptions.push(h.render(() => hook(options)).confirmDescription);
   assert.match(descriptions[0], /confirmLostDictionaryState:2/);
+});
+
+test('O1 경로 고정: erd-local DDL 탭은 자동 반영이 켜진 DdlCodeEditorPanel이고, 자동 반영 거절은 수동 확인 대기로 표시된다', async () => {
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync('src/pages/erd-local/ErdLocalPage.tsx', 'utf8');
+  assert.match(page, /<DdlCodeEditorPanel canEdit \/>/);
+  const panel = readFileSync('src/components/erd/DdlCodeEditorPanel.tsx', 'utf8');
+  assert.match(panel, /enableCodeToErdAutoSync = true,/);
+  assert.match(panel, /enableCodeToErdSync: canEdit && enableCodeToErdAutoSync,/);
+  assert.match(panel, /applyParsedToErd,\n\s*\}\);/);
+  assert.equal(codeSyncApplyGate.resolveCodeAutoApplyStatus(false), 'hold-manual-confirm');
 });

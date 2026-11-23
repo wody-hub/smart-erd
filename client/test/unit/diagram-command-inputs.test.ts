@@ -139,7 +139,11 @@ test('schema success followed by layout rejection reports partial apply without 
   const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
     // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
     'erd-dictionary-writer': {
-      planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
+      planParsedSchemaWrite: (result: unknown) => ({
+        result,
+        approved: result,
+        lostState: { references: 0, unlinkMarkers: 0 },
+      }),
       buildApprovedDiffPlan: () => ({ tables: [] }),
     },
     'react-i18next': translation,
@@ -229,14 +233,18 @@ for (const rejection of ['diff', 'replace']) {
     let success = 0;
     let failure = 0;
     const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
-    // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
-    'erd-dictionary-writer': {
-      planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
-      buildApprovedDiffPlan: () => {
-        if (rejection === 'group') throw new Error('계획 생성 실패');
-        return { tables: [] };
+      // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
+      'erd-dictionary-writer': {
+        planParsedSchemaWrite: (result: unknown) => ({
+          result,
+          approved: result,
+          lostState: { references: 0, unlinkMarkers: 0 },
+        }),
+        buildApprovedDiffPlan: () => {
+          if (rejection === 'group') throw new Error('계획 생성 실패');
+          return { tables: [] };
+        },
       },
-    },
       'react-i18next': translation,
       useAuthStore: { __esModule: true, default: () => 'user' },
       'use-diagram-erd-apply-actions': {
@@ -343,13 +351,17 @@ for (const rejectGroup of [false, true]) {
     let partial = 0;
     let success = 0;
     const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
-    // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
-    'erd-dictionary-writer': {
-      planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
-      buildApprovedDiffPlan: () => {
-        throw new Error('계획 생성 실패');
+      // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
+      'erd-dictionary-writer': {
+        planParsedSchemaWrite: (result: unknown) => ({
+          result,
+          approved: result,
+          lostState: { references: 0, unlinkMarkers: 0 },
+        }),
+        buildApprovedDiffPlan: () => {
+          throw new Error('계획 생성 실패');
+        },
       },
-    },
       'react-i18next': translation,
       useAuthStore: { __esModule: true, default: () => 'user' },
       'use-diagram-erd-apply-actions': {

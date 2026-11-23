@@ -453,11 +453,11 @@ export function useApplyToErd({
         return false;
       }
 
-      const { approved: applicableResult, violation } = planParsedSchemaWrite(
-        parseResult,
-        beforeNodes,
-        dictionaryProjection.projectTable,
-      );
+      const {
+        approved: applicableResult,
+        violation,
+        lostState,
+      } = planParsedSchemaWrite(parseResult, beforeNodes, dictionaryProjection.projectTable);
       if (violation || !applicableResult) {
         if (source === 'manual' && violation) {
           const { table, column } = violation;
@@ -471,6 +471,12 @@ export function useApplyToErd({
             toast.error(t('erd.codeEditor.dictionaryFieldLockedApply', { table, column }));
           }
         }
+        return false;
+      }
+
+      // 사전 참조·해제 표식을 지우는 변경은 자동 반영하지 않는다: 수동 적용의 확인 대화상자가 사라질 개수를
+      // 보여 준 뒤에만 쓴다(자동 반영이 먼저 지우면 확인 개수가 0으로 보인다 — QA O1, I2).
+      if (source === 'auto' && lostState.references + lostState.unlinkMarkers > 0) {
         return false;
       }
 
