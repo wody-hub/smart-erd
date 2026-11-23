@@ -243,7 +243,8 @@ test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입�
   typed.tables[1].columns[0].type = 'TIMESTAMP';
   typed.tables[1].columns[0].typeExplicit = true;
   // 규칙 T: 새 컬럼(명시 연결 없음)의 명시 타입은 거절하지 않고 해제 표식으로 명시값을 보인다.
-  const typedPlan = planParsedSchemaWrite(typed, CURRENT, projectTable);
+  // 기준선: 사용자가 타입을 적기 전 텍스트
+  const typedPlan = planParsedSchemaWrite(typed, CURRENT, projectTable, parsed());
   assert.equal(typedPlan.violation, undefined);
   assert.equal(typedPlan.result.tables[1].columns[0].termUnlinked, true);
   assert.equal(typedPlan.result.tables[1].columns[0].type, 'TIMESTAMP');

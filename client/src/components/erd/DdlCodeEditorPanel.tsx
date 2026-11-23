@@ -46,7 +46,7 @@ import { buildCodeEditorNavigableTables } from '@/lib/code-editor-table-navigati
 import type { DiagramWorkMode } from '@/lib/diagram-work-mode';
 import type { DslPreviewCanvasState } from '@/lib/dsl-preview-graph';
 import type { DiagramPreviewPositionRecord } from '@/lib/diagram-code-draft';
-import type { DdlParseResult } from '@/lib/ddl-parser';
+import { parseDdl, type DdlParseResult } from '@/lib/ddl-parser';
 import {
   getCodeEditorRefreshConfirmReason,
   isCodeEditorApplyBlocked,
@@ -428,6 +428,7 @@ function SqlDdlEditor({
     setConfirmOpen,
     confirmDescription,
     canApply,
+    markDocumentSyncedText,
   } = useApplyToErd({
     canEdit,
     parseResult,
@@ -446,6 +447,8 @@ function SqlDdlEditor({
         ),
       [diagramErdStructureSnapshot],
     ),
+    // 문서로 생성한 DDL을 같은 방언으로 파싱해 기준선으로 쓴다(작성기는 바뀐 필드에만 규칙 T·R2를 쓴다).
+    parseBaselineText: useCallback((text: string) => parseDdl(text, dbms), [dbms]),
   });
 
   /** ERD → SQL DDL 생성 함수 (useCodeEditorRefresh에 전달) */
@@ -474,6 +477,18 @@ function SqlDdlEditor({
 
   // ERD→Code 동기화 시 커서/스크롤 보존 가드
   const { syncCodeChange, shouldIgnoreChange } = useEditorCursorGuard(editorRef, handleDdlChange);
+  /**
+   * 동기화 훅이 문서로 생성한 텍스트를 편집기에 넣는다. 그 텍스트가 작성기의 새 기준선이 된다.
+   *
+   * @param value 문서로 생성한 텍스트
+   */
+  const syncGeneratedCodeChange = useCallback(
+    (value: string | undefined) => {
+      markDocumentSyncedText(value ?? '');
+      syncCodeChange(value);
+    },
+    [markDocumentSyncedText, syncCodeChange],
+  );
 
   const {
     handleUserCodeChange,
@@ -492,7 +507,7 @@ function SqlDdlEditor({
     hasRemoteEditLocks,
     parsedSchemaHash,
     onCodeTextChange: handleDdlChange,
-    onSyncCodeTextChange: syncCodeChange,
+    onSyncCodeTextChange: syncGeneratedCodeChange,
     generateCodeFromErd: generateFromErd,
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,

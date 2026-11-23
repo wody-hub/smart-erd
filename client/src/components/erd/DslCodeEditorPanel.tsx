@@ -662,6 +662,7 @@ export default function DslCodeEditorPanel({
     setConfirmOpen,
     confirmDescription,
     canApply,
+    markDocumentSyncedText,
   } = useApplyToErd({
     canEdit,
     parseResult: parseResult?.result ?? null,
@@ -677,6 +678,11 @@ export default function DslCodeEditorPanel({
       const reparsed = parseDsl(formatted, dictionary).result;
       return reparsed.errors.length > 0 ? null : reparsed;
     },
+    // 문서로 생성한 DSL을 현재 사전으로 파싱해 기준선으로 쓴다(작성기는 바뀐 필드에만 규칙 T·R2를 쓴다).
+    parseBaselineText: useCallback(
+      (text: string) => parseDsl(text, dictionary).result,
+      [dictionary],
+    ),
     beforeManualApply: useCallback(() => {
       if (!persistDraft) {
         return true;
@@ -776,6 +782,18 @@ export default function DslCodeEditorPanel({
   const { syncCodeChange, isSyncing, shouldIgnoreChange } = useEditorCursorGuard(
     editorRef,
     handleScopedDslChange,
+  );
+  /**
+   * 동기화 훅이 문서로 생성한 텍스트를 편집기에 넣는다. 그 텍스트가 작성기의 새 기준선이 된다.
+   *
+   * @param value 문서로 생성한 텍스트
+   */
+  const syncGeneratedCodeChange = useCallback(
+    (value: string | undefined) => {
+      markDocumentSyncedText(value ?? '');
+      syncCodeChange(value);
+    },
+    [markDocumentSyncedText, syncCodeChange],
   );
   const handleUserCodeChangeRef = useRef<(value: string | undefined) => void>(() => {});
   const shouldIgnoreChangeRef = useRef(shouldIgnoreChange);
@@ -1028,7 +1046,7 @@ export default function DslCodeEditorPanel({
     hasRemoteEditLocks,
     parsedSchemaHash,
     onCodeTextChange: handleScopedDslChange,
-    onSyncCodeTextChange: syncCodeChange,
+    onSyncCodeTextChange: syncGeneratedCodeChange,
     generateCodeFromErd: generateFromErd,
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
@@ -1810,6 +1828,7 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(false);
       setRequiresPublishedSave(false);
       onPreviewPositionOverridesChange?.({});
+      markDocumentSyncedText(generatedDsl);
       syncCodeChange(generatedDsl);
     }
     setDraftHydrated(true);
@@ -1822,6 +1841,7 @@ export default function DslCodeEditorPanel({
     generateFromErd,
     hasNodes,
     hasDictionary,
+    markDocumentSyncedText,
     onPreviewPositionOverridesChange,
     persistedDiagramHasContent,
     persistDraft,

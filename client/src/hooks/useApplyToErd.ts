@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import {
   buildApprovedDiffPlan,
   planParsedSchemaWrite,
@@ -75,6 +75,11 @@ interface UseApplyToErdOptions {
    * 동기화 훅의 자동 반영 완료 처리를 이 결과로 한 번 호출하는 데 쓴다(쓰기 리비전을 관찰하기 전에).
    */
   onManualSchemaApplied?: (appliedParseResult: DdlParseResult) => void;
+  /**
+   * 문서로 생성해 편집기에 넣은 텍스트를 파싱한다 (기준선). 작성기는 기준선 대비 사용자가 바꾼 필드에만
+   * 규칙 T·R2를 쓴다. 없거나 파싱에 실패하면 그 텍스트를 기준선으로 쓰지 않는다(보수).
+   */
+  parseBaselineText?: (text: string) => DdlParseResult | null | Promise<DdlParseResult | null>;
 }
 
 /** useApplyToErd 훅 반환 타입 */
@@ -93,7 +98,22 @@ interface UseApplyToErdReturn {
   confirmDescription: string;
   /** Apply 버튼 활성화 여부 */
   canApply: boolean;
+  /**
+   * 문서로 생성한 텍스트를 편집기에 넣었음을 알린다 (그 텍스트가 새 기준선이 된다).
+   *
+   * @param text 문서에서 생성해 편집기에 넣은 텍스트
+   */
+  markDocumentSyncedText: (text: string) => void;
 }
+
+/** 빈 텍스트의 기준선 (빈 스키마) */
+const EMPTY_BASELINE: DdlParseResult = {
+  diagnostics: [],
+  tables: [],
+  relations: [],
+  errors: [],
+  tableRanges: [],
+};
 
 type ApplySource = 'manual' | 'auto';
 type ApplyPath = 'diff' | 'full-replace' | 'full-replace-fallback';
@@ -345,6 +365,7 @@ export function useApplyToErd({
   resolveParseResultForApply,
   onManualApplySuccess,
   onManualSchemaApplied,
+  parseBaselineText,
 }: UseApplyToErdOptions): UseApplyToErdReturn {
   const parseResult = currentParseResult;
   const { t } = useTranslation();
@@ -356,6 +377,58 @@ export function useApplyToErd({
 
   /** 교체 확인 다이얼로그 열림 상태 */
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /**
+   * 기준선 파싱 결과 — 편집기가 문서와 마지막으로 맞춰졌을 때의 텍스트(문서로 생성한 텍스트 또는 마지막으로
+   * 적용한 원문)를 파싱한 것. null이면 모른다(작성기가 사전 소유 필드를 쓰지 않는다).
+   */
+  const baselineRef = useRef<DdlParseResult | null>(null);
+  /** 기준선 갱신 순번 (늦게 끝난 기준선 파싱이 더 최근 기준선을 덮지 않게 한다) */
+  const baselineSeqRef = useRef(0);
+
+  /**
+   * 기준선을 바꾼다.
+   *
+   * @param next 새 기준선 (null이면 모름)
+   * @returns 이 갱신의 순번
+   */
+  const setBaseline = useCallback((next: DdlParseResult | null) => {
+    baselineRef.current = next;
+    baselineSeqRef.current += 1;
+    return baselineSeqRef.current;
+  }, []);
+
+  /**
+   * 문서로 생성해 편집기에 넣은 텍스트를 새 기준선으로 삼는다.
+   *
+   * @param text 문서에서 생성한 텍스트
+   */
+  const markDocumentSyncedText = useCallback(
+    (text: string) => {
+      // 파싱이 끝나기 전에는 기준선을 모른다(보수).
+      const seq = setBaseline(null);
+      if (!parseBaselineText) return;
+      const accept = (parsed: DdlParseResult | null) => {
+        if (seq !== baselineSeqRef.current) return;
+        baselineRef.current = parsed && parsed.errors.length === 0 ? parsed : null;
+      };
+      // 빈 텍스트는 빈 스키마다(파서마다 빈 입력 처리가 달라 직접 정한다).
+      if (!text.trim()) {
+        accept({ ...EMPTY_BASELINE });
+        return;
+      }
+      try {
+        const parsed = parseBaselineText(text);
+        if (parsed instanceof Promise) {
+          parsed.then(accept, () => accept(null));
+        } else {
+          accept(parsed);
+        }
+      } catch {
+        accept(null);
+      }
+    },
+    [parseBaselineText, setBaseline],
+  );
   /** 다이어그램별 동기화 정책 */
   const syncPolicy = useMemo(
     () => loadSyncPolicy({ teamId, projectId, diagramId }),
@@ -404,6 +477,7 @@ export function useApplyToErd({
       resolveParseResultForApply?.() ?? parseResult,
       diagramErdApplyRuntime.getCurrentNodes(),
       dictionaryProjection.projectTable,
+      baselineRef.current,
     );
     return [
       description,
@@ -463,7 +537,12 @@ export function useApplyToErd({
         approved: applicableResult,
         violation,
         lostState,
-      } = planParsedSchemaWrite(parseResult, beforeNodes, dictionaryProjection.projectTable);
+      } = planParsedSchemaWrite(
+        parseResult,
+        beforeNodes,
+        dictionaryProjection.projectTable,
+        baselineRef.current,
+      );
       if (violation || !applicableResult) {
         if (source === 'manual' && violation) {
           const { table, column } = violation;
@@ -510,6 +589,26 @@ export function useApplyToErd({
       const applyDiffPlanThroughSession = (plan: DictionaryWriteApproved<DiffPlan>) =>
         diagramErdApplyActions.applyDiffPlan(plan);
 
+      // 승인 결과가 현재 문서와 같으면(무편집 재적용, 사전 변경만 있음) 쓰지 않는다 — 전체 교체 경로에서도
+      // 테이블 ID·그룹이 그대로다(I1).
+      let unchanged = false;
+      try {
+        unchanged =
+          buildApprovedDiffPlan(applicableResult, beforeNodes, beforeEdges).summary
+            .totalOperations === 0;
+      } catch {
+        unchanged = false;
+      }
+      if (unchanged) {
+        setBaseline(parseResult);
+        if (source === 'manual') {
+          onManualSchemaApplied?.(parseResult);
+          onManualApplySuccess?.();
+          toast.success(t('erd.codeEditor.success', { count: parseResult.tables.length }));
+        }
+        return true;
+      }
+
       try {
         const replaceStart = performance.now();
         const diffPhase = executeDiffPhase({
@@ -531,6 +630,8 @@ export function useApplyToErd({
           },
         });
         const replaceDurationMs = performance.now() - replaceStart;
+        // 적용한 원문이 새 기준선이다(편집기 텍스트 = 문서).
+        setBaseline(parseResult);
         if (source === 'manual') {
           onManualSchemaApplied?.(parseResult);
         }
@@ -602,6 +703,7 @@ export function useApplyToErd({
       beforeManualApply,
       onManualApplySuccess,
       onManualSchemaApplied,
+      setBaseline,
       t,
     ],
   );
@@ -692,5 +794,6 @@ export function useApplyToErd({
     setConfirmOpen,
     confirmDescription,
     canApply,
+    markDocumentSyncedText,
   };
 }

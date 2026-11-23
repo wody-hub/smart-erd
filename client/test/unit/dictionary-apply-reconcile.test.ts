@@ -199,7 +199,8 @@ test('I2: 새 컬럼도 파서의 용어 ID를 기록하지 않는다(읽을 때
   assert.equal(reconciled.result.tables[0].tableTermId, undefined);
   const override = parseDsl("Table 회원 {\n  '등록 일시' ::DATE\n}", DSL_DICTIONARY);
   // 규칙 T: 새 컬럼의 명시 타입은 해제 표식과 함께 기록한다(거절하지 않음).
-  const kept = planParsedSchemaWrite(override.result, [], projectTable);
+  // 빈 문서에 사용자가 새로 쓴 텍스트(빈 기준선)
+  const kept = planParsedSchemaWrite(override.result, [], projectTable, { ...override.result, tables: [] });
   assert.equal(kept.violation, undefined);
   assert.equal(kept.result.tables[0].columns[0].termUnlinked, true);
   assert.equal(kept.result.tables[0].columns[0].type, 'DATE');

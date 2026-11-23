@@ -202,7 +202,12 @@ for (const mode of ['diff', 'replace'] as const) {
       "CREATE TABLE t (old_code TEXT);\nCOMMENT ON COLUMN t.old_code IS '번호';",
       'postgresql',
     );
-    const plan = planParsedSchemaWrite(ddl, PLAIN, project);
+    // 기준선: 문서로 생성한 DDL(주석 없음) — 사용자가 주석을 더했다.
+    const baseline = await parseDdl(
+      generateDdl(projectNodesForOutput(PLAIN, project), [], 'postgresql'),
+      'postgresql',
+    );
+    const plan = planParsedSchemaWrite(ddl, PLAIN, project, baseline);
     assert.equal(plan.violation, undefined);
     assert.ok(plan.approved);
     const nodes = apply(plan.approved, mode);
@@ -290,7 +295,8 @@ test('규칙 T: 새 DSL 컬럼의 명시 타입이 용어 도메인과 달라도
     domainById: new Map([[DOMAIN.id, DOMAIN]]),
     wordMatchIndex: buildWordMatchIndex(WORDS),
   }).result;
-  const plan = planParsedSchemaWrite(parsed, [], project);
+  // 빈 문서에서 사용자가 새로 쓴 텍스트(빈 기준선)
+  const plan = planParsedSchemaWrite(parsed, [], project, { ...parsed, tables: [] });
   assert.equal(plan.violation, undefined);
   const column = plan.result.tables[0].columns[0];
   assert.equal(column.termUnlinked, true);

@@ -108,11 +108,19 @@ const SEED: TableNode[] = [
  * @returns 파싱 결과
  */
 async function editedDdl(logicalName: string) {
-  const ddl = generateDdl(projectNodesForOutput(SEED, project), [], 'postgresql');
   return parseDdl(
-    `${ddl.trimEnd()}\nCOMMENT ON COLUMN "cust_tbl"."user_no" IS '${logicalName}';\n`,
+    `${exportedDdl().trimEnd()}\nCOMMENT ON COLUMN "cust_tbl"."user_no" IS '${logicalName}';\n`,
     'postgresql',
   );
+}
+
+/**
+ * 문서로 생성한 DDL (편집기 기준선).
+ *
+ * @returns DDL 원문
+ */
+function exportedDdl() {
+  return generateDdl(projectNodesForOutput(SEED, project), [], 'postgresql');
 }
 
 test('QA r11 추적: 같은 논리명 주석이 이미 다른 컬럼에 있으면 파서 오류 진단이 생겨 자동 반영이 보류된다 (dev 동작)', async () => {
@@ -124,7 +132,12 @@ test('QA r11 추적: 같은 논리명 주석이 이미 다른 컬럼에 있으�
     ),
   );
   // 작성기 판정 자체는 승인·사라질 참조 0 (원인이 작성기가 아님)
-  const plan = writer.planParsedSchemaWrite(parsed, SEED, project);
+  const plan = writer.planParsedSchemaWrite(
+    parsed,
+    SEED,
+    project,
+    await parseDdl(exportedDdl(), 'postgresql'),
+  );
   assert.ok(plan.approved);
   assert.deepEqual(plan.lostState, { references: 0, unlinkMarkers: 0 });
   // 실제 UI 경로: 패널은 오류 진단을 hasBlockingErrors로 넘기고, 동기화 훅은 hold-parse-error로 자동 반영을 멈춘다
@@ -181,15 +194,22 @@ test('QA r11 대조군: 중복 없는 용어 주석(주문번호)은 해제 표�
   });
   const hook = h.exports.useApplyToErd as (params: unknown) => {
     applyParsedToErd: () => Promise<boolean>;
+    markDocumentSyncedText: (text: string) => void;
   };
-  const result = h.render(() =>
-    hook({
-      canEdit: true,
-      parsing: false,
-      parseResult: parsed,
-      dictionaryProjection: { projectTable: project },
-    }),
-  );
+  // 편집기는 문서로 생성한 DDL에서 시작했다(기준선).
+  const baseline = await parseDdl(exportedDdl(), 'postgresql');
+  const render = () =>
+    h.render(() =>
+      hook({
+        canEdit: true,
+        parsing: false,
+        parseResult: parsed,
+        dictionaryProjection: { projectTable: project },
+        parseBaselineText: () => baseline,
+      }),
+    );
+  render().markDocumentSyncedText(exportedDdl());
+  const result = render();
   assert.equal(await result.applyParsedToErd(), true);
   assert.deepEqual(writes, ['diff']);
 });

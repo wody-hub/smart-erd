@@ -124,6 +124,19 @@ const INFERRED: TableNode[] = [
   },
 ];
 
+/**
+ * 문서로 생성한 DDL을 파싱한 기준선 (편집기가 문서와 맞춰졌을 때의 텍스트).
+ *
+ * @param nodes 문서
+ * @returns 기준선 파싱 결과
+ */
+function generatedBaseline(nodes: TableNode[]) {
+  return parseDdl(
+    generateDdl(projectNodesForOutput(nodes, project), [], 'postgresql'),
+    'postgresql',
+  );
+}
+
 test('항목 1: 추론 테이블에서 내보낸 DDL을 그대로 재적용하면 아무것도 바꾸지 않는다 (표식·개명 없음)', async () => {
   const shownBefore = project(INFERRED[0].data);
   assert.deepEqual([shownBefore.label, shownBefore.columns[0].name], ['orders', 'id']);
@@ -142,13 +155,23 @@ test('항목 2: 추론 컬럼(저장 termId 없음)의 DDL id TEXT·DSL 번호 :
     '"id" BIGINT',
     '"id" TEXT',
   );
-  const ddlPlan = planParsedSchemaWrite(await parseDdl(ddl, 'postgresql'), INFERRED, project);
+  const ddlPlan = planParsedSchemaWrite(
+    await parseDdl(ddl, 'postgresql'),
+    INFERRED,
+    project,
+    await generatedBaseline(INFERRED),
+  );
   assert.equal(ddlPlan.violation, undefined);
   const ddlColumn = ddlPlan.result.tables[0].columns[0];
   assert.deepEqual([ddlColumn.name, ddlColumn.type, ddlColumn.termUnlinked], ['id', 'TEXT', true]);
 
   const dsl = parseDsl('Table 주문 {\n  번호 ::TEXT\n}', DICT).result;
-  const dslPlan = planParsedSchemaWrite(dsl, INFERRED, project);
+  const dslPlan = planParsedSchemaWrite(
+    dsl,
+    INFERRED,
+    project,
+    parseDsl('Table 주문 {\n  번호\n}', DICT).result,
+  );
   assert.equal(dslPlan.violation, undefined);
   const dslColumn = dslPlan.result.tables[0].columns[0];
   assert.deepEqual([dslColumn.name, dslColumn.type, dslColumn.termUnlinked], ['id', 'TEXT', true]);
@@ -164,7 +187,12 @@ test('항목 2: 추론 컬럼(저장 termId 없음)의 DDL id TEXT·DSL 번호 :
     },
   ];
   assert.equal(
-    planParsedSchemaWrite(await parseDdl(ddl, 'postgresql'), explicit, project).violation?.reason,
+    planParsedSchemaWrite(
+      await parseDdl(ddl, 'postgresql'),
+      explicit,
+      project,
+      await generatedBaseline(explicit),
+    ).violation?.reason,
     'type-override',
   );
 });
@@ -305,7 +333,12 @@ test('항목 6: 미확인 사전에서는 화면명이 사전에 달린 기존 �
  * @returns 화면 노드
  */
 async function applyShown(nodes: TableNode[], ddl: string) {
-  const plan = planParsedSchemaWrite(await parseDdl(ddl, 'postgresql'), nodes, project);
+  const plan = planParsedSchemaWrite(
+    await parseDdl(ddl, 'postgresql'),
+    nodes,
+    project,
+    await generatedBaseline(nodes),
+  );
   assert.equal(plan.violation, undefined);
   assert.ok(plan.approved);
   const doc = new Y.Doc();
@@ -398,7 +431,12 @@ test('리뷰 4 항목 5b: FK 이름 충돌 회피는 대소문자를 무시한�
  * @returns 저장 컬럼, 화면 [이름, 타입], 사라질 상태
  */
 async function applyStored(nodes: TableNode[], ddl: string) {
-  const plan = planParsedSchemaWrite(await parseDdl(ddl, 'postgresql'), nodes, project);
+  const plan = planParsedSchemaWrite(
+    await parseDdl(ddl, 'postgresql'),
+    nodes,
+    project,
+    await generatedBaseline(nodes),
+  );
   assert.equal(plan.violation, undefined);
   assert.ok(plan.approved);
   const doc = new Y.Doc();
