@@ -9,8 +9,8 @@ const [OPT_PK, OPT_AI, OPT_NN] = DSL_COLUMN_OPTIONS;
 export interface DslGeneratorDictionary {
   /** Term ID → Term 조회 */
   findTermById: (id: number) => { logicalName: string; domainId?: number | null } | undefined;
-  /** Domain ID → Domain 조회 */
-  findDomainById: (id: number) => { logicalName: string } | undefined;
+  /** Domain ID → Domain 조회 (물리 타입을 주면 투영 타입과 다를 때 도메인 대신 타입을 적는다) */
+  findDomainById: (id: number) => { logicalName: string; physicalType?: string } | undefined;
 }
 
 /** FK 참조 정보 (논리명 기반) */
@@ -142,7 +142,7 @@ export function formatDslTableLines(
       );
     }
 
-    // 도메인 명시 판정
+    // 도메인 명시 판정 (투영 타입과 도메인 타입이 다르면 — 폐기 동결값 — 타입을 그대로 적는다, I4)
     const domainLabel = resolveDomainLabel(col, dictionary);
     if (domainLabel) {
       parts.push(`:${formatDslIdentifier(domainLabel)}`);
@@ -168,32 +168,44 @@ export function formatDslTableLines(
 }
 
 /**
+ * 타입 비교 키 (공백·대소문자 무시).
+ *
+ * @param value 타입
+ * @returns 키
+ */
+function typeKey(value: string | undefined): string {
+  return (value ?? '').replace(/\s+/g, '').toLowerCase();
+}
+
+/**
  * 컬럼의 도메인 명시 여부를 판정하고, 명시할 도메인 논리명을 반환한다.
  *
- * - domainId가 있으면 항상 명시
- * - 그 외 → null (생략)
+ * - 도메인이 사전에 있고 그 물리 타입이 컬럼 타입(투영값)과 같으면 도메인 명시
+ * - 도메인이 없거나(삭제) 타입이 다르면(폐기 용어의 동결 타입) → null (타입을 `::타입`으로 적는다)
  *
  * @param col        컬럼 정보
  * @param dictionary 사전 역조회
  * @returns 도메인 논리명 또는 null
  */
 function resolveDomainLabel(
-  col: { termId?: number; domainId?: number },
+  col: { termId?: number; domainId?: number; type?: string },
   dictionary: DslGeneratorDictionary,
 ): string | null {
-  if (col.domainId) {
-    const domain = dictionary.findDomainById(col.domainId);
-    return domain?.logicalName ?? null;
-  }
-
-  return null;
-}
-
-/** 도메인이 없는 컬럼의 타입 표현 문자열을 반환한다. */
-function resolveTypeLabel(col: { domainId?: number; type?: string }): string | null {
-  if (col.domainId) {
+  if (!col.domainId) {
     return null;
   }
+  const domain = dictionary.findDomainById(col.domainId);
+  if (!domain) {
+    return null;
+  }
+  if (domain.physicalType !== undefined && typeKey(domain.physicalType) !== typeKey(col.type)) {
+    return null;
+  }
+  return domain.logicalName;
+}
+
+/** 도메인을 적지 않는 컬럼의 타입 표현 문자열을 반환한다. */
+function resolveTypeLabel(col: { type?: string }): string | null {
   const normalized = col.type?.trim();
   if (!normalized) {
     return null;

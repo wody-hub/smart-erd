@@ -562,8 +562,8 @@ export default function DslCodeEditorPanel({
    */
   const isDictionaryApplySafe =
     isDictionaryComplete && (parsedDictionary === dictionary || !hasParsedTablesForApply);
-  /** DSL 적용의 사전 소유권 규칙 (해제 의도 보존·용어 소유 도메인 덮어쓰기 거절) */
-  const dictionaryOwnership = useMemo(() => ({ findTermById }), [findTermById]);
+  /** DSL 적용 직전 사전 상태 조정 입력 (저장 참조·해제 표식 보존, 파서 ID 미기록, 타입 덮어쓰기 거절) */
+  const dictionaryProjection = useMemo(() => ({ projectTable }), [projectTable]);
   /** 사전 불완전으로 적용을 막은 사유 (조회 중에는 표시하지 않는다) */
   const dictionaryBlockedReason =
     canEdit && !isDictionaryComplete && !isDictionaryFetching
@@ -673,7 +673,7 @@ export default function DslCodeEditorPanel({
     policyScope: { teamId, projectId, diagramId },
     hasBlockingStructureLocks: remoteEditLocks.hasBlockingStructureLocks,
     isDictionaryComplete: isDictionaryApplySafe,
-    dictionaryOwnership,
+    dictionaryProjection,
     beforeManualApply: useCallback(() => {
       if (!persistDraft) {
         return true;

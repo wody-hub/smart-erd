@@ -474,7 +474,8 @@ function isColumnEquivalent(
     Boolean(current.autoIncrement) === next.autoIncrement &&
     (current.logicalName ?? null) === (next.logicalName ?? null) &&
     (current.termId ?? null) === (next.termId ?? null) &&
-    (current.domainId ?? null) === (next.domainId ?? null)
+    (current.domainId ?? null) === (next.domainId ?? null) &&
+    (current.termUnlinked ?? false) === (next.termUnlinked ?? false)
   );
 }
 

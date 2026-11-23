@@ -1,9 +1,9 @@
 import { useState, useCallback, useMemo } from 'react';
 import {
-  findTermOwnedOverrides,
-  preserveUnlinkedDictionaryState,
+  reconcileParsedDictionaryState,
+  type DictionaryReconcileOptions,
+  type ProjectTableFn,
 } from '@/lib/dsl-dictionary-ownership';
-import type { Term } from '@/types/dictionary';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { Edge, Node } from '@xyflow/react';
@@ -58,12 +58,15 @@ interface UseApplyToErdOptions {
    */
   isDictionaryComplete?: boolean;
   /**
-   * DSL 사전 소유권 규칙 (DSL 편집기만 전달). 주면 적용 직전에 문서의 연결 해제 의도를 되살리고,
-   * 용어 연결 컬럼에 용어와 다른 도메인·타입을 적은 결과는 적용을 거절한다(결정 ①·②).
+   * 적용 직전 사전 상태 조정에 쓰는 현재 사전 투영 (DSL·DDL 모두 필수).
+   * 파서가 해석한 용어 ID는 기록하지 않고, 대응 테이블·컬럼의 저장 참조·해제 표식·사전 소유 값을 되살리며,
+   * 연결 컬럼의 타입 덮어쓰기는 거절한다(결정 ①·②·⑤, I2).
    */
-  dictionaryOwnership?: {
-    /** 활성 용어 조회 */
-    findTermById: (id: number) => Pick<Term, 'id' | 'domainId'> | undefined;
+  dictionaryProjection: {
+    /** 현재 사전으로 저장 테이블을 투영하는 함수 */
+    projectTable: ProjectTableFn;
+    /** 타입 덮어쓰기 처리 (기본 reject; SQL DDL은 ignore) */
+    typeOverrides?: DictionaryReconcileOptions['typeOverrides'];
   };
   /** 수동 ERD 적용 직전 실행할 사전 검증 */
   beforeManualApply?: () => boolean;
@@ -350,7 +353,7 @@ export function useApplyToErd({
   policyScope = {},
   hasBlockingStructureLocks = false,
   isDictionaryComplete = true,
-  dictionaryOwnership,
+  dictionaryProjection,
   beforeManualApply,
   beforeExecuteManualApply,
   onManualApplySuccess,
@@ -437,24 +440,22 @@ export function useApplyToErd({
         return false;
       }
 
-      let applicableResult = parseResult;
-      if (dictionaryOwnership) {
-        applicableResult = preserveUnlinkedDictionaryState(parseResult, beforeNodes);
-        const [violation] = findTermOwnedOverrides(
-          applicableResult,
-          dictionaryOwnership.findTermById,
-        );
-        if (violation) {
-          if (source === 'manual') {
-            toast.error(
-              t('erd.codeEditor.termOwnsDomainApply', {
-                table: violation.table,
-                column: violation.column,
-              }),
-            );
-          }
-          return false;
+      const { result: applicableResult, violation } = reconcileParsedDictionaryState(
+        parseResult,
+        beforeNodes,
+        dictionaryProjection.projectTable,
+        { typeOverrides: dictionaryProjection.typeOverrides },
+      );
+      if (violation) {
+        if (source === 'manual') {
+          toast.error(
+            t('erd.codeEditor.termOwnsDomainApply', {
+              table: violation.table,
+              column: violation.column,
+            }),
+          );
         }
+        return false;
       }
 
       if (source === 'manual' && beforeManualApply && !beforeManualApply()) {
@@ -566,7 +567,7 @@ export function useApplyToErd({
       syncPolicy,
       hasBlockingStructureLocks,
       isDictionaryComplete,
-      dictionaryOwnership,
+      dictionaryProjection,
       beforeManualApply,
       onManualApplySuccess,
       t,
@@ -672,6 +673,7 @@ function toDiffParsedTables(result: DdlParseResult): DiffParsedTable[] {
     name: table.name,
     logicalTableName: table.logicalTableName || table.comment || undefined,
     tableTermId: table.tableTermId,
+    tableTermUnlinked: table.tableTermUnlinked,
     columns: table.columns.map((column) => ({
       name: column.name,
       type: column.type,
@@ -681,6 +683,7 @@ function toDiffParsedTables(result: DdlParseResult): DiffParsedTable[] {
       logicalName: column.logicalName || column.comment || undefined,
       termId: column.termId,
       domainId: column.domainId,
+      termUnlinked: column.termUnlinked,
     })),
   }));
 }

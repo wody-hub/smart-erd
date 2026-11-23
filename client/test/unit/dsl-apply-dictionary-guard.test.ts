@@ -15,6 +15,12 @@ import * as erdDiffPlan from '../../src/lib/erd-diff-plan.js';
 import * as erdScopedDiffBuilder from '../../src/lib/erd-scoped-diff-builder.js';
 import * as erdFallbackGroupRemap from '../../src/lib/erd-fallback-group-remap.js';
 import * as codeSyncApplyGate from '../../src/lib/code-sync-apply-gate.js';
+import * as dslDictionaryOwnership from '../../src/lib/dsl-dictionary-ownership.js';
+import {
+  createDictionaryProjectionSource,
+  projectTableData,
+} from '../../src/lib/dictionary-projection.js';
+import type { TableNodeData } from '../../src/types/erd.js';
 import { buildWordMatchIndex } from '../../src/lib/word-composition.js';
 import type { Domain, Term, Word } from '../../src/types/dictionary.js';
 import type { DiffPlan } from '../../src/lib/erd-diff-plan.js';
@@ -153,6 +159,7 @@ function createApplyHarness(isDictionaryComplete: boolean | undefined) {
     'erd-scoped-diff-builder': erdScopedDiffBuilder,
     'erd-fallback-group-remap': erdFallbackGroupRemap,
     'code-sync-apply-gate': codeSyncApplyGate,
+    'dsl-dictionary-ownership': dslDictionaryOwnership,
     'sync-policy': {
       loadSyncPolicy: () => ({ layoutMode: 'none', largeDiagramThreshold: 100 }),
       resolveLayoutMode: () => 'none',
@@ -177,10 +184,18 @@ function createApplyHarness(isDictionaryComplete: boolean | undefined) {
     applyParsedToErd: () => Promise<boolean>;
   };
   const parsed = parseWithIncompleteDictionary();
+  // 용어·도메인 조회가 실패한 빈(그러나 확인된) 사전으로 투영한다.
+  const emptySource = createDictionaryProjectionSource({
+    terms: [],
+    domains: [],
+    words: [],
+    retiredTerms: [],
+  });
   const options: Record<string, unknown> = {
     canEdit: true,
     parsing: false,
     parseResult: parsed.result,
+    dictionaryProjection: { projectTable: (data: TableNodeData) => projectTableData(data, emptySource) },
   };
   if (isDictionaryComplete !== undefined) {
     options.isDictionaryComplete = isDictionaryComplete;
@@ -192,7 +207,7 @@ function createApplyHarness(isDictionaryComplete: boolean | undefined) {
 /** 적용 경로의 비동기 처리를 끝까지 흘려보낸다. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-test('대조군: 용어 조회만 실패한 사전으로 파싱한 DSL을 적용하면 실제 diff가 termId/domainId를 지운다', async () => {
+test('대조군: 용어 조회만 실패한 사전으로 파싱한 DSL을 적용하면 termId는 보존되지만 domainId·타입이 바뀐다', async () => {
   const { doc, calls, result, parsed } = createApplyHarness(true);
   // 단어로 물리명은 같게 나오지만 용어 연결은 사라진 파싱 결과다.
   assert.equal(parsed.result.tables[0]?.columns[0]?.name, 'user_id');
@@ -200,8 +215,8 @@ test('대조군: 용어 조회만 실패한 사전으로 파싱한 DSL을 적용
   assert.equal(await result.applyParsedToErd(), true);
   assert.equal(calls.diff, 1);
   const column = userIdColumn(doc);
-  assert.equal(column.get('termId'), undefined);
-  assert.equal(column.get('domainId'), undefined);
+  assert.equal(column.get('termId'), 3, '저장 참조는 적용 직전 조정이 잇는다(I2)');
+  assert.equal(column.get('domainId'), undefined, '비연결로 보인 컬럼의 도메인은 텍스트 값');
   assert.notEqual(column.get('type'), 'BIGINT');
 });
 

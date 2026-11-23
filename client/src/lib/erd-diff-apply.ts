@@ -277,19 +277,38 @@ function applyTableUpdates(context: DiffApplyContext): void {
       continue;
     }
 
-    tableYMap.set('label', tableDiff.next.name);
-    if (tableDiff.next.logicalTableName) {
-      tableYMap.set('logicalTableName', tableDiff.next.logicalTableName);
-    } else {
-      tableYMap.delete('logicalTableName');
-    }
-    if (tableDiff.next.tableTermId != null) {
-      tableYMap.set('tableTermId', tableDiff.next.tableTermId);
-    } else {
-      tableYMap.delete('tableTermId');
-    }
-    context.counters.appliedOperations += 1;
+    // 같은 값을 다시 쓰면 Y.Doc update가 생기므로(같은 텍스트 재적용이 문서를 바꾸는 효과) 바뀐 값만 쓴다.
+    const changed = [
+      setTableField(tableYMap, 'label', tableDiff.next.name),
+      setTableField(tableYMap, 'logicalTableName', tableDiff.next.logicalTableName || undefined),
+      setTableField(tableYMap, 'tableTermId', tableDiff.next.tableTermId ?? undefined),
+      setTableField(
+        tableYMap,
+        'tableTermUnlinked',
+        tableDiff.next.tableTermUnlinked === true ? true : undefined,
+      ),
+    ].some(Boolean);
+    if (changed) context.counters.appliedOperations += 1;
   }
+}
+
+/**
+ * 테이블 Y.Map 필드를 값이 다를 때만 쓴다 (undefined면 삭제).
+ *
+ * @param tableYMap 테이블 Y.Map
+ * @param key       필드
+ * @param value     새 값
+ * @returns 실제로 바꿨으면 true
+ */
+function setTableField(tableYMap: Y.Map<unknown>, key: string, value: unknown): boolean {
+  if (value === undefined) {
+    if (!tableYMap.has(key)) return false;
+    tableYMap.delete(key);
+    return true;
+  }
+  if (Object.is(tableYMap.get(key), value)) return false;
+  tableYMap.set(key, value);
+  return true;
 }
 
 /**
@@ -702,6 +721,7 @@ export function buildColumnFieldPatch(
     'logicalName',
     'termId',
     'domainId',
+    'termUnlinked',
   ] as const) {
     const before = normalizeColumnField(key, current[key]);
     const after = normalizeColumnField(key, next[key]);
@@ -718,7 +738,8 @@ export function buildColumnFieldPatch(
  * @returns 정규화된 저장 값
  */
 function normalizeColumnField(key: string, value: unknown): unknown {
-  if (key === 'pk' || key === 'autoIncrement') return value === true ? true : undefined;
+  if (key === 'pk' || key === 'autoIncrement' || key === 'termUnlinked')
+    return value === true ? true : undefined;
   if (key === 'logicalName') return value || undefined;
   if (key === 'nullable') return value !== false;
   return value ?? undefined;
@@ -762,6 +783,9 @@ function createColumnYMap(column: DiffParsedColumn & { id: string }): Y.Map<unkn
   }
   if (column.domainId != null) {
     colYMap.set('domainId', column.domainId);
+  }
+  if (column.termUnlinked === true) {
+    colYMap.set('termUnlinked', true);
   }
   return colYMap;
 }

@@ -412,6 +412,13 @@ function SqlDdlEditor({
   const { dbms, ddlText, parseResult, parsing, handleDdlChange, handleDbmsChange } = useDdlParse({
     persistDbms: true,
   });
+  /** 현재 사전 투영 (DDL 생성과 적용 직전 사전 상태 조정이 같은 투영을 쓴다) */
+  const { projectTable } = useDictionaryProjection();
+  /** SQL DDL은 도메인을 표현할 수 없고 DBMS별 타입 표기가 달라 타입 덮어쓰기는 저장값 유지로 처리한다 */
+  const dictionaryProjection = useMemo(
+    () => ({ projectTable, typeOverrides: 'ignore' as const }),
+    [projectTable],
+  );
 
   const {
     handleApply,
@@ -427,10 +434,10 @@ function SqlDdlEditor({
     parsing,
     policyScope: { teamId, projectId, diagramId },
     hasBlockingStructureLocks: remoteEditLocks.hasBlockingStructureLocks,
+    dictionaryProjection,
   });
 
   /** ERD → SQL DDL 생성 함수 (useCodeEditorRefresh에 전달) */
-  const { projectTable } = useDictionaryProjection();
   const generate = useCallback(
     (nodes: TableNode[], edges: ERDEdge[]) =>
       generateDdl(projectNodesForOutput(nodes, projectTable), edges, dbms),

@@ -473,6 +473,9 @@ function isTableEquivalent(current: CurrentTableSnapshot, next: DiffParsedTable)
   if ((current.logicalTableName ?? null) !== (next.logicalTableName ?? null)) {
     return false;
   }
+  if ((current.tableTermUnlinked ?? false) !== (next.tableTermUnlinked ?? false)) {
+    return false;
+  }
   if (current.columns.length !== next.columns.length) {
     return false;
   }
@@ -503,7 +506,8 @@ function isColumnEquivalent(current: CurrentColumnSnapshot, next: DiffParsedColu
     Boolean(current.autoIncrement) === next.autoIncrement &&
     (current.logicalName ?? null) === (next.logicalName ?? null) &&
     (current.termId ?? null) === (next.termId ?? null) &&
-    (current.domainId ?? null) === (next.domainId ?? null)
+    (current.domainId ?? null) === (next.domainId ?? null) &&
+    (current.termUnlinked ?? false) === (next.termUnlinked ?? false)
   );
 }
 

@@ -35,6 +35,8 @@ export interface DiffParsedColumn {
   logicalName?: string;
   termId?: number;
   domainId?: number;
+  /** 사용자 연결 해제 표식 (적용 직전 현재 문서에서 되살린 값) */
+  termUnlinked?: boolean;
 }
 
 /** 비교 대상 파싱 테이블 */
@@ -42,6 +44,8 @@ export interface DiffParsedTable {
   name: string;
   logicalTableName?: string;
   tableTermId?: number;
+  /** 사용자 테이블 연결 해제 표식 */
+  tableTermUnlinked?: boolean;
   columns: DiffParsedColumn[];
 }
 
@@ -65,6 +69,8 @@ export interface CurrentColumnSnapshot {
   logicalName?: string;
   termId?: number;
   domainId?: number;
+  /** 사용자 연결 해제 표식 */
+  termUnlinked?: boolean;
 }
 
 /** 현재 테이블 스냅샷 */
@@ -75,6 +81,8 @@ export interface CurrentTableSnapshot {
   name: string;
   /** 현재 테이블 논리명 */
   logicalTableName?: string;
+  /** 사용자 테이블 연결 해제 표식 */
+  tableTermUnlinked?: boolean;
   /** 현재 위치 */
   position: { x: number; y: number };
   /** 현재 컬럼 목록 */
@@ -329,6 +337,7 @@ export function createCurrentSnapshots(
     id: node.id,
     name: node.data.label,
     logicalTableName: node.data.logicalTableName,
+    tableTermUnlinked: node.data.tableTermUnlinked,
     position: { x: node.position.x, y: node.position.y },
     columns: node.data.columns.map(
       (column): CurrentColumnSnapshot => ({
@@ -342,6 +351,7 @@ export function createCurrentSnapshots(
         logicalName: column.logicalName,
         termId: column.termId,
         domainId: column.domainId,
+        termUnlinked: column.termUnlinked,
       }),
     ),
   }));
@@ -380,6 +390,7 @@ export interface DiffSourceColumn {
   logicalName?: string;
   termId?: number;
   domainId?: number;
+  termUnlinked?: boolean;
 }
 
 /** 캔버스 비교용 노드 입력 */
@@ -389,6 +400,7 @@ export interface DiffSourceNode {
   data: {
     label: string;
     logicalTableName?: string;
+    tableTermUnlinked?: boolean;
     columns: DiffSourceColumn[];
   };
 }
