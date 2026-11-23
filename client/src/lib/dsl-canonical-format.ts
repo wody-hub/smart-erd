@@ -1,5 +1,18 @@
 import type { ParsedTableRange } from './ddl-parser.js';
 
+/** 따옴표 식별자(`'…'`·`"…"`, `''` 이스케이프 포함) 또는 공백 연속 */
+const QUOTED_OR_WHITESPACE = /'(?:''|[^'])*'|"[^"]*"|\s+/g;
+
+/**
+ * 따옴표 밖의 연속 공백만 하나로 줄인다.
+ *
+ * @param value 한 줄
+ * @returns 정리된 줄
+ */
+function collapseUnquotedWhitespace(value: string): string {
+  return value.replace(QUOTED_OR_WHITESPACE, (token) => (/^\s/.test(token) ? ' ' : token));
+}
+
 /**
  * 원문을 보존하는 DSL 정리 (순수 함수). 테이블 블록 안의 줄은 공백·들여쓰기만 정리하고(빈 줄 제거, 2칸 들여쓰기),
  * 토큰(`:도메인`, `::타입`, FK, 옵션, 주석)은 사용자가 쓴 그대로 둔다. 블록 밖의 줄(주석 등)은 trim만 한다.
@@ -30,7 +43,8 @@ export function formatDslPreservingSource(
     const header = lines[range.startLine - 1]?.trim();
     if (header === undefined) break;
     // 헤더의 토큰 사이 공백만 하나로 정리한다 (`Table   고객명   {` → `Table 고객명 {`).
-    out.push(header.replace(/\s+/g, ' '));
+    // 따옴표 식별자 안의 공백은 식별자의 일부이므로 그대로 둔다(R4 — 정리가 R1 논리 키를 바꾸지 않게).
+    out.push(collapseUnquotedWhitespace(header));
     for (let current = range.startLine + 1; current < range.endLine; current++) {
       const value = lines[current - 1]?.trim();
       if (value) out.push(`  ${value}`);
