@@ -113,7 +113,7 @@ export function useTableNodeInteractions({
 
   const applyColumnUpdates = (colId: string, updates: Partial<Column>) => {
     const viewColumn = view.columns.find((column) => column.id === colId);
-    if (viewColumn && isLockedColumnUpdate(viewColumn, updates)) {
+    if (viewColumn && isLockedColumnUpdate(viewColumn, updates, dictionaryVerified)) {
       return 'rejected' as const;
     }
     const relinks = updates.termId != null;
@@ -223,17 +223,18 @@ export function useTableNodeInteractions({
   const handleLogicalNameChange = (colId: string, newValue: string) => {
     const column = columns.find((item) => item.id === colId);
     const resolution = resolveLogicalName(newValue);
-    const updates: Partial<Column> = {
-      logicalName: newValue || undefined,
-      termId: undefined,
-      domainId: undefined,
-    };
+    const updates: Partial<Column> = { logicalName: newValue || undefined };
     if (resolution.isWordCompleteMatch) {
       updates.name = resolution.physicalName;
     }
-    const revertedType = revertDomainTypeIfNeeded(column, findDomainById);
-    if (revertedType) {
-      updates.type = revertedType;
+    // 확인되지 않은 사전에서는 저장 참조(termId·domainId)와 그 타입을 건드리지 않는다(I3). 논리명·물리명만 쓴다.
+    if (dictionaryVerified) {
+      updates.termId = undefined;
+      updates.domainId = undefined;
+      const revertedType = revertDomainTypeIfNeeded(column, findDomainById);
+      if (revertedType) {
+        updates.type = revertedType;
+      }
     }
     return applyColumnUpdates(colId, updates);
   };

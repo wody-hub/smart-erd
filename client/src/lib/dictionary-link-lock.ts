@@ -52,7 +52,15 @@ export function getColumnFieldLock(
     };
   }
   const domainOwnsType = column.domainId != null;
-  return { name: false, logicalName: false, type: domainOwnsType, domain: false, canUnlink: false };
+  // 미확인 사전에서는 저장 도메인 참조를 바꾸거나 지울 수 없다(캐시 내용과 무관, I3). 이름·논리명은 편집 가능.
+  const domainLocked = domainOwnsType && !dictionaryVerified;
+  return {
+    name: false,
+    logicalName: false,
+    type: domainOwnsType,
+    domain: domainLocked,
+    canUnlink: false,
+  };
 }
 
 /**
@@ -97,7 +105,12 @@ const LOCKED_COLUMN_FIELDS = [
 export function isLockedColumnUpdate(
   column: Pick<ProjectedColumn, 'link' | 'domainId'>,
   updates: Partial<Column>,
+  dictionaryVerified = true,
 ): boolean {
+  if (!dictionaryVerified && column.domainId != null && column.link === 'none') {
+    // 미확인 사전: 도메인 참조를 건드리는 갱신(해제 포함)과 도메인 소유 타입 변경을 거절한다.
+    return 'domainId' in updates || 'type' in updates;
+  }
   if (column.link === 'unverified') {
     return (
       'termId' in updates ||
@@ -108,7 +121,7 @@ export function isLockedColumnUpdate(
   if (updates.termId != null || updates.termUnlinked === true) {
     return false;
   }
-  const lock = getColumnFieldLock(column);
+  const lock = getColumnFieldLock(column, dictionaryVerified);
   // 비연결 컬럼에서 도메인을 바꾸거나 해제하면 타입은 그 변경을 따른다(타입 잠금은 도메인 소유 표시일 뿐).
   const typeFollowsDomainChange = 'domainId' in updates && !lock.domain;
   return LOCKED_COLUMN_FIELDS.some(([field, lockKey]) => {

@@ -413,7 +413,7 @@ function SqlDdlEditor({
     persistDbms: true,
   });
   /** 현재 사전 투영 (DDL 생성과 적용 직전 사전 상태 조정이 같은 투영을 쓴다) */
-  const { projectTable } = useDictionaryProjection();
+  const { projectTable, verified: isDictionaryVerified } = useDictionaryProjection();
   /** SQL DDL은 도메인을 표현할 수 없고 DBMS별 타입 표기가 달라 타입 덮어쓰기는 저장값 유지로 처리한다 */
   const dictionaryProjection = useMemo(
     () => ({ projectTable, typeOverrides: 'ignore' as const }),
@@ -434,6 +434,8 @@ function SqlDdlEditor({
     parsing,
     policyScope: { teamId, projectId, diagramId },
     hasBlockingStructureLocks: remoteEditLocks.hasBlockingStructureLocks,
+    // SQL DDL 전체 적용도 쓰기용으로 확인된 사전에서만 한다(미확인 참조를 지우지 않도록).
+    isDictionaryComplete: isDictionaryVerified,
     dictionaryProjection,
   });
 
