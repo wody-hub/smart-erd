@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import {
   applyNodeChanges,
   Background,
@@ -641,30 +643,41 @@ export default function PreviewCanvas({
     });
   }, [effectiveGraph?.nodes, onPositionOverridesChange]);
 
+  /** 정의서 요청 JSON은 화면과 같은 사전 투영값으로 만든다 (P3) */
+  const { projectTable } = useDictionaryProjection();
   const handleExportTableDefinition = useCallback(() => {
     if (!onExportTableDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportTableDefinition(
-      serializeDiagramDefinitionExportContent(effectiveGraph.nodes, effectiveGraph.edges),
+      serializeDiagramDefinitionExportContent(
+        projectNodesForOutput(effectiveGraph.nodes, projectTable),
+        effectiveGraph.edges,
+      ),
     );
-  }, [effectiveGraph, onExportTableDefinition]);
+  }, [effectiveGraph, onExportTableDefinition, projectTable]);
   const handleExportColumnDefinition = useCallback(() => {
     if (!onExportColumnDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportColumnDefinition(
-      serializeDiagramDefinitionExportContent(effectiveGraph.nodes, effectiveGraph.edges),
+      serializeDiagramDefinitionExportContent(
+        projectNodesForOutput(effectiveGraph.nodes, projectTable),
+        effectiveGraph.edges,
+      ),
     );
-  }, [effectiveGraph, onExportColumnDefinition]);
+  }, [effectiveGraph, onExportColumnDefinition, projectTable]);
   const handleExportIndexDefinition = useCallback(() => {
     if (!onExportIndexDefinition || !effectiveGraph || effectiveGraph.nodes.length === 0) {
       return;
     }
     void onExportIndexDefinition(
-      serializeDiagramDefinitionExportContent(effectiveGraph.nodes, effectiveGraph.edges),
+      serializeDiagramDefinitionExportContent(
+        projectNodesForOutput(effectiveGraph.nodes, projectTable),
+        effectiveGraph.edges,
+      ),
     );
-  }, [effectiveGraph, onExportIndexDefinition]);
+  }, [effectiveGraph, onExportIndexDefinition, projectTable]);
 
   useEffect(() => {
     if (!tableFocusRequest || displayNodes.length === 0) {

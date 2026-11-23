@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { useTranslation } from 'react-i18next';
 import { Copy, Download } from 'lucide-react';
 import { useDarkMode } from '@/hooks/useDarkMode';
@@ -52,8 +54,14 @@ export default function DdlExportDialog({ open, onOpenChange, diagramName }: Ddl
   const [dbms, setDbms] = useState<DbmsType>('postgresql');
   const isDark = useDarkMode();
 
-  const nodes = useCanvasStore((s) => s.nodes) as TableNode[];
+  const storedNodes = useCanvasStore((s) => s.nodes) as TableNode[];
   const edges = useCanvasStore((s) => s.edges) as ERDEdge[];
+  const { projectTable } = useDictionaryProjection();
+  /** 사전 투영값을 담은 출력용 노드 (P3: DDL은 화면과 같은 사전 값) */
+  const nodes = useMemo(
+    () => projectNodesForOutput(storedNodes, projectTable),
+    [projectTable, storedNodes],
+  );
 
   const ddl = generateDdl(nodes, edges, dbms);
 

@@ -1,4 +1,6 @@
 import { useDocumentMutationSession } from '@/collaboration/core/session/document-mutation-session';
+import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import type { DiagramDocumentMutationSession } from '@/collaboration/channel/diagram/diagram-document-mutation-session';
 import { memo, startTransition, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -532,10 +534,14 @@ export default function DslCodeEditorPanel({
   const hasDictionary = isDictionaryReady;
 
   /** ERD → DSL 생성 함수 (useCodeEditorRefresh에 전달) */
+  const { projectTable } = useDictionaryProjection();
   const generate = useCallback(
     (nodes: TableNode[], edges: ERDEdge[]) =>
-      generateDsl(nodes, edges, { findTermById, findDomainById }),
-    [findTermById, findDomainById],
+      generateDsl(projectNodesForOutput(nodes, projectTable), edges, {
+        findTermById,
+        findDomainById,
+      }),
+    [findTermById, findDomainById, projectTable],
   );
 
   /** 현재 ERD 상태를 DSL 텍스트로 생성한다. */
@@ -621,8 +627,9 @@ export default function DslCodeEditorPanel({
    */
   const buildCurrentPersistedSchemaHash = useCallback(() => {
     const { nodes, edges } = diagramErdStructureSnapshot.readCurrentStructure();
-    return buildPersistedDiagramSchemaHash(nodes, edges);
-  }, [diagramErdStructureSnapshot]);
+    // DSL 텍스트가 투영값으로 생성되므로 비교 기준도 같은 투영값이다.
+    return buildPersistedDiagramSchemaHash(projectNodesForOutput(nodes, projectTable), edges);
+  }, [diagramErdStructureSnapshot, projectTable]);
   const parsedSchemaHash = useMemo(
     () => (parseResult?.result ? buildParsedSchemaHash(parseResult.result) : null),
     [parseResult?.result],

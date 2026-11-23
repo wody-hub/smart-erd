@@ -1,4 +1,6 @@
 import { useDocumentMutationSession } from '@/collaboration/core/session/document-mutation-session';
+import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import type { DiagramDocumentMutationSession } from '@/collaboration/channel/diagram/diagram-document-mutation-session';
 import { useDiagramRejectedCommandToast } from '@/collaboration/channel/diagram/use-diagram-command-feedback';
 import {
@@ -327,30 +329,41 @@ function ERDCanvas({
     handleFkTypeDialogClose,
   } = useFkConnectMode();
 
+  /** 정의서 요청 JSON은 화면과 같은 사전 투영값으로 만든다 (P3) */
+  const { projectTable } = useDictionaryProjection();
   const handleExportTableDefinition = useCallback(() => {
     if (!onExportTableDefinition) {
       return;
     }
     void onExportTableDefinition(
-      serializeDiagramDefinitionExportContent(nodes as ERDTableNode[], edges as ERDEdge[]),
+      serializeDiagramDefinitionExportContent(
+        projectNodesForOutput(nodes as ERDTableNode[], projectTable),
+        edges as ERDEdge[],
+      ),
     );
-  }, [edges, nodes, onExportTableDefinition]);
+  }, [edges, nodes, onExportTableDefinition, projectTable]);
   const handleExportColumnDefinition = useCallback(() => {
     if (!onExportColumnDefinition) {
       return;
     }
     void onExportColumnDefinition(
-      serializeDiagramDefinitionExportContent(nodes as ERDTableNode[], edges as ERDEdge[]),
+      serializeDiagramDefinitionExportContent(
+        projectNodesForOutput(nodes as ERDTableNode[], projectTable),
+        edges as ERDEdge[],
+      ),
     );
-  }, [edges, nodes, onExportColumnDefinition]);
+  }, [edges, nodes, onExportColumnDefinition, projectTable]);
   const handleExportIndexDefinition = useCallback(() => {
     if (!onExportIndexDefinition) {
       return;
     }
     void onExportIndexDefinition(
-      serializeDiagramDefinitionExportContent(nodes as ERDTableNode[], edges as ERDEdge[]),
+      serializeDiagramDefinitionExportContent(
+        projectNodesForOutput(nodes as ERDTableNode[], projectTable),
+        edges as ERDEdge[],
+      ),
     );
-  }, [edges, nodes, onExportIndexDefinition]);
+  }, [edges, nodes, onExportIndexDefinition, projectTable]);
   const { exportPng, exportJpg, exportSvg, exportPdf, exportProgress } =
     useExportDiagram(diagramName);
 

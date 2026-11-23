@@ -301,3 +301,47 @@ export function projectTableDataPending(data: TableNodeData): ProjectedTableData
     columns,
   });
 }
+
+/**
+ * 산출물(DDL·DSL·정의서 요청 JSON)용으로 노드를 투영한다 (순수 함수, 입력 불변).
+ *
+ * 화면 전용 필드(link·retired·브랜드)를 빼고 사전 투영값만 담은 일반 노드를 돌려준다.
+ * 결과는 출력 전용이다 — 문서 쓰기 경로에 넘기지 않는다(쓰기·동기화 계층은 이 모듈을 import할 수 없다).
+ *
+ * @param nodes   저장 노드
+ * @param project 테이블 투영 함수 (스냅샷 준비 여부 반영)
+ * @returns 사전 투영값을 담은 출력용 노드
+ */
+export function projectNodesForOutput<TNode extends { data: TableNodeData }>(
+  nodes: readonly TNode[],
+  project: (data: TableNodeData) => ProjectedTableData,
+): TNode[] {
+  return nodes.map((node) => {
+    const view = project(node.data);
+    const columns = view.columns.map(
+      (column): Column => ({
+        id: column.id,
+        name: column.name,
+        type: column.type,
+        pk: column.pk,
+        fk: column.fk,
+        autoIncrement: column.autoIncrement,
+        nullable: column.nullable,
+        logicalName: column.logicalName,
+        termId: column.termId,
+        domainId: column.domainId,
+        ...(column.termUnlinked ? { termUnlinked: true } : {}),
+      }),
+    );
+    const data: TableNodeData = {
+      label: view.label,
+      logicalTableName: view.logicalTableName,
+      tableTermId: view.tableTermId,
+      ...(view.tableTermUnlinked ? { tableTermUnlinked: true } : {}),
+      headerColor: view.headerColor,
+      handleLayout: view.handleLayout,
+      columns,
+    };
+    return { ...node, data };
+  });
+}

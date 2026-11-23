@@ -1,4 +1,6 @@
 import { lazy, memo, Suspense, useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { projectNodesForOutput } from '@/lib/dictionary-projection';
+import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Loader2, CheckCircle2, AlertTriangle, XCircle, CircleHelp } from 'lucide-react';
@@ -428,9 +430,11 @@ function SqlDdlEditor({
   });
 
   /** ERD → SQL DDL 생성 함수 (useCodeEditorRefresh에 전달) */
+  const { projectTable } = useDictionaryProjection();
   const generate = useCallback(
-    (nodes: TableNode[], edges: ERDEdge[]) => generateDdl(nodes, edges, dbms),
-    [dbms],
+    (nodes: TableNode[], edges: ERDEdge[]) =>
+      generateDdl(projectNodesForOutput(nodes, projectTable), edges, dbms),
+    [dbms, projectTable],
   );
 
   /** 현재 ERD 상태를 SQL DDL 텍스트로 생성한다. */
