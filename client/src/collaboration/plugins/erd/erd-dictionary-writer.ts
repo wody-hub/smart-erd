@@ -15,6 +15,8 @@
  */
 import type { DdlParseResult, ParsedColumn, ParsedTable } from '@/lib/ddl-parser';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
+import { ddlIdentifierKey } from '@/lib/ddl-generator';
+import { buildUniqueName } from '@/lib/erd-yjs-utils';
 import {
   getColumnFieldLock,
   getStoredColumnFieldLock,
@@ -430,6 +432,11 @@ export interface FkParentKey {
   logicalName?: string;
   /** 부모 도메인 (투영) */
   domainId?: number;
+  /**
+   * 부모가 연결 해제 상태면 자식도 해제 표식을 갖는다. 복사한 논리명이 등록 용어여도 자식이 다시 자동 연결돼
+   * 부모와 다른 이름·타입(용어값)으로 보이지 않게 한다(R1). 논리명은 정의서용으로 그대로 복사한다.
+   */
+  termUnlinked?: boolean;
 }
 
 /** FK 관계 생성 명령 입력 */
@@ -474,6 +481,7 @@ export function writeFkRelation(
       type: column.type,
       logicalName: column.logicalName,
       domainId: column.domainId,
+      ...(column.termUnlinked ? { termUnlinked: true } : {}),
     }),
   );
   if (parentKeys.length === 0) return reject('missing-target');
@@ -621,6 +629,17 @@ function typeKey(value: string, dialect: DbmsType | undefined): string {
 }
 
 /**
+ * DSL 논리 키를 정규화한다: 앞뒤 공백을 지우고 공백 연속을 하나로 본다(O2 — 따옴표 안 공백 두 칸 이름이
+ * 정렬·생성 과정에서 한 칸이 돼도 같은 항목으로 대응한다). SQL 물리 키는 그대로 비교한다.
+ *
+ * @param name 논리명 또는 라벨
+ * @returns 비교 키
+ */
+function logicalKey(name: string): string {
+  return name.replace(/\s+/g, ' ').trim();
+}
+
+/**
  * 결정적 식별 키를 만든다 (R1).
  *
  * @param names DSL 논리명(없으면 라벨) 또는 SQL 물리명 목록
@@ -643,14 +662,12 @@ function ordinalKeys(names: readonly string[]): string[] {
  *   타입을 바꾸면 저장 도메인 승계로 조용히 원래 타입이 되돌아온다 — 성공으로 보고하지 않는다.
  *
  * @param column  파싱 컬럼
- * @param stored  저장 컬럼
  * @param view    현재 투영 컬럼
  * @param dialect SQL 방언 (DSL이면 undefined)
  * @returns 최초 잠금 위반 사유
  */
 function sameKeyColumnViolation(
   column: ParsedColumn,
-  stored: Column,
   view: ProjectedColumn,
   dialect: DbmsType | undefined,
 ): DictionaryReconcileViolationReason | undefined {
@@ -664,9 +681,10 @@ function sameKeyColumnViolation(
     }
     return undefined;
   }
+  // 도메인 소유 타입 잠금은 캔버스와 같은 투영 기준이다: 확인된 사전에서 사라진 도메인은 잠그지 않는다.
   if (
     dialect &&
-    stored.domainId != null &&
+    view.domainId != null &&
     typeKey(column.type, dialect) !== typeKey(view.type, dialect)
   ) {
     return 'type-override';
@@ -704,7 +722,7 @@ function inheritColumn(
   if (view.link !== 'none') return next;
 
   if (dialect) {
-    if (stored.domainId == null && typeKey(column.type, dialect) !== typeKey(view.type, dialect)) {
+    if (view.domainId == null && typeKey(column.type, dialect) !== typeKey(view.type, dialect)) {
       next.type = column.type;
     }
   } else if (column.typeExplicit) {
@@ -739,15 +757,16 @@ interface CurrentColumn {
 }
 
 /**
- * 이름이 중복된 첫 항목의 위치를 찾는다 (대소문자 무시).
+ * 이름이 중복된 첫 항목의 위치를 찾는다 (DSL은 대소문자 무시, DDL은 방언의 식별자 규칙).
  *
  * @param names 이름 목록
+ * @param dialect SQL 방언 (DSL이면 undefined)
  * @returns 첫 중복 위치 (-1이면 없음)
  */
-function firstDuplicateIndex(names: readonly string[]): number {
+function firstDuplicateIndex(names: readonly string[], dialect?: DbmsType): number {
   const seen = new Set<string>();
   return names.findIndex((name) => {
-    const key = name.toLowerCase();
+    const key = dialect ? ddlIdentifierKey(name, dialect) : name.toLowerCase();
     if (seen.has(key)) return true;
     seen.add(key);
     return false;
@@ -784,29 +803,50 @@ export function planParsedSchemaWrite(
   });
   const currentTableKeys = ordinalKeys(
     currentTables.map(({ view }) =>
-      dialect ? view.label : view.logicalTableName?.trim() || view.label.trim(),
+      dialect ? view.label : logicalKey(view.logicalTableName ?? '') || logicalKey(view.label),
     ),
   );
   const currentTableByKey = new Map(
     currentTableKeys.map((key, index) => [key, currentTables[index]]),
   );
   const parsedTableKeys = ordinalKeys(
-    result.tables.map((table) => (dialect ? table.name : tableLabel(table).trim())),
+    result.tables.map((table) => (dialect ? table.name : logicalKey(tableLabel(table)))),
   );
   const tableRenames = new Map<string, string>();
   const columnRenames = new Map<string, Map<string, string>>();
   const projectedTableLabels: string[] = [];
 
+  /**
+   * 새 키 컬럼을 단독으로 투영한다 (상태 없음, 텍스트의 논리명·명시 도메인만).
+   *
+   * @param column   파싱 컬럼
+   * @param domainId 기록할 명시 도메인
+   * @returns 적용 뒤 보일 투영 컬럼
+   */
+  const projectNewColumn = (column: ParsedColumn, domainId: number | undefined) =>
+    projectTable({
+      label: '',
+      columns: [
+        {
+          id: column.name,
+          name: column.name,
+          type: column.type,
+          logicalName: columnLabel(column),
+          domainId,
+        },
+      ],
+    }).columns[0];
+
   const tables = result.tables.map((table, tableIndex): ParsedTable => {
     const current = currentTableByKey.get(parsedTableKeys[tableIndex]);
     const currentColumnKeys = ordinalKeys(
       (current?.view.columns ?? []).map((column) =>
-        dialect ? column.name : column.logicalName?.trim() || column.name.trim(),
+        dialect ? column.name : logicalKey(column.logicalName ?? '') || logicalKey(column.name),
       ),
     );
     const parsedColumnKeys = ordinalKeys(
       table.columns.map((column) =>
-        dialect ? column.name : columnLabel(column)?.trim() || column.name.trim(),
+        dialect ? column.name : logicalKey(columnLabel(column) ?? '') || logicalKey(column.name),
       ),
     );
     const parsedColumnKeySet = new Set(parsedColumnKeys);
@@ -838,7 +878,7 @@ export function planParsedSchemaWrite(
       if (match) {
         const parsedLogical = columnLabel(column);
         const reason =
-          sameKeyColumnViolation(column, match.stored, match.view, dialect) ??
+          sameKeyColumnViolation(column, match.view, dialect) ??
           (match.view.link !== 'none' &&
           dialect &&
           parsedLogical &&
@@ -864,19 +904,20 @@ export function planParsedSchemaWrite(
             column: renamed.view.logicalName ?? renamed.view.name,
           };
         }
+        // 적용 뒤 실제로 보일 값으로 판정한다: 주석 논리명이 등록 용어라 읽기 시 자동 연결되면 화면은 용어값이다.
+        // DDL이 적은 물리명·타입과 다르게 보이면(I4) 승인하지 않는다.
+        const projected = projectNewColumn(column, undefined);
+        if (projected.link !== 'none') {
+          const reason =
+            projected.name !== column.name
+              ? 'physical-name-override'
+              : typeKey(column.type, dialect) !== typeKey(projected.type, dialect)
+                ? 'type-override'
+                : undefined;
+          if (reason) violation ??= { reason, table: tableName, column: columnName };
+        }
       } else {
-        const view = projectTable({
-          label: table.name,
-          columns: [
-            {
-              id: column.name,
-              name: column.name,
-              type: column.type,
-              logicalName: columnLabel(column),
-              domainId: base.domainId,
-            },
-          ],
-        }).columns[0];
+        const view = projectNewColumn(column, base.domainId);
         if (view.link !== 'none') {
           if (column.domainExplicit && column.domainId !== view.domainId) {
             violation ??= { reason: 'domain-override', table: tableName, column: columnName };
@@ -925,6 +966,17 @@ export function planParsedSchemaWrite(
     } else if (!dialect && table.tableTermId != null && table.logicalTableName) {
       next.name = table.logicalTableName;
     }
+    if (!current && dialect) {
+      // 새 DDL 테이블도 주석 논리명이 등록 용어라 다른 물리명으로 보이면 승인하지 않는다(I4).
+      const view = projectTable({
+        label: table.name,
+        logicalTableName: table.logicalTableName ?? table.comment,
+        columns: [],
+      });
+      if (view.tableLink !== 'none' && view.label !== table.name) {
+        violation ??= { reason: 'physical-name-override', table: tableName };
+      }
+    }
 
     // 중복 검사는 화면·DDL·Excel에 보일 **투영 물리명**과 저장 물리명 둘 다로 한다(QA N8, C1).
     // 새 DSL 컬럼의 저장 name은 논리명이므로 저장 name만 비교하면 같은 용어의 두 컬럼을 놓친다.
@@ -945,8 +997,14 @@ export function planParsedSchemaWrite(
     });
     projectedTableLabels.push(projected.label);
     const duplicateIndex = Math.max(
-      firstDuplicateIndex(projected.columns.map(({ name }) => name)),
-      firstDuplicateIndex(columns.map(({ name }) => name)),
+      firstDuplicateIndex(
+        projected.columns.map(({ name }) => name),
+        dialect,
+      ),
+      firstDuplicateIndex(
+        columns.map(({ name }) => name),
+        dialect,
+      ),
     );
     if (duplicateIndex >= 0) {
       const duplicate = columns[duplicateIndex];
@@ -962,8 +1020,11 @@ export function planParsedSchemaWrite(
   });
 
   const duplicateTableIndex = Math.max(
-    firstDuplicateIndex(tables.map(({ name }) => name)),
-    firstDuplicateIndex(projectedTableLabels),
+    firstDuplicateIndex(
+      tables.map(({ name }) => name),
+      dialect,
+    ),
+    firstDuplicateIndex(projectedTableLabels, dialect),
   );
   if (duplicateTableIndex >= 0) {
     violation ??= { reason: 'duplicate-name', table: tableLabel(tables[duplicateTableIndex]) };
@@ -985,6 +1046,48 @@ export function planParsedSchemaWrite(
     violation,
     lostState,
   };
+}
+
+/**
+ * DDL 가져오기(추가형)를 판정한다. 가져온 항목은 모두 새 키다(R3). 적용기와 같은 이름 접미사 규칙으로
+ * 실제 들어갈 저장명을 계산하고, 그 결과를 투영한 화면 물리명이 기존 테이블의 화면 물리명과 겹치면
+ * 승인하지 않는다 — 승인 결과가 실제 적용 후 화면과 같아야 한다(I4).
+ *
+ * @param result       DDL 파싱 결과
+ * @param currentNodes 현재 문서의 저장 노드
+ * @param projectTable 현재 사전으로 투영하는 함수
+ * @returns 판정 (승인값은 위반이 없을 때만)
+ */
+export function planImportedSchemaWrite(
+  result: DdlParseResult,
+  currentNodes: readonly TableNode[],
+  projectTable: ProjectTableFn,
+): ParsedSchemaWritePlan {
+  const plan = planParsedSchemaWrite(result, [], projectTable);
+  if (plan.violation) return plan;
+  const keyOf = (name: string) =>
+    result.dialect ? ddlIdentifierKey(name, result.dialect) : name.toLowerCase();
+  const visible = new Set(currentNodes.map(({ data }) => keyOf(projectTable(data).label)));
+  const assigned = currentNodes.map(({ data }) => data.label);
+  for (const table of plan.result.tables) {
+    const label = buildUniqueName(table.name, assigned);
+    assigned.push(label);
+    const view = projectTable({
+      label,
+      logicalTableName: table.logicalTableName ?? table.comment,
+      columns: [],
+    });
+    const key = keyOf(view.label);
+    if (visible.has(key)) {
+      return {
+        ...plan,
+        approved: undefined,
+        violation: { reason: 'duplicate-name', table: tableLabel(table) },
+      };
+    }
+    visible.add(key);
+  }
+  return plan;
 }
 
 /**

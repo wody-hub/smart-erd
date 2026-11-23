@@ -55,8 +55,9 @@ for (const status of ['rejected', 'applied']) {
       },
       useDictionaryProjection: { useDictionaryProjection: () => ({ projectTable: () => null }) },
       'erd-dictionary-writer': {
-        planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
+        planImportedSchemaWrite: (result: unknown) => ({ result, approved: result }),
       },
+      useCanvasStore: { __esModule: true, default: () => [] },
       useDdlParse: {
         useDdlParse: () => ({
           ddlText: 'CREATE TABLE a (id INT)',

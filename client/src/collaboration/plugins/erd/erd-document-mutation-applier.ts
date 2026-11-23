@@ -1013,6 +1013,7 @@ export class ErdDocumentMutationApplier {
             nullable: relationType !== 'identifying',
             logicalName: parentKey.logicalName,
             domainId: parentKey.domainId,
+            ...(parentKey.termUnlinked ? { termUnlinked: true } : {}),
           }),
         );
 
@@ -1575,6 +1576,8 @@ interface FkParentKeyPayload {
   logicalName?: string;
   /** 도메인 ID */
   domainId?: number;
+  /** 부모 연결 해제 표식 승계 */
+  termUnlinked?: boolean;
 }
 
 /**
@@ -1588,7 +1591,10 @@ function readFkParentKeys(value: unknown): FkParentKeyPayload[] | null {
   const keys: FkParentKeyPayload[] = [];
   for (const item of value) {
     if (!item || typeof item !== 'object') return null;
-    const { columnId, name, type, logicalName, domainId } = item as Record<string, unknown>;
+    const { columnId, name, type, logicalName, domainId, termUnlinked } = item as Record<
+      string,
+      unknown
+    >;
     const id = readString(columnId);
     const keyName = readString(name);
     const keyType = readString(type);
@@ -1599,6 +1605,7 @@ function readFkParentKeys(value: unknown): FkParentKeyPayload[] | null {
       type: keyType,
       logicalName: readString(logicalName) ?? undefined,
       domainId: typeof domainId === 'number' ? domainId : undefined,
+      termUnlinked: termUnlinked === true ? true : undefined,
     });
   }
   return keys;

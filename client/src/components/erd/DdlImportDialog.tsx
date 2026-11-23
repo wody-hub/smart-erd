@@ -19,8 +19,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useDiagramErdCrudActions } from '@/collaboration/channel/diagram/use-diagram-erd-crud-actions';
-import { planParsedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
+import { planImportedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
+import useCanvasStore from '@/stores/erd/useCanvasStore';
+import type { TableNode } from '@/types/erd';
 import { useDarkMode } from '@/hooks/useDarkMode';
 import { useDdlParse } from '@/hooks/useDdlParse';
 import '@/lib/monaco-setup';
@@ -47,6 +49,8 @@ export default function DdlImportDialog({ open, onOpenChange }: DdlImportDialogP
   const { t } = useTranslation();
   const crudActions = useDiagramErdCrudActions();
   const { projectTable } = useDictionaryProjection();
+  /** 현재 문서 저장 노드 (가져오기 판정은 실제 적용 결과와 같은 이름 규칙으로 기존 화면 물리명과 비교한다) */
+  const currentNodes = useCanvasStore((s) => s.nodes) as TableNode[];
 
   const { dbms, ddlText, parseResult, parsing, handleDdlChange, handleDbmsChange, resetParse } =
     useDdlParse();
@@ -56,15 +60,19 @@ export default function DdlImportDialog({ open, onOpenChange }: DdlImportDialogP
     if (!parseResult || parseResult.tables.length === 0) return;
 
     try {
-      // 가져오기는 기존 항목과 대응하지 않는 새 키만 만든다(R3). 판정은 저장 모델 작성기가 한다.
-      const plan = planParsedSchemaWrite(parseResult, [], projectTable);
+      // 가져오기는 새 키만 만든다(R3). 승인은 실제 적용 후 화면값으로 판정한다(저장 모델 작성기).
+      const plan = planImportedSchemaWrite(parseResult, currentNodes, projectTable);
       if (!plan.approved) {
-        const { table, column } = plan.violation ?? { table: '' };
-        toast.error(
-          column
-            ? t('erd.codeEditor.duplicatePhysicalNameApply', { table, column })
-            : t('erd.codeEditor.duplicateTablePhysicalNameApply', { table }),
-        );
+        const { reason, table, column } = plan.violation ?? { reason: 'duplicate-name', table: '' };
+        if (reason !== 'duplicate-name') {
+          toast.error(t('erd.codeEditor.dictionaryFieldLockedApply', { table, column }));
+        } else {
+          toast.error(
+            column
+              ? t('erd.codeEditor.duplicatePhysicalNameApply', { table, column })
+              : t('erd.codeEditor.duplicateTablePhysicalNameApply', { table }),
+          );
+        }
         return;
       }
       if (crudActions.importDdl(plan.approved) !== 'applied') return;
