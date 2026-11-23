@@ -27,6 +27,7 @@ import {
   type ProjectTableFn,
 } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import type { ERDEdge, TableNode } from '@/types/erd';
+import type { DdlParseResult } from '@/lib/ddl-parser';
 
 /**
  * persisted 캔버스에서 shared draft overlay를 허용할 최대 테이블 수.
@@ -66,6 +67,11 @@ type UseDiagramPageRuntimeStateParams = {
   connectionIssue?: string | null;
   /** 공유 초안 오버레이 표시용 투영 (읽기 전용: 저장 참조·해제 표식 승계 후 투영, 쓰기 없음) */
   draftProjectTable?: ProjectTableFn | null;
+  /**
+   * 공유 초안 오버레이의 편집 기준선을 현재 문서로 만든다 (적용 경로와 같은 생성기·문서 항목 표시).
+   * 없으면 기준선을 모르는 보수 판정을 한다.
+   */
+  draftBaseline?: ((nodes: TableNode[], edges: ERDEdge[]) => DdlParseResult | null) | null;
   diagram: DiagramSummary | undefined;
   diagramId: string | undefined;
   groups: GroupSummary[];
@@ -124,6 +130,7 @@ export function useDiagramPageRuntimeState({
   collaborationSetupErrorKind,
   connectionIssue = null,
   draftProjectTable = null,
+  draftBaseline = null,
   diagram,
   diagramId,
   groups,
@@ -204,7 +211,12 @@ export function useDiagramPageRuntimeState({
     // 표시만 한다(쓰기 없음): 적용 규칙(R2)대로 저장 참조·해제 표식을 승계한 뒤 미리보기 노드가 투영한다.
     const draftParseResult = buildParseResultFromSharedSchemaDraft(sharedSchemaDraft);
     const displayedParseResult = draftProjectTable
-      ? planParsedSchemaWrite(draftParseResult, persistedNodes, draftProjectTable).result
+      ? planParsedSchemaWrite(
+          draftParseResult,
+          persistedNodes,
+          draftProjectTable,
+          draftBaseline?.(persistedNodes, persistedEdges) ?? null,
+        ).result
       : draftParseResult;
     const previewGraph = buildPreviewGraphFromDslParsedSchema(
       displayedParseResult,
@@ -215,6 +227,7 @@ export function useDiagramPageRuntimeState({
     return buildPreviewDraftOverlayGraph(previewGraph, persistedNodes, persistedEdges);
   }, [
     draftProjectTable,
+    draftBaseline,
     activeGroupId,
     persistedEdges,
     persistedNodes,

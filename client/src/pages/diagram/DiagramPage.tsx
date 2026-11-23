@@ -33,6 +33,7 @@ import ValidationPanel from '@/components/erd/ValidationPanel';
 import { useErdDictionaryData } from '@/components/erd/erdDictionaryData';
 import { projectTableData } from '@/lib/dictionary-projection';
 import type { ProjectTableFn } from '@/collaboration/plugins/erd/erd-dictionary-writer';
+import { buildDocumentDslBaseline } from '@/lib/dsl-document-baseline';
 import type { TableNodeData } from '@/types/erd';
 import { ErdDictionaryProvider } from '@/components/erd/ErdDictionaryContext';
 import { ErdPermissionProvider } from '@/components/erd/ErdPermissionContext';
@@ -263,6 +264,29 @@ export default function DiagramPage() {
         : null,
     [pageDictionary],
   );
+  /** 공유 초안 오버레이 편집 기준선 — 현재 문서 생성문 (적용 경로와 같은 생성기·문서 항목 표시, 쓰기 없음) */
+  const draftBaseline = useMemo(
+    () =>
+      draftProjectTable
+        ? (nodes: TableNode[], edges: ERDEdge[]) =>
+            buildDocumentDslBaseline(
+              nodes,
+              edges,
+              draftProjectTable,
+              {
+                findTermById: pageDictionary.findTermById,
+                findDomainById: pageDictionary.findDomainById,
+              },
+              {
+                termByName: pageDictionary.termByNameMap,
+                domainByName: pageDictionary.domainByNameMap,
+                domainById: pageDictionary.domainMap,
+                wordMatchIndex: pageDictionary.wordMatchIndex,
+              },
+            )
+        : null,
+    [draftProjectTable, pageDictionary],
+  );
   const {
     activeGroupId,
     activeGroup,
@@ -302,6 +326,7 @@ export default function DiagramPage() {
     collaborationSetupErrorKind,
     connectionIssue,
     draftProjectTable,
+    draftBaseline,
     diagram,
     diagramId,
     groups,

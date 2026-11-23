@@ -25,6 +25,9 @@ import {
   projectTableData,
 } from '../../src/lib/dictionary-projection.js';
 import { generateDdl } from '../../src/lib/ddl-generator.js';
+import { buildPreviewGraphFromDslParsedSchema } from '../../src/lib/dsl-preview-graph.js';
+import { buildDocumentDslBaseline } from '../../src/lib/dsl-document-baseline.js';
+import { generateDsl } from '../../src/lib/dsl-generator.js';
 import { parseDdl, type DdlParseResult } from '../../src/lib/ddl-parser.js';
 import { parseDsl } from '../../src/lib/dsl-parser.js';
 import { buildWordMatchIndex } from '../../src/lib/word-composition.js';
@@ -1072,3 +1075,160 @@ for (const path of ['diff', 'replace'] as const) {
     doc.destroy();
   });
 }
+
+test('리뷰 15 (1) [R]: DSL 미리보기는 적용과 같은 편집 기준선으로 만든다 — 기존 테이블에 `번호 ::TEXT`를 더하면 미리보기도 TEXT', () => {
+  const dsl = dictionaryOf(V1).dsl;
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: '회원',
+        logicalTableName: '회원',
+        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
+      },
+    },
+  ];
+  const baseline = writer.annotateBaseline(
+    parseDsl('Table 회원 {\n  수량\n}', dsl).result,
+    nodes,
+    PROJECT,
+  );
+  const typed = parseDsl('Table 회원 {\n  수량\n  번호 ::TEXT\n}', dsl).result;
+  /** 미리보기에 보일 번호 컬럼 타입 @param base 기준선 @returns 타입 */
+  const previewType = (base: DdlParseResult | null) => {
+    const graph = buildPreviewGraphFromDslParsedSchema(
+      writer.planParsedSchemaWrite(typed, nodes, PROJECT, base).result,
+    );
+    return PROJECT(graph.nodes[0].data).columns.find((column) => column.logicalName === '번호')
+      ?.type;
+  };
+  assert.equal(previewType(baseline), 'TEXT', '적용 결과와 같다');
+  assert.equal(previewType(null), 'BIGINT', '기준선 없이 만들면 적용 결과와 다르다(리뷰 15 재현)');
+  // 패널: 미리보기 작성기 호출이 적용 훅의 기준선을 받는다
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  assert.match(
+    panel,
+    /buildPreviewGraphFromDslParsedSchema\(\s*planParsedSchemaWrite\(\s*parseResult\.result,\s*diagramErdStructureSnapshot\.currentNodes,\s*projectTable,\s*readApplyBaseline\(\),\s*\)/,
+  );
+});
+
+test('리뷰 15 (1): 적용 훅은 미리보기용으로 현재 편집 기준선을 읽게 한다', async () => {
+  const { doc, synced } = await seeded(explicitDoc(), PROJECT);
+  const h = sourceHookHarness('src/hooks/useApplyToErd.ts', {
+    'react-i18next': { useTranslation: () => ({ t: (key: string) => key }) },
+    useAuthStore: { __esModule: true, default: () => 'user' },
+    'use-diagram-erd-apply-actions': { useDiagramErdApplyActions: () => ({}) },
+    'use-diagram-erd-apply-runtime': {
+      useDiagramErdApplyRuntime: () => ({
+        currentNodes: storedNodes(doc),
+        getCurrentNodes: () => storedNodes(doc),
+      }),
+    },
+    'code-sync-apply-gate': codeSyncApplyGate,
+    'erd-dictionary-writer': writer,
+    'sync-policy': {
+      loadSyncPolicy: () => ({ layoutMode: 'none', largeDiagramThreshold: 100 }),
+      resolveLayoutMode: () => 'none',
+      getAutoApplyBlockReason: () => null,
+    },
+    'diff-apply-rollout': {
+      resolveDiffApplyRollout: () => ({ enabled: true }),
+      loadDiffApplyLocalOverride: () => null,
+    },
+  });
+  const hook = h.exports.useApplyToErd as (params: unknown) => {
+    markDocumentSyncedText: (text: string) => void;
+    readBaseline: () => DdlParseResult | null;
+  };
+  const render = () =>
+    h.render(() =>
+      hook({
+        canEdit: true,
+        parsing: false,
+        parseResult: synced.parsed,
+        dictionaryProjection: { projectTable: PROJECT },
+        parseBaselineText: () => synced.parsed,
+      }),
+    );
+  assert.equal(render().readBaseline(), null);
+  render().markDocumentSyncedText(synced.text);
+  const baseline = render().readBaseline();
+  assert.ok(baseline);
+  assert.equal(baseline.tables[0].name, synced.parsed.tables[0].name);
+  doc.destroy();
+});
+
+test('리뷰 15 결정 (1): 공유 초안 오버레이는 현재 문서로 만든 편집 기준선(같은 생성기·annotateBaseline)을 써서 적용 결과와 같다', async () => {
+  const dict = dictionaryOf(V1);
+  const lookups = {
+    findTermById: (id: number) => V1.terms.find((item) => item.id === id),
+    findDomainById: (id: number) => V1.domains.find((item) => item.id === id),
+  };
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: '회원',
+        logicalTableName: '회원',
+        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
+      },
+    },
+  ];
+  // 초안 작성자의 편집기: 문서 생성문에서 시작해 `번호 ::TEXT`를 더했다
+  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], lookups);
+  const draftText = generated.replace(/\n}\s*$/, '\n  번호 ::TEXT\n}\n');
+  assert.notEqual(draftText, generated);
+  const draft = parseDsl(draftText, dict.dsl).result;
+  // 적용 경로: 편집기 기준선 = 문서 생성문 파싱 + annotateBaseline
+  const applyBaseline = writer.annotateBaseline(
+    parseDsl(generated, dict.dsl).result,
+    nodes,
+    PROJECT,
+  );
+  const applied = writer.planParsedSchemaWrite(draft, nodes, PROJECT, applyBaseline).result;
+  // 오버레이 경로: 현재 문서로 같은 방식의 기준선을 만든다(쓰기 없음)
+  const overlayBaseline = buildDocumentDslBaseline(nodes, [], PROJECT, lookups, dict.dsl);
+  const overlay = writer.planParsedSchemaWrite(draft, nodes, PROJECT, overlayBaseline).result;
+  assert.deepEqual(overlay, applied, '오버레이 = 적용 결과');
+  const added = overlay.tables[0].columns.find((column) => column.logicalName === '번호');
+  assert.deepEqual([added?.type, added?.termUnlinked], ['TEXT', true]);
+  // 런타임: 오버레이가 기준선을 작성기에 넘긴다
+  const runtime = readFileSync('src/pages/diagram/use-diagram-page-runtime-state.ts', 'utf8');
+  assert.match(
+    runtime,
+    /planParsedSchemaWrite\(\s*draftParseResult,\s*persistedNodes,\s*draftProjectTable,\s*draftBaseline\?\.\(persistedNodes, persistedEdges\) \?\? null,?\s*\)/,
+  );
+});
+
+test('QA r19 항목 2: 명시 연결 테이블 논리명 비우기 거절 토스트에 테이블 식별명이 들어간다', async () => {
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: 'mbr',
+        logicalTableName: '회원',
+        tableTermId: 30,
+        columns: [{ id: 'c', name: 'no', type: 'BIGINT', logicalName: '번호', termId: 21 }],
+      },
+    },
+  ];
+  const { doc, synced } = await seeded(nodes, PROJECT);
+  const apply = applyHarness(doc, 'diff');
+  await apply.manual(
+    await parseDdl(synced.text.replace("IS '회원'", "IS ''"), 'postgresql'),
+    PROJECT,
+    { ...synced, project: PROJECT },
+  );
+  assert.equal(apply.toasts.length, 1);
+  assert.match(
+    apply.toasts[0],
+    /^erd\.codeEditor\.dictionaryTableLockedApply \{"table":"[^"]+"\}$/,
+  );
+  doc.destroy();
+});

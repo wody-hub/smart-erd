@@ -663,6 +663,7 @@ export default function DslCodeEditorPanel({
     confirmDescription,
     canApply,
     markDocumentSyncedText,
+    readBaseline: readApplyBaseline,
   } = useApplyToErd({
     canEdit,
     parseResult: parseResult?.result ?? null,
@@ -2250,12 +2251,14 @@ export default function DslCodeEditorPanel({
     const buildSeq = previewGraphBuildSeqRef.current + 1;
     previewGraphBuildSeqRef.current = buildSeq;
     previewGraphBuildTimerRef.current = setTimeout(() => {
-      // 미리보기는 적용과 같은 조정(저장 참조·해제 표식 승계)을 거친 결과로 만든다 — 해제 컬럼은 저장명으로 보인다.
+      // 미리보기는 적용과 같은 조정(저장 참조·해제 표식 승계)과 같은 편집 기준선을 거친 결과로 만든다 —
+      // 미리보기 = 적용 결과(규칙 T의 명시 타입 포함).
       const nextGraph = buildPreviewGraphFromDslParsedSchema(
         planParsedSchemaWrite(
           parseResult.result,
           diagramErdStructureSnapshot.currentNodes,
           projectTable,
+          readApplyBaseline(),
         ).result,
         previewLayoutSourceEntries,
         previewEdgePresentationEntries,
@@ -2284,6 +2287,7 @@ export default function DslCodeEditorPanel({
     parseResult?.result,
     previewEdgePresentationEntries,
     previewLayoutSourceEntries,
+    readApplyBaseline,
   ]);
 
   useEffect(() => {

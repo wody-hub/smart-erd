@@ -1516,8 +1516,9 @@ export function planParsedSchemaWrite(
       }
     });
 
+    // 메시지용 테이블 식별명: 빈 논리명(`IS ''`)은 건너뛰고 현재 논리명, 없으면 물리명을 쓴다.
     const tableName =
-      table.logicalTableName ?? table.comment ?? current?.view.logicalTableName ?? table.name;
+      tableLogical(table) || current?.view.logicalTableName || current?.view.label || table.name;
     const renames = new Map<string, string>();
     const columns = table.columns.map((column, index): ParsedColumn => {
       const base: ParsedColumn = {

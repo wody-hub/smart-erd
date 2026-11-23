@@ -107,6 +107,12 @@ interface UseApplyToErdReturn {
    * @param text 문서에서 생성해 편집기에 넣은 텍스트
    */
   markDocumentSyncedText: (text: string) => void;
+  /**
+   * 현재 편집 기준선을 읽는다. 미리보기도 적용과 같은 기준선으로 작성기를 거쳐 미리보기 = 적용 결과가 되게 한다.
+   *
+   * @returns 기준선 (모르면 null)
+   */
+  readBaseline: () => DdlParseResult | null;
 }
 
 /** 빈 텍스트의 기준선 (빈 스키마) */
@@ -464,6 +470,12 @@ export function useApplyToErd({
     },
     [diagramErdApplyRuntime, dictionaryProjection, parseBaselineText, setBaseline],
   );
+  /**
+   * 현재 편집 기준선을 읽는다 (미리보기용).
+   *
+   * @returns 기준선 (모르면 null)
+   */
+  const readBaseline = useCallback(() => baselineRef.current, []);
   /** 다이어그램별 동기화 정책 */
   const syncPolicy = useMemo(
     () => loadSyncPolicy({ teamId, projectId, diagramId }),
@@ -853,5 +865,6 @@ export function useApplyToErd({
     confirmDescription,
     canApply,
     markDocumentSyncedText,
+    readBaseline,
   };
 }
