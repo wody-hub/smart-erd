@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import * as Y from 'yjs';
+import useCanvasStore from '../../src/stores/erd/useCanvasStore.js';
 import { ErdDocumentMutationApplier } from '../../src/collaboration/plugins/erd/erd-document-mutation-applier.js';
 import { YjsSharedDocumentEngine } from '../../src/collaboration/core/engines/yjs-shared-document-engine.js';
 import { createTableYMap, getTablesMap } from '../../src/collaboration/yjsBridge.js';
@@ -114,4 +115,46 @@ test('F: 테이블 해제는 보이는 이름을 그대로 남긴다 (다른 테
     affectedScopes: [],
   });
   assert.equal(tables.get('other')!.get('label'), 'mbr_1');
+});
+
+test('F: 테이블·컬럼 연결 해제는 undo 한 번으로 되돌아가고 redo로 다시 적용된다', () => {
+  useCanvasStore.getState().destroyYDoc();
+  const doc = new Y.Doc();
+  getTablesMap(doc).set(
+    't',
+    createTableYMap(
+      'member_tbl',
+      { x: 0, y: 0 },
+      [{ id: 'c', name: 'x', type: 'VARCHAR(1)', termId: 40 }],
+      {
+        logicalTableName: '회원',
+      },
+    ),
+  );
+  try {
+    useCanvasStore.getState().initYDoc(doc);
+    const applier = new ErdDocumentMutationApplier(new YjsSharedDocumentEngine(doc));
+    const stored = useCanvasStore.getState().nodes[0].data;
+    const view = projectTableData(stored, SOURCE);
+    applier.apply({
+      key: 'table:update-meta',
+      payload: { tableId: 't', ...buildTableUnlinkUpdates(view) },
+      affectedScopes: [],
+    });
+    useCanvasStore.getState().stopHistoryCapture();
+    const table = getTablesMap(doc).get('t')!;
+    assert.equal(table.get('label'), 'mbr');
+    assert.equal(table.get('tableTermUnlinked'), true);
+
+    const ready = () => true;
+    const noop = () => undefined;
+    useCanvasStore.getState().undo(ready, noop);
+    assert.equal(table.get('label'), 'member_tbl');
+    assert.equal(table.has('tableTermUnlinked'), false);
+    useCanvasStore.getState().redo(ready, noop);
+    assert.equal(table.get('label'), 'mbr');
+    assert.equal(table.get('tableTermUnlinked'), true);
+  } finally {
+    useCanvasStore.getState().destroyYDoc();
+  }
 });
