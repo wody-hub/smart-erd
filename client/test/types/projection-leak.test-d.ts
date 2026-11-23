@@ -6,7 +6,12 @@
  */
 import { createColumnYMap, createTableYMap } from '../../src/collaboration/yjsBridge.js';
 import type { DiagramErdCrudActions } from '../../src/collaboration/channel/diagram/use-diagram-erd-crud-actions.js';
-import { writeColumnUpdate } from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
+import {
+  buildApprovedDiffPlan,
+  writeColumnUpdate,
+} from '../../src/collaboration/plugins/erd/erd-dictionary-writer.js';
+import type { ErdCanvasInputAdapter } from '../../src/collaboration/plugins/erd/erd-document-plugin.js';
+import type { DdlParseResult } from '../../src/lib/ddl-parser.js';
 import type { CanvasState } from '../../src/stores/canvas/canvasStoreTypes.js';
 import type {
   Column,
@@ -24,12 +29,16 @@ import type {
  * @param projectedTable 투영 테이블
  * @param crud           문서 CRUD 액션
  * @param store          캔버스 스토어 상태
+ * @param adapter        저수준 ERD 명령 어댑터
+ * @param rawResult      승인되지 않은 파싱 결과
  */
 export function projectionLeakTypeAssertions(
   projected: ProjectedColumn,
   projectedTable: ProjectedTableData,
   crud: DiagramErdCrudActions,
   store: CanvasState,
+  adapter: ErdCanvasInputAdapter,
+  rawResult: DdlParseResult,
 ): void {
   const readable: ReadableColumn = projected;
   // @ts-expect-error 투영 컬럼은 Y.Map 생성 입력이 될 수 없다
@@ -61,6 +70,12 @@ export function projectionLeakTypeAssertions(
   // 허용: 사용자가 보이는 값을 필드 단위로 명시적으로 쓰는 것은 사용자 쓰기다(작성기 판정을 거친다).
   const decision = writeColumnUpdate(undefined, { name: projected.name }, true);
   if (decision.status === 'write') crud.updateColumn('t', 'c', decision.value);
+  // @ts-expect-error 저수준 어댑터도 승인 없는 컬럼 갱신을 받지 않는다 (작성기 우회 차단)
+  adapter.updateColumn('t', 'c', { name: 'x' });
+  // @ts-expect-error 저수준 어댑터도 승인 없는 전체 교체를 받지 않는다
+  adapter.replaceFromDdl(rawResult);
+  // @ts-expect-error 증분 계획은 승인된 파싱 결과에서만 만든다
+  buildApprovedDiffPlan(rawResult, [], []);
   const explicit: Column = { id: projected.id, name: projected.name, type: projected.type };
   void [stored, storedTable, explicit];
 }

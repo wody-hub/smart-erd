@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import {
-  deriveApprovedWrite,
+  buildApprovedDiffPlan,
   planParsedSchemaWrite,
   type DictionaryWriteApproved,
   type ProjectTableFn,
@@ -16,17 +16,9 @@ import {
 } from '@/lib/auto-layout';
 import type { DdlParseResult } from '@/lib/ddl-parser';
 import type { ApplyDiffResult } from '@/lib/erd-diff-apply';
-import { buildErdTableDiffPlan } from '@/lib/erd-diff-builder';
-import { buildScopedDiffPlan } from '@/lib/erd-scoped-diff-builder';
 import { buildFallbackGroupAssignments } from '@/lib/erd-fallback-group-remap';
 import { loadDiffApplyLocalOverride, resolveDiffApplyRollout } from '@/lib/diff-apply-rollout';
-import {
-  createCurrentSnapshots,
-  type DiffParsedRelation,
-  type DiffPlan,
-  type DiffParsedTable,
-  type TableDiff,
-} from '@/lib/erd-diff-plan';
+import type { DiffPlan, TableDiff } from '@/lib/erd-diff-plan';
 import type { ERDEdge, TableGroup, TableNode, TableNodeData } from '@/types/erd';
 import {
   getAutoApplyBlockReason,
@@ -203,26 +195,8 @@ function executeDiffPhase(params: ExecuteDiffPhaseParams): DiffPhaseResult {
   let diffTableDiffs: TableDiff[] = [];
   let diffPlan: DictionaryWriteApproved<DiffPlan>;
   try {
-    // 증분 계획은 작성기가 승인한 파싱 결과에서만 파생한다(사전 소유 값을 새로 만들지 않음).
-    diffPlan = deriveApprovedWrite(params.parseResult, (approvedResult) => {
-      const currentSnapshots = createCurrentSnapshots(params.beforeNodes, params.beforeEdges);
-      const nextTables = toDiffParsedTables(approvedResult);
-      const nextRelations = toDiffParsedRelations(approvedResult);
-      const scopedDiffResult = buildScopedDiffPlan(
-        currentSnapshots.tables,
-        Object.values(currentSnapshots.edgeById),
-        nextTables,
-        nextRelations,
-      );
-      return scopedDiffResult?.safe === true
-        ? scopedDiffResult.plan
-        : buildErdTableDiffPlan({
-            currentTables: currentSnapshots.tables,
-            currentEdges: Object.values(currentSnapshots.edgeById),
-            nextTables,
-            nextRelations,
-          });
-    });
+    // 증분 계획은 작성기가 승인한 파싱 결과에서만 만든다(작성기 내부 빌더 — 임의 패치를 끼울 수 없다).
+    diffPlan = buildApprovedDiffPlan(params.parseResult, params.beforeNodes, params.beforeEdges);
     diffTableDiffs = diffPlan.tables;
   } catch (error) {
     if (!params.replaceFromDdl(params.parseResult)) {
@@ -703,45 +677,4 @@ export function useApplyToErd({
     confirmDescription,
     canApply,
   };
-}
-
-/**
- * DDL 파싱 결과 테이블을 DiffPlan 입력 스냅샷으로 변환한다.
- *
- * @param result DDL 파싱 결과
- * @returns DiffPlan 비교용 테이블 배열
- */
-function toDiffParsedTables(result: DdlParseResult): DiffParsedTable[] {
-  return result.tables.map((table) => ({
-    name: table.name,
-    logicalTableName: table.logicalTableName || table.comment || undefined,
-    tableTermId: table.tableTermId,
-    tableTermUnlinked: table.tableTermUnlinked,
-    columns: table.columns.map((column) => ({
-      name: column.name,
-      type: column.type,
-      pk: column.pk,
-      nullable: column.nullable,
-      autoIncrement: column.autoIncrement,
-      logicalName: column.logicalName || column.comment || undefined,
-      termId: column.termId,
-      domainId: column.domainId,
-      termUnlinked: column.termUnlinked,
-    })),
-  }));
-}
-
-/**
- * DDL 파싱 결과 관계를 DiffPlan 입력 스냅샷으로 변환한다.
- *
- * @param result DDL 파싱 결과
- * @returns DiffPlan 비교용 관계 배열
- */
-function toDiffParsedRelations(result: DdlParseResult): DiffParsedRelation[] {
-  return result.relations.map((relation) => ({
-    parentTable: relation.parentTable,
-    parentColumn: relation.parentColumn,
-    childTable: relation.childTable,
-    childColumn: relation.childColumn,
-  }));
 }

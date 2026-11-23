@@ -1,4 +1,5 @@
 import { sourceHookHarness } from '../helpers/source-hook-harness.js';
+import { approvedForTest } from '../helpers/approved-write.js';
 import {
   createDiagramWorkModeCapabilities,
   resolveDiagramWorkModeRuntimeState,
@@ -133,7 +134,7 @@ test('local-only document session supports table/column/group CRUD and layout', 
   assert.equal(h.session.emitCommand(h.adapter.addTable('local')), 'applied');
   const tableId = [...getTablesMap(h.doc).keys()][0];
   assert.equal(h.session.emitCommand(h.adapter.addColumn(tableId)), 'applied');
-  assert.equal(h.session.emitCommand(h.adapter.renameTable(tableId, 'renamed')), 'applied');
+  assert.equal(h.session.emitCommand(h.adapter.renameTable(tableId, approvedForTest('renamed'))), 'applied');
   assert.equal(h.session.emitCommand(h.adapter.addGroup('local group')), 'applied');
   const table = getTablesMap(h.doc).get(tableId)!;
   assert.equal(

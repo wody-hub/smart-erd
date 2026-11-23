@@ -24,9 +24,18 @@ import {
   getTableFieldLock,
   type StoredLinkResolver,
 } from '@/lib/dictionary-link-lock';
+import {
+  createCurrentSnapshots,
+  type DiffParsedRelation,
+  type DiffParsedTable,
+  type DiffPlan,
+} from '@/lib/erd-diff-plan';
+import { buildErdTableDiffPlan } from '@/lib/erd-diff-builder';
+import { buildScopedDiffPlan } from '@/lib/erd-scoped-diff-builder';
 import type {
   Column,
   DbmsType,
+  ERDEdge,
   ProjectedColumn,
   ProjectedTableData,
   RelationType,
@@ -1091,18 +1100,79 @@ export function planImportedSchemaWrite(
 }
 
 /**
- * 승인된 파싱 결과에서 파생한 값(증분 계획 등)에 승인 표식을 이어 붙인다.
- * 파생 함수는 승인된 결과만 입력으로 받으므로 사전 소유 값을 새로 만들지 않는다.
+ * 승인된 파싱 결과에서 증분 적용 계획을 만든다. 계획 빌더는 작성기 안에 있고 입력은 승인값과 현재 저장 문서뿐이다
+ * (호출자가 임의 패치를 끼워 승인 표식을 얻는 범용 파생 함수는 두지 않는다).
  *
- * @param approved 승인된 파싱 결과
- * @param derive   파생 함수 (증분 계획 빌더 등)
- * @returns 승인된 파생값
+ * @param approved    승인된 파싱 결과
+ * @param beforeNodes 적용 직전 저장 노드
+ * @param beforeEdges 적용 직전 저장 엣지
+ * @returns 승인된 증분 계획 (계획을 만들 수 없으면 예외 — 호출자는 전체 교체로 폴백)
  */
-export function deriveApprovedWrite<T>(
+export function buildApprovedDiffPlan(
   approved: DictionaryWriteApproved<DdlParseResult>,
-  derive: (result: DdlParseResult) => T,
-): DictionaryWriteApproved<T> {
-  return approve(derive(approved));
+  beforeNodes: TableNode[],
+  beforeEdges: ERDEdge[],
+): DictionaryWriteApproved<DiffPlan> {
+  const currentSnapshots = createCurrentSnapshots(beforeNodes, beforeEdges);
+  const nextTables = toDiffParsedTables(approved);
+  const nextRelations = toDiffParsedRelations(approved);
+  const scoped = buildScopedDiffPlan(
+    currentSnapshots.tables,
+    Object.values(currentSnapshots.edgeById),
+    nextTables,
+    nextRelations,
+  );
+  return approve(
+    scoped?.safe === true
+      ? scoped.plan
+      : buildErdTableDiffPlan({
+          currentTables: currentSnapshots.tables,
+          currentEdges: Object.values(currentSnapshots.edgeById),
+          nextTables,
+          nextRelations,
+        }),
+  );
+}
+
+/**
+ * DDL 파싱 결과 테이블을 DiffPlan 입력 스냅샷으로 변환한다.
+ *
+ * @param result DDL 파싱 결과
+ * @returns DiffPlan 비교용 테이블 배열
+ */
+function toDiffParsedTables(result: DdlParseResult): DiffParsedTable[] {
+  return result.tables.map((table) => ({
+    name: table.name,
+    logicalTableName: table.logicalTableName || table.comment || undefined,
+    tableTermId: table.tableTermId,
+    tableTermUnlinked: table.tableTermUnlinked,
+    columns: table.columns.map((column) => ({
+      name: column.name,
+      type: column.type,
+      pk: column.pk,
+      nullable: column.nullable,
+      autoIncrement: column.autoIncrement,
+      logicalName: column.logicalName || column.comment || undefined,
+      termId: column.termId,
+      domainId: column.domainId,
+      termUnlinked: column.termUnlinked,
+    })),
+  }));
+}
+
+/**
+ * DDL 파싱 결과 관계를 DiffPlan 입력 스냅샷으로 변환한다.
+ *
+ * @param result DDL 파싱 결과
+ * @returns DiffPlan 비교용 관계 배열
+ */
+function toDiffParsedRelations(result: DdlParseResult): DiffParsedRelation[] {
+  return result.relations.map((relation) => ({
+    parentTable: relation.parentTable,
+    parentColumn: relation.parentColumn,
+    childTable: relation.childTable,
+    childColumn: relation.childColumn,
+  }));
 }
 
 /**

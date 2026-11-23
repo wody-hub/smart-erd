@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { approvedForTest } from '../helpers/approved-write.js';
 import { YjsSharedDocumentEngine } from '../../src/collaboration/core/engines/yjs-shared-document-engine.js';
 import { ErdDocumentMutationApplier } from '../../src/collaboration/plugins/erd/erd-document-mutation-applier.js';
 import {
@@ -139,7 +140,7 @@ test('schema success followed by layout rejection reports partial apply without 
     // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
     'erd-dictionary-writer': {
       planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
-      deriveApprovedWrite: (result: unknown, derive: (value: unknown) => unknown) => derive(result),
+      buildApprovedDiffPlan: () => ({ tables: [] }),
     },
     'react-i18next': translation,
     useAuthStore: { __esModule: true, default: () => 'user' },
@@ -231,7 +232,10 @@ for (const rejection of ['diff', 'replace']) {
     // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
     'erd-dictionary-writer': {
       planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
-      deriveApprovedWrite: (result: unknown, derive: (value: unknown) => unknown) => derive(result),
+      buildApprovedDiffPlan: () => {
+        if (rejection === 'group') throw new Error('계획 생성 실패');
+        return { tables: [] };
+      },
     },
       'react-i18next': translation,
       useAuthStore: { __esModule: true, default: () => 'user' },
@@ -342,14 +346,16 @@ for (const rejectGroup of [false, true]) {
     // 사전 상태 조정은 다른 테스트가 검증한다. 여기서는 파싱 결과를 그대로 통과시킨다.
     'erd-dictionary-writer': {
       planParsedSchemaWrite: (result: unknown) => ({ result, approved: result }),
-      deriveApprovedWrite: (result: unknown, derive: (value: unknown) => unknown) => derive(result),
+      buildApprovedDiffPlan: () => {
+        throw new Error('계획 생성 실패');
+      },
     },
       'react-i18next': translation,
       useAuthStore: { __esModule: true, default: () => 'user' },
       'use-diagram-erd-apply-actions': {
         useDiagramErdApplyActions: () => ({
           replaceFromDdl: (result: DdlParseResult) => {
-            const status = session.emitCommand(adapter.replaceFromDdl(result));
+            const status = session.emitCommand(adapter.replaceFromDdl(approvedForTest(result)));
             if (rejectGroup) ready = false;
             return status;
           },

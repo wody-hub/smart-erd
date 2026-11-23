@@ -19,7 +19,7 @@ export interface DiagramErdApplyActions {
   ) => AppliedStatus;
   /** 전체 교체 (작성기 `planParsedSchemaWrite` 승인값만) */
   replaceFromDdl: (result: DictionaryWriteApproved<DdlParseResult>) => AppliedStatus;
-  /** 증분 적용 (승인된 파싱 결과에서 `deriveApprovedWrite`로 만든 계획만) */
+  /** 증분 적용 (작성기 `buildApprovedDiffPlan`이 승인 결과에서 만든 계획만) */
   applyDiffPlan: (plan: DictionaryWriteApproved<DiffPlan>) => ApplyDiffResult | null;
   updateGroupTables: (groupId: string, toAdd: string[], toRemove: string[]) => AppliedStatus;
 }

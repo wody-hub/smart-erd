@@ -66,20 +66,27 @@ export interface ErdCanvasInputAdapter extends CanvasInputAdapter {
   applyLayout(batch: PositionBatch): DocumentCommand;
   applyPreviewPositions(batch: PositionBatch): DocumentCommand;
   moveTable(tableId: string, positionX: number, positionY: number): DocumentCommand;
-  renameTable(tableId: string, label: string): DocumentCommand;
-  updateTableMeta(tableId: string, updates: Record<string, unknown>): DocumentCommand;
+  renameTable(tableId: string, label: DictionaryWriteApproved<string>): DocumentCommand;
+  updateTableMeta(
+    tableId: string,
+    updates: DictionaryWriteApproved<Record<string, unknown>>,
+  ): DocumentCommand;
   addColumn(tableId: string): DocumentCommand;
   deleteColumn(tableId: string, colId: string): DocumentCommand;
   moveColumn(tableId: string, fromIndex: number, toIndex: number): DocumentCommand;
-  updateColumn(tableId: string, colId: string, updates: Record<string, unknown>): DocumentCommand;
+  updateColumn(
+    tableId: string,
+    colId: string,
+    updates: DictionaryWriteApproved<Record<string, unknown>>,
+  ): DocumentCommand;
   addGroup(label?: string): DocumentCommand;
   deleteGroup(groupId: string): DocumentCommand;
   renameGroup(groupId: string, label: string): DocumentCommand;
   updateGroupColor(groupId: string, color: TableHeaderColor | 'default'): DocumentCommand;
   updateGroupTables(groupId: string, toAdd: string[], toRemove: string[]): DocumentCommand;
-  importDdl(result: DdlParseResult): DocumentCommand;
-  replaceFromDdl(result: DdlParseResult): DocumentCommand;
-  applyDiffPlan(plan: DiffPlan): DocumentCommand;
+  importDdl(result: DictionaryWriteApproved<DdlParseResult>): DocumentCommand;
+  replaceFromDdl(result: DictionaryWriteApproved<DdlParseResult>): DocumentCommand;
+  applyDiffPlan(plan: DictionaryWriteApproved<DiffPlan>): DocumentCommand;
   reconcileDictionary(plan: DiagramDictionaryReconciliationPlan): DocumentCommand;
 }
 
@@ -225,7 +232,7 @@ class ErdCanvasInputAdapterImpl implements ErdCanvasInputAdapter {
     };
   }
 
-  renameTable(tableId: string, label: string): DocumentCommand {
+  renameTable(tableId: string, label: DictionaryWriteApproved<string>): DocumentCommand {
     return {
       key: 'table:rename',
       payload: {
@@ -235,7 +242,10 @@ class ErdCanvasInputAdapterImpl implements ErdCanvasInputAdapter {
     };
   }
 
-  updateTableMeta(tableId: string, updates: Record<string, unknown>): DocumentCommand {
+  updateTableMeta(
+    tableId: string,
+    updates: DictionaryWriteApproved<Record<string, unknown>>,
+  ): DocumentCommand {
     return {
       key: 'table:update-meta',
       payload: {
@@ -275,7 +285,11 @@ class ErdCanvasInputAdapterImpl implements ErdCanvasInputAdapter {
     };
   }
 
-  updateColumn(tableId: string, colId: string, updates: Record<string, unknown>): DocumentCommand {
+  updateColumn(
+    tableId: string,
+    colId: string,
+    updates: DictionaryWriteApproved<Record<string, unknown>>,
+  ): DocumentCommand {
     return {
       key: 'column:update',
       payload: {
@@ -336,7 +350,7 @@ class ErdCanvasInputAdapterImpl implements ErdCanvasInputAdapter {
     };
   }
 
-  importDdl(result: DdlParseResult): DocumentCommand {
+  importDdl(result: DictionaryWriteApproved<DdlParseResult>): DocumentCommand {
     return {
       key: 'ddl:import',
       payload: {
@@ -345,7 +359,7 @@ class ErdCanvasInputAdapterImpl implements ErdCanvasInputAdapter {
     };
   }
 
-  replaceFromDdl(result: DdlParseResult): DocumentCommand {
+  replaceFromDdl(result: DictionaryWriteApproved<DdlParseResult>): DocumentCommand {
     return {
       key: 'ddl:replace',
       payload: {
@@ -354,7 +368,7 @@ class ErdCanvasInputAdapterImpl implements ErdCanvasInputAdapter {
     };
   }
 
-  applyDiffPlan(plan: DiffPlan): DocumentCommand {
+  applyDiffPlan(plan: DictionaryWriteApproved<DiffPlan>): DocumentCommand {
     return {
       key: 'diff:apply-plan',
       payload: {
