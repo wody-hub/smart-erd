@@ -13,6 +13,7 @@ import com.smarterd.domain.user.entity.User;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -21,9 +22,19 @@ class DiagramTableDefinitionExportServiceTest {
     @Mock
     private DiagramService diagramService;
 
+    /** 사전 세트가 없는 다이어그램처럼 본문을 그대로 돌려주는 투영 서비스 */
+    private static final DiagramDictionaryProjectionService PASS_THROUGH_PROJECTION = Mockito.mock(
+        DiagramDictionaryProjectionService.class,
+        Mockito.withSettings().defaultAnswer((invocation) -> invocation.getArgument(3))
+    );
+
     @Test
     void generateTableDefinition_buildsWorkbookFromDiagramContent() {
-        final var service = new DiagramTableDefinitionExportService(diagramService, new ObjectMapper());
+        final var service = new DiagramTableDefinitionExportService(
+            diagramService,
+            new ObjectMapper(),
+            PASS_THROUGH_PROJECTION
+        );
         final var diagram = buildDiagram(
             """
             {"nodes":[
@@ -55,7 +66,11 @@ class DiagramTableDefinitionExportServiceTest {
 
     @Test
     void generateTableDefinition_prefersContentOverride() {
-        final var service = new DiagramTableDefinitionExportService(diagramService, new ObjectMapper());
+        final var service = new DiagramTableDefinitionExportService(
+            diagramService,
+            new ObjectMapper(),
+            PASS_THROUGH_PROJECTION
+        );
         final var diagram = buildDiagram(
             """
             {"nodes":[
@@ -84,7 +99,11 @@ class DiagramTableDefinitionExportServiceTest {
 
     @Test
     void generateTableDefinition_usesExplicitExportMetadataWhenProvided() {
-        final var service = new DiagramTableDefinitionExportService(diagramService, new ObjectMapper());
+        final var service = new DiagramTableDefinitionExportService(
+            diagramService,
+            new ObjectMapper(),
+            PASS_THROUGH_PROJECTION
+        );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(buildDiagram("{\"nodes\":[]}"));
 
         final var excelData = service.generateTableDefinition(
@@ -106,7 +125,11 @@ class DiagramTableDefinitionExportServiceTest {
 
     @Test
     void generateTableDefinition_throwsWhenContentIsInvalidJson() {
-        final var service = new DiagramTableDefinitionExportService(diagramService, new ObjectMapper());
+        final var service = new DiagramTableDefinitionExportService(
+            diagramService,
+            new ObjectMapper(),
+            PASS_THROUGH_PROJECTION
+        );
         when(diagramService.loadReadableDiagram("tester", 1L, 10L, 100L)).thenReturn(buildDiagram("{invalid"));
 
         assertThatThrownBy(() -> service.generateTableDefinition("tester", 1L, 10L, 100L, null)).isInstanceOf(

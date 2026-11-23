@@ -45,6 +45,7 @@ public class DiagramIndexDefinitionExportService {
 
     private final DiagramService diagramService;
     private final ObjectMapper objectMapper;
+    private final DiagramDictionaryProjectionService projectionService;
 
     /**
      * 인덱스 정의서 엑셀을 생성한다.
@@ -64,7 +65,12 @@ public class DiagramIndexDefinitionExportService {
         @Nullable String contentOverride
     ) {
         final var diagram = diagramService.loadReadableDiagram(loginId, teamId, projectId, diagramId);
-        final var content = AppStringUtils.defaultIfBlank(contentOverride, diagram.getContent());
+        final var content = projectionService.projectContent(
+            loginId,
+            teamId,
+            diagram,
+            AppStringUtils.defaultIfBlank(contentOverride, diagram.getContent())
+        );
         final var rows = extractRows(diagram, content);
         return buildWorkbook(diagram.getName(), rows);
     }

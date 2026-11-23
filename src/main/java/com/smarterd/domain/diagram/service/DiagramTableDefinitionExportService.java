@@ -58,6 +58,7 @@ public class DiagramTableDefinitionExportService {
 
     private final DiagramService diagramService;
     private final ObjectMapper objectMapper;
+    private final DiagramDictionaryProjectionService projectionService;
 
     /**
      * 테이블 정의서 엑셀을 생성한다.
@@ -77,7 +78,12 @@ public class DiagramTableDefinitionExportService {
         @Nullable String contentOverride
     ) {
         final var diagram = diagramService.loadReadableDiagram(loginId, teamId, projectId, diagramId);
-        final var content = AppStringUtils.defaultIfBlank(contentOverride, diagram.getContent());
+        final var content = projectionService.projectContent(
+            loginId,
+            teamId,
+            diagram,
+            AppStringUtils.defaultIfBlank(contentOverride, diagram.getContent())
+        );
         final var rows = extractRows(diagram, content);
         return buildWorkbook(diagram.getName(), rows);
     }

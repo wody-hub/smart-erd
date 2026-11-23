@@ -115,12 +115,12 @@ public final class WordCompositionAnalyzer {
     }
 
     /**
-     * JavaScript {@code trim()}과 같은 공백 집합으로 앞뒤를 자른다.
+     * JavaScript {@code trim()}과 같은 공백 집합으로 앞뒤를 자른다 (사전 투영의 논리명 해석도 이 규칙을 쓴다).
      *
      * @param value 원본 문자열
      * @return 잘린 문자열
      */
-    private static String trim(String value) {
+    public static String trim(String value) {
         return EDGE_WHITESPACE.matcher(value).replaceAll("");
     }
 
