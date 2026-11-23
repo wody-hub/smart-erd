@@ -46,8 +46,14 @@ export interface Column {
 /** 문서(Y.Doc)에 저장되는 컬럼. 쓰기 API는 이 타입만 받는다. */
 export type StoredColumn = Column;
 
-/** 읽기 전용 소비자(렌더·검증)가 받는 컬럼. 저장값과 투영값 모두 대입할 수 있다. */
-export type ReadableColumn = Omit<Column, ProjectedBrand>;
+/**
+ * 읽기 전용 소비자(렌더·검증)가 받는 컬럼. 저장값과 투영값 모두 대입할 수 있지만,
+ * 투영값일 수 있으므로 저장 쓰기 API(`Column`)에는 다시 넘길 수 없다.
+ */
+export type ReadableColumn = Omit<Column, ProjectedBrand> & {
+  /** 투영값일 수 있음 표식 (저장 컬럼으로 대입 불가) */
+  readonly [projectedBrand]?: true;
+};
 
 /** 사전 연결 해석 결과 (읽기 시점 투영) */
 export type DictionaryLinkKind = 'explicit' | 'inferred' | 'retired' | 'none';

@@ -11,6 +11,7 @@ import type {
   Column,
   ProjectedColumn,
   ProjectedTableData,
+  ReadableColumn,
   StoredColumn,
   TableNodeData,
 } from '../../src/types/erd.js';
@@ -29,6 +30,7 @@ export function projectionLeakTypeAssertions(
   crud: DiagramErdCrudActions,
   store: CanvasState,
 ): void {
+  const readable: ReadableColumn = projected;
   // @ts-expect-error 투영 컬럼은 Y.Map 생성 입력이 될 수 없다
   createColumnYMap(projected);
   // @ts-expect-error 투영 컬럼 배열로 테이블 Y.Map을 만들 수 없다
@@ -45,6 +47,11 @@ export function projectionLeakTypeAssertions(
   const storedTable: TableNodeData = projectedTable;
   // @ts-expect-error 투영 테이블 노드로 스토어 노드를 바꿀 수 없다
   store.setNodes([{ id: 't', type: 'table', position: { x: 0, y: 0 }, data: projectedTable }]);
+
+  // @ts-expect-error 읽기 전용 타입으로 넓힌 투영값도 저장 쓰기 API에 넘길 수 없다 (P2 타입 구멍)
+  createColumnYMap(readable);
+  // @ts-expect-error 읽기 전용 컬럼을 펼쳐 문서 컬럼 갱신에 넘길 수 없다
+  crud.updateColumn('t', 'c', { ...readable });
 
   // 허용: 사용자가 보이는 값을 필드 단위로 명시적으로 쓰는 것은 사용자 쓰기다.
   crud.updateColumn('t', 'c', { name: projected.name });

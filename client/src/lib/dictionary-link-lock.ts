@@ -102,22 +102,33 @@ export function isLockedColumnUpdate(
  * "연결 해제" 저장 갱신을 만든다. 지금 보이는 값을 사용자 값으로 고정하고 termId를 지우며
  * 해제 표식을 남겨 논리명 자동 연결이 되살리지 않게 한다. 한 번의 사용자 쓰기(undo 가능)다.
  *
- * @param column 화면용 컬럼 (사전 투영값)
+ * 해제 뒤 컬럼은 비연결 컬럼이 되어 명시 도메인이 있으면 타입을 도메인에서 다시 읽는다. 그래서
+ * 도메인은 지금 도메인 타입이 보이는 타입과 같을 때만 남긴다(폐기 용어의 동결 타입이 현재 도메인과
+ * 다르면 도메인 없이 동결 타입을 고정해 해제 직후 화면값이 바뀌지 않게 한다).
+ *
+ * @param column         화면용 컬럼 (사전 투영값)
+ * @param findDomainById 현재 사전의 도메인 조회
  * @returns 저장 갱신 (명시 필드 복사 — 투영 객체를 그대로 쓰지 않는다)
  */
-export function buildColumnUnlinkUpdates(column: ProjectedColumn): Partial<Column> {
+export function buildColumnUnlinkUpdates(
+  column: ProjectedColumn,
+  findDomainById: (id: number) => { physicalType: string } | undefined,
+): Partial<Column> {
+  const keepDomain =
+    column.domainId != null && findDomainById(column.domainId)?.physicalType === column.type;
   return {
     termId: undefined,
     termUnlinked: true,
     name: column.name,
     logicalName: column.logicalName,
     type: column.type,
-    domainId: column.domainId,
+    domainId: keepDomain ? column.domainId : undefined,
   };
 }
 
 /**
  * 테이블 "연결 해제" 저장 갱신을 만든다 (보이는 값 고정 + 해제 표식).
+ * 적용기는 해제 갱신의 물리명을 충돌 처리(`_1`) 없이 그대로 쓴다(보이던 이름 유지).
  *
  * @param table 화면용 테이블 (사전 투영값)
  * @returns 저장 갱신

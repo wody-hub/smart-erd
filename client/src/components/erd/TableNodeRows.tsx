@@ -243,6 +243,7 @@ export function TableNodeStaticRows({
           <StaticColumnRow
             key={column.id}
             col={column}
+            retired={'retired' in column && column.retired === true}
             nodeId={nodeId}
             showTargetHandles={handleState.target}
             showSourceHandles={handleState.source}

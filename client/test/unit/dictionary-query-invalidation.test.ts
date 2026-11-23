@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { QueryClient } from '@tanstack/query-core';
-import { invalidateDictionaryEntryQueries } from '../../src/lib/dictionary-query-invalidation.js';
+import {
+  dictionaryEntryKindOfBulkMode,
+  invalidateDictionaryEntryQueries,
+} from '../../src/lib/dictionary-query-invalidation.js';
 import { queryKeys } from '../../src/constants/query-keys.js';
 
 /**
@@ -54,3 +57,9 @@ for (const kind of ['terms', 'domains', 'words'] as const) {
     assert.deepEqual(keys, expected.sort());
   });
 }
+
+test('F: 대량 업로드 모드는 같은 무효화 대상 종류로 이어진다', () => {
+  assert.equal(dictionaryEntryKindOfBulkMode('domain'), 'domains');
+  assert.equal(dictionaryEntryKindOfBulkMode('term'), 'terms');
+  assert.equal(dictionaryEntryKindOfBulkMode('word'), 'words');
+});

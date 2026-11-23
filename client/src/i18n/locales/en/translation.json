@@ -2044,7 +2044,8 @@
         "deleteColumn": "Delete column",
         "unlinkTerm": "Unlink term (keeps the current values so you can edit them)",
         "linkedField": "Set by the dictionary term. Unlink to edit.",
-        "domainOwnsType": "Set by the domain. Change or clear the domain to edit."
+        "domainOwnsType": "Set by the domain. Change or clear the domain to edit.",
+        "retiredTerm": "This dictionary term was deleted. The values it had when deleted are shown. Restore the term or unlink to edit."
       },
       "aria": {
         "tableName": "Table name",
@@ -2067,8 +2068,10 @@
         "reorderColumn": "Reorder column {{name}}",
         "expandHiddenColumns": "Expand {{count}} hidden unconnected columns",
         "unlinkTerm": "Unlink {{name}} from its dictionary term",
-        "unlinkTableTerm": "Unlink the table from its dictionary term"
-      }
+        "unlinkTableTerm": "Unlink the table from its dictionary term",
+        "retiredTerm": "Linked to a deleted dictionary term"
+      },
+      "retiredBadge": "Retired"
     },
     "colorPicker": {
       "title": "Color picker",

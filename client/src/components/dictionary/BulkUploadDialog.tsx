@@ -34,7 +34,10 @@ import {
   downloadWordUploadErrors,
   validateWordUpload,
 } from '@/api/wordApi';
-import { invalidateDictionaryEntryQueries } from '@/lib/dictionary-query-invalidation';
+import {
+  dictionaryEntryKindOfBulkMode,
+  invalidateDictionaryEntryQueries,
+} from '@/lib/dictionary-query-invalidation';
 import { getErrorMessage } from '@/lib/api-error';
 import type { BulkValidationResponse, BulkSaveResponse } from '@/types/dictionary';
 
@@ -134,6 +137,13 @@ export default function BulkUploadDialog({
     },
     onSuccess: (result) => {
       setSaveResult(result);
+      // 저장이 끝난 순간 사전 탭 목록과 열린 문서의 스냅샷을 갱신한다(대화상자를 닫을 때까지 기다리지 않음).
+      invalidateDictionaryEntryQueries(
+        queryClient,
+        teamId!,
+        setId,
+        dictionaryEntryKindOfBulkMode(mode),
+      );
       if ((validationResult?.errorCount ?? 0) > 0) {
         setShowErrorOnly(true);
         setSaveCompletedWithErrors(true);
@@ -243,10 +253,6 @@ export default function BulkUploadDialog({
   /** 다이얼로그 닫기 + 상태 초기화 */
   const handleClose = () => {
     onOpenChange(false);
-    if (saveResult) {
-      const kind = mode === 'domain' ? 'domains' : mode === 'term' ? 'terms' : 'words';
-      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, kind);
-    }
     setTimeout(() => {
       setStep(1);
       setFile(null);

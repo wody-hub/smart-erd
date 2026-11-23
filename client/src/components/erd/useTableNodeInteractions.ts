@@ -128,7 +128,7 @@ export function useTableNodeInteractions({
     if (!viewColumn || !getColumnFieldLock(viewColumn, dictionaryReady).canUnlink) {
       return 'rejected' as const;
     }
-    return applyColumnUpdates(colId, buildColumnUnlinkUpdates(viewColumn));
+    return applyColumnUpdates(colId, buildColumnUnlinkUpdates(viewColumn, findDomainById));
   };
 
   /** 테이블 용어 연결 해제 (보이는 값 고정 + 해제 표식, 사용자 쓰기 1회) */

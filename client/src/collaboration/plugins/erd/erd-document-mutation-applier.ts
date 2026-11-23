@@ -409,6 +409,7 @@ export class ErdDocumentMutationApplier {
       return false;
     }
 
+    const isTermUnlink = mutation.payload?.tableTermUnlinked === true;
     let resolved = false;
     doc.transact(() => {
       resolved = true;
@@ -421,7 +422,10 @@ export class ErdDocumentMutationApplier {
             }
             continue;
           }
-          const uniqueLabel = resolveUniqueTableLabel(getTablesMap(doc), tableId, nextLabel);
+          // 사전 연결 해제는 보이던 이름을 그대로 고정한다(충돌 접미사를 붙이지 않음).
+          const uniqueLabel = isTermUnlink
+            ? nextLabel
+            : resolveUniqueTableLabel(getTablesMap(doc), tableId, nextLabel);
           if (!Object.is(tableYMap.get('label'), uniqueLabel)) {
             tableYMap.set('label', uniqueLabel);
           }

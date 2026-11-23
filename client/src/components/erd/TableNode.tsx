@@ -263,6 +263,7 @@ function TableNode({ id, data, selected = false }: NodeProps<TableNodeType>) {
         duplicateLogicalNameColumnCount={duplicateLogicalNameColumnCount}
         lockInfo={lockInfo}
         linkLocked={tableLock.label}
+        retired={view.tableRetired}
         onUnlink={handleUnlinkTable}
         onLogicalNameChange={handleTableLogicalNameChange}
         onSelectTerm={handleTableSelectTerm}

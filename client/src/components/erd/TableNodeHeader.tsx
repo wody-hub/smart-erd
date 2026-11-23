@@ -10,6 +10,7 @@ import type { TermSelectResult } from './ColumnAutocomplete';
 import { cn } from '@/lib/utils';
 import { useErdCardVariant } from '@/hooks/useErdCardVariant';
 import ColumnAutocomplete from './ColumnAutocomplete';
+import RetiredTermBadge from './RetiredTermBadge';
 import TableColorPicker from './TableColorPicker';
 
 /** TableNodeHeader 컴포넌트 props */
@@ -32,6 +33,8 @@ export interface TableNodeHeaderProps {
   lockInfo: { name: string } | undefined;
   /** 사전 용어 연결로 물리명·논리명이 잠겼는지 (연결 해제로만 편집) */
   linkLocked?: boolean;
+  /** 폐기(삭제)된 사전 용어의 동결값을 쓰는지 */
+  retired?: boolean;
   /** 테이블 용어 연결 해제 핸들러 (미리보기 등 편집 불가 화면은 생략) */
   onUnlink?: () => 'applied' | 'rejected' | void;
   /** 테이블 논리명 변경 핸들러 */
@@ -70,6 +73,7 @@ export default function TableNodeHeader({
   duplicateLogicalNameColumnCount,
   lockInfo,
   linkLocked = false,
+  retired = false,
   onUnlink,
   onLogicalNameChange,
   onSelectTerm,
@@ -215,6 +219,11 @@ export default function TableNodeHeader({
                   }
                 >
                   {logicalTableName}
+                  {retired && (
+                    <span className="ml-1 align-middle">
+                      <RetiredTermBadge />
+                    </span>
+                  )}
                   {linkLocked && isEditing && onUnlink && (
                     <button
                       className="nodrag ml-1 inline-flex h-4 w-4 items-center justify-center rounded-sm align-middle hover:bg-foreground/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"

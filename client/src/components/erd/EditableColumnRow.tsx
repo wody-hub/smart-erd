@@ -15,6 +15,7 @@ import { buildColumnHandleId, buildLegacyColumnHandleId } from '@/lib/handle-id'
 import { getColumnFieldLock } from '@/lib/dictionary-link-lock';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import ColumnAutocomplete from './ColumnAutocomplete';
+import RetiredTermBadge from './RetiredTermBadge';
 import DomainSelectPopover from './DomainSelectPopover';
 import { getColumnHandlePlacements } from './columnHandleLayout';
 import { getColumnHandleRenderState } from './tableNodeHandleSignature';
@@ -244,6 +245,8 @@ export default function EditableColumnRow({
             </span>
           )}
         </div>
+
+        {col.retired && <RetiredTermBadge />}
 
         {canEdit && lock.canUnlink && (
           <button

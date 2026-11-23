@@ -27,3 +27,16 @@ export async function invalidateDictionaryEntryQueries(
     queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.snapshot(teamId, setId) }),
   ]);
 }
+
+/**
+ * 대량 업로드 모드를 사전 항목 종류로 바꾼다.
+ *
+ * @param mode 대량 업로드 모드
+ * @returns 사전 항목 종류
+ */
+export function dictionaryEntryKindOfBulkMode(
+  mode: 'domain' | 'term' | 'word',
+): DictionaryEntryKind {
+  if (mode === 'domain') return 'domains';
+  return mode === 'term' ? 'terms' : 'words';
+}

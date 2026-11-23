@@ -134,7 +134,7 @@ test('C2: 연결 해제는 보이는 값을 사용자 값으로 고정하고 ter
     logicalName: '등록 일시',
     termId: 20,
   });
-  const updates = buildColumnUnlinkUpdates(linked);
+  const updates = buildColumnUnlinkUpdates(linked, SOURCE.findDomainById);
   assert.deepEqual(updates, {
     termId: undefined,
     termUnlinked: true,
@@ -174,7 +174,10 @@ test('C2: 잠긴 필드를 바꾸는 갱신은 거절 대상, 연결 조작(term
     isLockedColumnUpdate(linked, { logicalName: '회원 번호', name: 'mbr_no', termId: 21 }),
     false,
   );
-  assert.equal(isLockedColumnUpdate(linked, buildColumnUnlinkUpdates(linked)), false);
+  assert.equal(
+    isLockedColumnUpdate(linked, buildColumnUnlinkUpdates(linked, SOURCE.findDomainById)),
+    false,
+  );
   assert.equal(isLockedColumnUpdate(linked, { pk: true, nullable: false }), false);
   const domainOnly = view({ id: 'c', name: 'amt', type: 'INT', domainId: 11 });
   assert.equal(isLockedColumnUpdate(domainOnly, { type: 'BIGINT' }), true);
