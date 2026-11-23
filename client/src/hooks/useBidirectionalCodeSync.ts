@@ -123,6 +123,11 @@ export function useBidirectionalCodeSync({
   const lockBlockedSinceRef = useRef<number | null>(null);
   const autoApplyBlockedRef = useRef(false);
   const lastAppliedSchemaHashRef = useRef<string | null>(null);
+  /**
+   * 마지막으로 ERD에 반영한 코드 텍스트. 사전 변경은 같은 텍스트를 다시 파싱해 스키마 해시만 바꾸므로,
+   * 텍스트가 그대로면 자동 반영을 다시 실행하지 않는다(사전 변경만으로는 문서에 쓰지 않는다, I1).
+   */
+  const lastAppliedCodeTextRef = useRef<string | null>(null);
   const lastObservedErdRevisionRef = useRef<string | null>(null);
   const pendingErdSyncRevisionRef = useRef<string | null>(null);
   const suppressNextErdSyncRef = useRef(false);
@@ -365,6 +370,9 @@ export function useBidirectionalCodeSync({
         if (parsedSchemaHash && lastAppliedSchemaHashRef.current === parsedSchemaHash) {
           return;
         }
+        if (!isClearRequest && lastAppliedCodeTextRef.current === codeText) {
+          return;
+        }
 
         if (inFlightApplyRef.current) {
           return;
@@ -382,6 +390,7 @@ export function useBidirectionalCodeSync({
             return;
           }
           lastAppliedSchemaHashRef.current = parsedSchemaHash;
+          lastAppliedCodeTextRef.current = codeText;
           userEditingSessionRef.current = false;
           setStatus(resolveCodeAutoApplyStatus(true));
         } finally {
