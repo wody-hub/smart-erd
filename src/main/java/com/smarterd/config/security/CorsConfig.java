@@ -99,7 +99,7 @@ public class CorsConfig {
         private List<String> allowedHeaders = List.of("*");
 
         /** 브라우저 JS에 노출할 응답 헤더 목록 */
-        private List<String> exposedHeaders = List.of("Content-Disposition");
+        private List<String> exposedHeaders = List.of("Content-Disposition", "ETag");
 
         /** 자격 증명(쿠키, Authorization 헤더) 허용 여부 */
         private boolean allowCredentials = true;
