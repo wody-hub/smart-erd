@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { ErdDictionaryContext } from '@/components/erd/ErdDictionaryContext';
-import { buildErdDictionaryView } from '@/components/erd/erdDictionaryData';
+import { buildErdDictionaryView } from '@/lib/erd-dictionary-view';
 import type { RetiredTerm } from '@/types/dictionary';
 import { useErdLocalDictionary, type ErdLocalDictionaryStore } from './useErdLocalDictionary';
 
