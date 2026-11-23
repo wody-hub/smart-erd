@@ -95,9 +95,10 @@ const WORDS: Word[] = [
   createdAt: '',
   updatedAt: '',
 }));
+const TEXT_DOMAIN: Domain = { ...DOMAIN, id: 13, logicalName: '문자형', physicalType: 'TEXT' };
 const SOURCE = createDictionaryProjectionSource({
   terms: TERMS,
-  domains: [DOMAIN],
+  domains: [DOMAIN, TEXT_DOMAIN],
   words: WORDS,
   retiredTerms: [RETIRED],
 });
@@ -387,4 +388,71 @@ test('리뷰 4 항목 5b: FK 이름 충돌 회피는 대소문자를 무시한�
     ['PARENT_ID', 'parent_id_1'],
   );
   assert.deepEqual(collisions, []);
+});
+
+/**
+ * DDL을 증분 적용한 뒤 저장·화면 컬럼과 사라질 참조를 돌려준다.
+ *
+ * @param nodes 현재 문서
+ * @param ddl   DDL 원문
+ * @returns 저장 컬럼, 화면 [이름, 타입], 사라질 상태
+ */
+async function applyStored(nodes: TableNode[], ddl: string) {
+  const plan = planParsedSchemaWrite(await parseDdl(ddl, 'postgresql'), nodes, project);
+  assert.equal(plan.violation, undefined);
+  assert.ok(plan.approved);
+  const doc = new Y.Doc();
+  migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
+  applyDiffToYDoc(doc, buildApprovedDiffPlan(plan.approved, nodes, []));
+  const stored = (JSON.parse(yDocToJson(doc)) as { nodes: TableNode[] }).nodes;
+  doc.destroy();
+  return {
+    stored: stored[0].data.columns[0],
+    shown: projectNodesForOutput(stored, project)[0].data.columns.map((c) => [c.name, c.type]),
+    lostState: plan.lostState,
+  };
+}
+
+/**
+ * 컬럼 하나짜리 테이블 문서.
+ *
+ * @param column 저장 컬럼
+ * @returns 문서
+ */
+function oneColumn(column: TableNode['data']['columns'][number]): TableNode[] {
+  return [
+    { id: 't', type: 'table', position: { x: 0, y: 0 }, data: { label: 't', columns: [column] } },
+  ];
+}
+
+test('리뷰 5 항목 2: 사전에 없는 저장 termId는 참조 없음(계약) — 규칙 T로 승인하고 죽은 termId를 정리한다 (표식과 공존 없음)', async () => {
+  const { stored, shown, lostState } = await applyStored(
+    oneColumn({ id: 'c', name: 'old', type: 'INT', logicalName: '번호', termId: 99 }),
+    'CREATE TABLE t (id TEXT);',
+  );
+  assert.deepEqual(shown, [['id', 'TEXT']]);
+  assert.equal(lostState.references, 1, '정리한 죽은 참조는 적용 확인에 집계한다');
+  assert.equal(stored.termId, undefined, '죽은 termId 정리');
+  assert.equal(stored.termUnlinked, true);
+});
+
+test('리뷰 5 항목 3: 주석만 다른 BIGINT 용어로 바꾸면, 화면 타입을 바꾸는 남은 도메인(TEXT)은 정리해 id BIGINT가 보인다', async () => {
+  const { stored, shown } = await applyStored(
+    oneColumn({ id: 'c', name: 'id', type: 'TEXT', logicalName: '번호', domainId: 13 }),
+    "CREATE TABLE t (id BIGINT);\nCOMMENT ON COLUMN t.id IS '부모 번호';",
+  );
+  assert.deepEqual(shown, [['id', 'BIGINT']]);
+  assert.equal(stored.termUnlinked, true);
+  assert.equal(stored.domainId, undefined);
+});
+
+test('리뷰 5 항목 4: 해제 표식만으로 화면값이 보존되면 도메인은 남긴다 (불필요한 참조 소실 없음)', async () => {
+  const { stored, shown, lostState } = await applyStored(
+    oneColumn({ id: 'c', name: 'user_no', type: 'TEXT', domainId: 13 }),
+    "CREATE TABLE t (user_no TEXT);\nCOMMENT ON COLUMN t.user_no IS '번호';",
+  );
+  assert.deepEqual(shown, [['user_no', 'TEXT']]);
+  assert.equal(stored.termUnlinked, true);
+  assert.equal(stored.domainId, 13);
+  assert.deepEqual(lostState, { references: 0, unlinkMarkers: 0 });
 });

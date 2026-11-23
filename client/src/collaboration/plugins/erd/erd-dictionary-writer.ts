@@ -930,50 +930,56 @@ export function planParsedSchemaWrite(
     column: ParsedColumn,
     written: { name?: string; type?: string; domainId?: number } = {},
   ): ParsedColumn => {
-    // 적용 뒤 화면값으로 판정한다(저장 termId·해제 표식까지 넣어 투영). 사전에서 사라진 termId는 투영에서
-    // 참조 없음이므로 여기서 같은 규칙을 따른다. 유효한 명시 연결만 R2(호출부)에 맡긴다.
-    const view = projectTable({
-      label: '',
-      columns: [
-        {
-          id: column.name,
-          name: column.name,
-          type: column.type,
-          logicalName: columnLabel(column),
-          termId: column.termId,
-          termUnlinked: column.termUnlinked,
-          domainId: column.domainId,
-        },
-      ],
-    }).columns[0];
+    /** 저장값 그대로 투영한 화면 컬럼 (저장 termId·해제 표식·도메인 포함) */
+    const shownOf = (candidate: ParsedColumn) =>
+      projectTable({
+        label: '',
+        columns: [
+          {
+            id: candidate.name,
+            name: candidate.name,
+            type: candidate.type,
+            logicalName: columnLabel(candidate),
+            termId: candidate.termId,
+            termUnlinked: candidate.termUnlinked,
+            domainId: candidate.domainId,
+          },
+        ],
+      }).columns[0];
+    const view = shownOf(column);
+    // 유효한 명시 연결만 R2(호출부)에 맡긴다. 사전에 없는 저장 termId는 투영에서 참조 없음이다(기존 계약).
     if (view.link === 'explicit' || view.link === 'retired' || view.link === 'unverified') {
       return column;
     }
     const name = written.name ?? view.name;
     const type = written.type ?? view.type;
-    const sameDomain = written.domainId === undefined || written.domainId === view.domainId;
-    if (
-      view.name === name &&
-      typeKey(view.type, dialect) === typeKey(type, dialect) &&
-      sameDomain
-    ) {
-      return column;
-    }
-    const domainId =
-      written.domainId !== undefined
-        ? written.domainId
-        : written.type !== undefined && typeKey(view.type, dialect) !== typeKey(type, dialect)
-          ? undefined
-          : column.domainId;
-    // 추론 연결이면 해제 표식으로 추론을 멈추고, 연결 없음(주석 변경으로 추론이 풀린 경우 등)이면 저장값이
-    // 그대로 보이므로 텍스트 값을 저장값으로 쓴다. 어느 쪽이든 적용 뒤 화면값 = 텍스트 값.
-    return {
+    /** 적용 뒤 화면값이 텍스트와 같은가 */
+    const matchesWritten = (candidate: ParsedColumn) => {
+      const shown = shownOf(candidate);
+      return (
+        shown.name === name &&
+        typeKey(shown.type, dialect) === typeKey(type, dialect) &&
+        (written.domainId === undefined || shown.domainId === written.domainId)
+      );
+    };
+    if (matchesWritten(column)) return column;
+    // 필요한 만큼만 정리한다: 텍스트 값 + (추론이면) 해제 표식 → 그래도 남은 도메인이 화면 타입을 바꾸면 도메인 정리.
+    // 해제 표식을 쓰는 컬럼의 죽은 termId(사전에 없음 = 참조 없음)는 지워 termId·표식이 함께 남지 않게 한다.
+    let candidate: ParsedColumn = {
       ...column,
       name,
       type,
-      domainId,
-      ...(view.link === 'inferred' ? { termUnlinked: true } : {}),
+      ...(written.domainId !== undefined ? { domainId: written.domainId } : {}),
+      ...(view.link === 'inferred' ? { termUnlinked: true, termId: undefined } : {}),
     };
+    if (
+      !matchesWritten(candidate) &&
+      written.domainId === undefined &&
+      candidate.domainId != null
+    ) {
+      candidate = { ...candidate, domainId: undefined };
+    }
+    return candidate;
   };
 
   /**
@@ -1060,7 +1066,10 @@ export function planParsedSchemaWrite(
           }
           next = keepWrittenValueVisible(next, writtenValues(column));
         }
-        lostState.references -= Number(match.stored.termId != null);
+        // 규칙 T가 죽은 termId를 정리했으면 승계하지 않은 참조로 센다(적용 확인에 보인다).
+        lostState.references -= Number(
+          match.stored.termId != null && next.termId === match.stored.termId,
+        );
         if (next.domainId === match.stored.domainId) {
           lostState.references -= Number(match.stored.domainId != null);
         }
@@ -1146,8 +1155,14 @@ export function planParsedSchemaWrite(
         next = {
           ...next,
           name: table.name,
-          ...(view.tableLink === 'inferred' ? { tableTermUnlinked: true } : {}),
+          // 해제 표식을 쓰면 죽은 tableTermId(사전에 없음 = 참조 없음)는 지워 함께 남지 않게 한다.
+          ...(view.tableLink === 'inferred'
+            ? { tableTermUnlinked: true, tableTermId: undefined }
+            : {}),
         };
+        if (current?.data.tableTermId != null && next.tableTermId == null) {
+          lostState.references += 1;
+        }
       }
     }
 
