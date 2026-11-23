@@ -39,14 +39,14 @@ import { projectNodesForOutput } from '@/lib/dictionary-projection';
 import { planParsedSchemaWrite } from '@/collaboration/plugins/erd/erd-dictionary-writer';
 import { useDictionaryProjection } from '@/components/erd/useDictionaryProjection';
 import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
-import { buildSharedDraftWriteKey } from '@/lib/shared-draft-write-key';
+import { buildSharedDraftInputKey, decideSharedDraftWrite } from '@/lib/shared-draft-write-key';
+import { generateDslFromSharedSchemaDraftSnapshot } from '@/lib/shared-draft-dsl-restore';
 import {
   buildParsedSchemaHash,
   buildPersistedDiagramSchemaHash,
 } from '@/lib/code-sync-schema-hash';
 import {
   buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft,
-  buildParseResultFromSharedSchemaDraft,
   clearSharedSchemaDraft,
   getSharedSchemaDraftMap,
   hasSharedSchemaDraftContent,
@@ -149,22 +149,6 @@ interface DslCodeEditorPanelProps {
   codeModeDraftPersistedAt?: number | null;
   /** code 모드 published 다이어그램 최종 저장 요청 */
   onPersistPublishedDiagram?: () => Promise<boolean>;
-}
-
-/**
- * preview 노드를 DSL generator 입력용 table 노드로 정규화한다.
- *
- * preview graph는 React Flow 상에서 `previewTable` 타입을 쓰지만,
- * DSL 생성기는 persisted ERD와 같은 `table` 타입 노드를 기대한다.
- *
- * @param nodes preview 노드 목록
- * @returns DSL generator 에 전달 가능한 table 노드 목록
- */
-function normalizePreviewNodesForDslGeneration(nodes: DslPreviewGraph['nodes']): TableNode[] {
-  return nodes.map((node) => ({
-    ...node,
-    type: 'table',
-  }));
 }
 
 /**
@@ -831,6 +815,22 @@ export default function DslCodeEditorPanel({
   ]);
 
   /**
+   * 현재 편집기 입력의 사용자 입력 키를 만든다 (공유 초안 쓰기 예약 판정용, C2).
+   *
+   * @param text 현재 원문
+   * @returns 입력 키
+   */
+  const buildDraftInputKey = useCallback(
+    (text: string) =>
+      buildSharedDraftInputKey(text, {
+        baselineRevision: draftBaselineRevisionRef.current,
+        positions: previewPositionOverrides,
+        confirmedBlank: confirmedBlankDraftRef.current,
+      }),
+    [previewPositionOverrides],
+  );
+
+  /**
    * 현재 shared schema draft를 즉시 Y.Doc에 반영한다.
    *
    * 문서가 실제로 바뀐 경우에만 서버 스냅샷 저장을 예약한다. 변경이 없는데도 예약하면
@@ -854,18 +854,21 @@ export default function DslCodeEditorPanel({
         sharedSchemaDraftSyncTimerRef.current = null;
       }
 
+      // I1·C2: 쓰기는 사용자 입력(원문·위치·공백 플래그 변경)이 있을 때만 예약된다. 사전 변경으로
+      // 재파싱만 일어나거나, 오류로 막혔던 같은 원문이 사전 등록으로 풀린 것만으로는 쓰지 않는다.
+      const currentText = readCurrentDslText();
+      const isConfirmedBlank = currentText.trim().length === 0 && confirmedBlankDraftRef.current;
       const nextSnapshot = buildCurrentSharedSchemaDraftSnapshot();
-      if (!nextSnapshot) {
+      const gate = decideSharedDraftWrite({
+        inputKey: buildDraftInputKey(currentText),
+        lastConsumedInputKey: lastSharedDraftWriteKeyRef.current,
+        parsePending: !isConfirmedBlank && parsedText !== currentText,
+        snapshotReady: nextSnapshot != null,
+      });
+      lastSharedDraftWriteKeyRef.current = gate.consumedInputKey;
+      if (gate.decision !== 'write' || !nextSnapshot) {
         return false;
       }
-
-      // I1 최소 장치: 쓰려는 원문과 dev가 함께 쓰는 필드(기준·위치·공백 플래그)가 마지막으로 쓴 값과
-      // 문자열 전체가 같으면 쓰지 않는다. 사전 변경으로 재파싱만 일어나면(파생 테이블만 달라짐) 쓰기 0.
-      const writeKey = buildSharedDraftWriteKey(readCurrentDslText(), nextSnapshot);
-      if (writeKey === lastSharedDraftWriteKeyRef.current) {
-        return false;
-      }
-      lastSharedDraftWriteKeyRef.current = writeKey;
 
       const changed = writeSharedSchemaDraftSnapshot(
         ydoc,
@@ -879,9 +882,11 @@ export default function DslCodeEditorPanel({
     },
     [
       buildCurrentSharedSchemaDraftSnapshot,
+      buildDraftInputKey,
       isCodeEditable,
       draftHydrated,
       onScheduleCodeModeSnapshotPersist,
+      parsedText,
       persistDraft,
       shouldSkipGeneratedFallbackSharedDraftWrite,
       ydoc,
@@ -896,29 +901,12 @@ export default function DslCodeEditorPanel({
    * @returns local editor hydrate에 사용할 DSL 문자열
    */
   function generateDslFromSharedSchemaDraft(snapshot: SharedSchemaDraftSnapshot): string {
-    if (snapshot.isIntentionalBlank && snapshot.isConfirmedBlank) {
-      return '';
-    }
-
-    const graphForGenerate = buildPreviewGraphFromDslParsedSchema(
-      buildParseResultFromSharedSchemaDraft(snapshot),
-      [],
-      [],
-      snapshot.positions,
-    );
-
-    // 초안 테이블은 파싱 당시 값이다. 텍스트를 만들 때는 현재 사전 투영을 거쳐 화면과 같은 값을 보인다(QA N2).
-    return generateDsl(
-      projectNodesForOutput(
-        normalizePreviewNodesForDslGeneration(graphForGenerate.nodes),
-        projectTable,
-      ),
-      graphForGenerate.edges,
-      {
-        findTermById,
-        findDomainById,
-      },
-    );
+    // 논리명은 현재 사전 투영(QA N2), 도메인·타입은 사용자가 명시한 것만 복원한다(C3).
+    return generateDslFromSharedSchemaDraftSnapshot(snapshot, {
+      projectTable,
+      findTermById,
+      findDomainById,
+    });
   }
 
   /**
@@ -1705,6 +1693,12 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
+      // 공유 초안 복원은 사용자 입력이 아니다: 복원한 입력을 소모해 편집 전에는 초안을 다시 쓰지 않는다(C2·C3).
+      lastSharedDraftWriteKeyRef.current = buildSharedDraftInputKey(legacySharedDraft.text, {
+        baselineRevision: draftBaselineRevisionRef.current,
+        positions: migratedLegacySharedDraft?.positions ?? {},
+        confirmedBlank: confirmedBlankDraftRef.current,
+      });
       syncCodeChange(legacySharedDraft.text);
     } else if (hasSharedDraftBootstrapState) {
       draftBaselineRevisionRef.current =
@@ -1725,6 +1719,15 @@ export default function DslCodeEditorPanel({
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
       onPreviewPositionOverridesChange?.(sharedSchemaDraftBootstrap?.positions ?? {});
+      // 공유 초안 복원은 사용자 입력이 아니다: 복원한 입력을 소모해 편집 전에는 초안을 다시 쓰지 않는다(C2·C3).
+      lastSharedDraftWriteKeyRef.current = buildSharedDraftInputKey(
+        sharedSchemaDraftBootstrapText,
+        {
+          baselineRevision: draftBaselineRevisionRef.current,
+          positions: sharedSchemaDraftBootstrap?.positions ?? {},
+          confirmedBlank: confirmedBlankDraftRef.current,
+        },
+      );
       syncCodeChange(sharedSchemaDraftBootstrapText);
     } else if (storedDraft != null) {
       draftBaselineRevisionRef.current = storedDraft.baselineRevision ?? currentBaselineRevision;

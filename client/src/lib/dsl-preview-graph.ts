@@ -106,7 +106,7 @@ function calculatePreviewNodeHeight(columnCount: number): number {
  * @param tableName 테이블 물리명
  * @returns stable preview 노드 ID
  */
-function buildPreviewTableNodeId(tableName: string): string {
+export function buildPreviewTableNodeId(tableName: string): string {
   return `preview-table:${encodeURIComponent(tableName)}`;
 }
 
@@ -410,7 +410,11 @@ function resolvePreviewLayoutSourceByNames(
  * @param ordinal 같은 물리명 내 출현 순번 (0부터)
  * @returns stable preview 컬럼 ID
  */
-function buildPreviewColumnId(tableName: string, columnName: string, ordinal: number): string {
+export function buildPreviewColumnId(
+  tableName: string,
+  columnName: string,
+  ordinal: number,
+): string {
   const base = `preview-col:${encodeURIComponent(tableName)}:${encodeURIComponent(columnName)}`;
   return ordinal === 0 ? base : `${base}:${ordinal}`;
 }
