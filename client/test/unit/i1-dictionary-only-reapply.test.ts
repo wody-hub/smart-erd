@@ -741,7 +741,7 @@ test('리뷰 12 (4): 공유 원문 복원 뒤 새로 쓴 `번호 ::TEXT`는 규�
   assert.deepEqual([added.type, added.termUnlinked], ['TEXT', true]);
   // 패널: 복원 경로마다 문서 생성문을 기준선으로 기록한다
   const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
-  const restores = panel.match(/markRestoredDraftBaseline\(\);\n\s*syncCodeChange\(/g) ?? [];
+  const restores = panel.match(/markRestoredDraftBaseline\([^)]*\);\n\s*syncCodeChange\(/g) ?? [];
   assert.ok(restores.length >= 4, `복원 경로 ${restores.length}곳`);
 });
 
@@ -1554,4 +1554,266 @@ test('QA r20 (b): 다른 사용자가 문서에 테이블을 더해도 오버레
   assert.ok(member);
   const added = member[1].find(([logical]) => logical === '번호');
   assert.equal(added?.[2], 'TEXT');
+});
+
+/** 큰 초안(테이블 n개 × 컬럼 m개) */
+function largeDraft(tableCount: number, columnCount: number, changedType = 'BIGINT') {
+  return Array.from({ length: tableCount }, (_, t) => ({
+    name: `table_${t}`,
+    logicalTableName: `테이블${t}`,
+    columns: Array.from({ length: columnCount }, (__, c) => ({
+      name: `column_${c}`,
+      type: t === 0 && c === 0 ? changedType : 'BIGINT',
+      pk: c === 0,
+      nullable: c !== 0,
+      autoIncrement: false,
+      logicalName: `컬럼${c}`,
+    })),
+  }));
+}
+
+test('리뷰 17 (1) [R]: 기준선이 그대로면 한 줄 편집 초안 쓰기의 Yjs 업데이트 크기는 기준선 없는(dev) 쓰기와 같은 수준이다', () => {
+  const draftOf = (type: string) => ({
+    mode: 'dsl' as const,
+    baselineRevision: 'r1',
+    schemaHash: type,
+    tables: largeDraft(200, 20, type),
+    relations: [],
+    positions: {},
+    isIntentionalBlank: false,
+    isConfirmedBlank: false,
+  });
+  const baseline = { tables: largeDraft(200, 20), ids: [] };
+  /** 두 번째(한 줄 편집) 쓰기의 업데이트 바이트 @param withBaseline 기준선 동봉 @returns 바이트 */
+  const secondWriteBytes = (withBaseline: boolean) => {
+    const doc = new Y.Doc();
+    writeSharedSchemaDraftSnapshot(
+      doc,
+      { ...draftOf('BIGINT'), ...(withBaseline ? { baseline } : {}) },
+      'test',
+    );
+    let bytes = 0;
+    doc.on('update', (update: Uint8Array) => {
+      bytes += update.byteLength;
+    });
+    writeSharedSchemaDraftSnapshot(
+      doc,
+      { ...draftOf('TEXT'), ...(withBaseline ? { baseline } : {}) },
+      'test',
+    );
+    doc.destroy();
+    return bytes;
+  };
+  const dev = secondWriteBytes(false);
+  const head = secondWriteBytes(true);
+  assert.ok(head <= dev + 256, `기준선이 같으면 다시 쓰지 않는다: dev ${dev}B, HEAD ${head}B`);
+});
+
+test('리뷰 17 (2): 구형(dev) 작성기가 초안을 다시 쓰면 남은 기준선은 쓰지 않는다 (초안 해시 불일치 → 현재 문서 기준선 폴백)', () => {
+  const doc = new Y.Doc();
+  const tables = largeDraft(1, 2);
+  writeSharedSchemaDraftSnapshot(
+    doc,
+    {
+      mode: 'dsl',
+      baselineRevision: 'r1',
+      schemaHash: 'h1',
+      tables,
+      relations: [],
+      positions: {},
+      isIntentionalBlank: false,
+      isConfirmedBlank: false,
+      baseline: { tables, ids: [] },
+    },
+    'test',
+  );
+  assert.ok(readSharedSchemaDraftSnapshot(doc).baseline, '같은 초안이면 기준선을 쓴다');
+  // 구형 작성기: 기준선 키를 모르고 초안 키만 다시 쓴다
+  const map = getSharedSchemaDraftMap(doc);
+  doc.transact(() => {
+    map.set('tables', JSON.stringify(largeDraft(1, 3)));
+    map.set('schemaHash', 'h2');
+    map.set('updatedAt', Date.now());
+  });
+  assert.equal(
+    readSharedSchemaDraftSnapshot(doc).baseline,
+    undefined,
+    '다른 초안의 기준선은 버린다',
+  );
+  doc.destroy();
+});
+
+test('리뷰 17 (3): 복원 패널도 유효한 작성자 기준선을 쓴다 — 작성자 승인 = 오버레이 = 복원 후 승인', () => {
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  // 공유 초안 복원 경로는 복원 원문을 넘겨(같은 내용이면 실린 기준선 사용), 로컬 초안 복원은 문서 생성문을 쓴다
+  for (const text of ['legacySharedDraft.text', 'sharedSchemaDraftBootstrapText', 'nextText']) {
+    assert.ok(panel.includes(`markRestoredDraftBaseline(${text});\n`), `공유 복원 경로 ${text}`);
+  }
+  assert.match(panel, /markRestoredDraftBaseline\(null\);\n\s*syncCodeChange\(storedDraft\.text\)/);
+  assert.match(panel, /adoptBaseline\(importBaselineIdentity\(shared\.baseline\)\)/);
+  // 같은 입력이면 같은 결과: 복원은 실린 기준선을 그대로 되살린다
+  const dict = dictionaryOf(V1);
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: '회원',
+        logicalTableName: '회원',
+        columns: [{ id: 'n', name: 'no', type: 'TEXT', logicalName: '번호' }],
+      },
+    },
+  ];
+  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
+  const author = writer.annotateBaseline(parseDsl(generated, dict.dsl).result, nodes, PROJECT);
+  const draft = parseDsl(generated.replace(/\n}\s*$/, '\n  수량\n}\n'), dict.dsl).result;
+  const exported = writer.exportBaselineIdentity(author);
+  assert.ok(exported);
+  // 이후 문서의 번호에 정수 도메인 지정
+  const later: TableNode[] = [
+    {
+      ...nodes[0],
+      data: { ...nodes[0].data, columns: [{ ...nodes[0].data.columns[0], domainId: 12 }] },
+    },
+  ];
+  const byAuthor = writer.planParsedSchemaWrite(draft, later, PROJECT, author).result;
+  const byRestore = writer.planParsedSchemaWrite(
+    draft,
+    later,
+    PROJECT,
+    writer.importBaselineIdentity(exported),
+  ).result;
+  assert.deepEqual(byRestore, byAuthor);
+});
+
+test('리뷰 17 (4) [C]: 문서 ID 재표시는 살아 있는 ID를 먼저 예약하고, 남은 같은 키 후보가 유일할 때만 한다', () => {
+  const dict = dictionaryOf(V1);
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: '회원',
+        logicalTableName: '회원',
+        columns: [
+          { id: 'c21', name: 'no', type: 'BIGINT', logicalName: '번호', termId: 21 },
+          { id: 'c22', name: 'qty', type: 'BIGINT', logicalName: '수량', termId: 22 },
+        ],
+      },
+    },
+  ];
+  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
+  const baseline = writer.annotateBaseline(parseDsl(generated, dict.dsl).result, nodes, PROJECT);
+  // 원격: 번호(c21) 삭제, 사전에서 용어 22의 이름을 번호로 재사용
+  const reused = dictionaryOf({
+    ...V1,
+    terms: V1.terms
+      .filter((item) => item.id !== 21)
+      .map((item) =>
+        item.id === 22 ? { ...item, logicalName: '번호', physicalName: 'no' } : item,
+      ),
+  });
+  const later: TableNode[] = [
+    { ...nodes[0], data: { ...nodes[0].data, columns: [nodes[0].data.columns[1]] } },
+  ];
+  assert.equal(reused.project(later[0].data).columns[0].logicalName, '번호');
+  // 사용자는 옛 번호 줄만 지웠다(수량 줄은 그대로)
+  const text = generated
+    .split('\n')
+    .filter((line) => !/^\s*번호(\s|$)/.test(line))
+    .join('\n');
+  const plan = writer.planParsedSchemaWrite(
+    parseDsl(text, dict.dsl).result,
+    later,
+    reused.project,
+    baseline,
+  );
+  assert.equal(plan.violation, undefined);
+  assert.equal(plan.result.tables[0].columns.length, 1);
+  assert.equal(plan.result.tables[0].columns[0].termId, 22, '살아 있는 c22의 연결 유지');
+});
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`리뷰 17 (5) [R] (${path}): 빈 MySQL 테이블(생성문 파싱 실패·줄 0개)에 첫 컬럼을 쓰면 규칙 T — custom_no TEXT`, async () => {
+    const nodes: TableNode[] = [
+      {
+        id: 'e',
+        type: 'table',
+        position: { x: 0, y: 0 },
+        data: { label: 'emp', logicalTableName: '빈표', columns: [] },
+      },
+    ];
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
+    const text = generateDdl(projectNodesForOutput(nodes, PROJECT), [], 'mysql');
+    const parsed = await parseDdl(text, 'mysql');
+    assert.equal(parsed.tables.length, 0, '빈 테이블 생성문은 파싱되지 않는다');
+    const edited =
+      "CREATE TABLE `emp` (\n  `custom_no` TEXT COMMENT '번호'\n) ENGINE=InnoDB COMMENT='빈표';";
+    const user = await parseDdl(edited, 'mysql');
+    assert.deepEqual(user.errors, []);
+    const apply = applyHarness(doc, path);
+    await apply.manual(user, PROJECT, { text, parsed, project: PROJECT });
+    assert.deepEqual(apply.toasts, []);
+    const [column] = projectNodesForOutput(storedNodes(doc), PROJECT)[0].data.columns;
+    assert.deepEqual([column.name, column.type], ['custom_no', 'TEXT']);
+    doc.destroy();
+  });
+}
+
+test('리뷰 17 (5): 줄 0개 기준선에서도 명시 연결 테이블의 논리명 변경은 R2로 거절한다', async () => {
+  const nodes: TableNode[] = [
+    {
+      id: 'm',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: { label: 'mbr', logicalTableName: '회원', tableTermId: 30, columns: [] },
+    },
+  ];
+  const text = generateDdl(projectNodesForOutput(nodes, PROJECT), [], 'mysql');
+  const parsed = await parseDdl(text, 'mysql');
+  assert.equal(parsed.tables.length, 0);
+  const edited = await parseDdl(
+    "CREATE TABLE `mbr` (\n  `a` INT\n) ENGINE=InnoDB COMMENT='다른표';",
+    'mysql',
+  );
+  const plan = writer.planParsedSchemaWrite(
+    edited,
+    nodes,
+    PROJECT,
+    writer.annotateBaseline(parsed, nodes, PROJECT),
+  );
+  assert.equal(plan.violation?.reason, 'logical-name-override');
+});
+
+test('QA r21 1(a): 사전 개명 뒤 오버레이는 새로 쓴 `번호 ::TEXT`의 물리명도 현재 사전 이름으로 보인다 (초안 작성 시점 이름을 굳히지 않음)', () => {
+  const dict = dictionaryOf(V1);
+  const nodes: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: '회원',
+        logicalTableName: '회원',
+        columns: [{ id: 'q', name: 'qty', type: 'BIGINT', logicalName: '수량' }],
+      },
+    },
+  ];
+  const generated = generateDsl(projectNodesForOutput(nodes, PROJECT), [], V1_LOOKUPS);
+  const authorBaseline = writer.exportBaselineIdentity(
+    writer.annotateBaseline(parseDsl(generated, dict.dsl).result, nodes, PROJECT),
+  );
+  assert.ok(authorBaseline);
+  // 작성자가 v6(no) 사전으로 파싱한 초안이 공유돼 있다 — 사전 개명만으로는 초안을 다시 쓰지 않는다(I1·C2)
+  const draft = parseDsl(generated.replace(/\n}\s*$/, '\n  번호 ::TEXT\n}\n'), dict.dsl).result;
+  const renamed = dictionaryOf({
+    ...V1,
+    terms: V1.terms.map((item) => (item.id === 21 ? { ...item, physicalName: 'no_v7' } : item)),
+  }).project;
+  const [[, columns]] = overlayShown(draft, nodes, renamed, authorBaseline);
+  const added = columns.find(([logical]) => logical === '번호');
+  assert.deepEqual([added?.[1], added?.[2]], ['no_v7', 'TEXT']);
 });

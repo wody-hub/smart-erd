@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import type { ParsedRelation, ParsedTable, DdlParseResult } from './ddl-parser.js';
 import type { DiagramPreviewPositionRecord } from './diagram-code-draft.js';
 import { buildParsedSchemaHash } from './code-sync-schema-hash.js';
+import { djb2 } from './hash.js';
 import { parseDsl, type DslDictionary } from './dsl-parser.js';
 import type { CodeModeSharedDraftSnapshot } from './code-mode-shared-draft.js';
 
@@ -29,6 +30,19 @@ const SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY = 'isIntentionalBlank';
 const SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY = 'isConfirmedBlank';
 /** shared schema draft 작성자 편집 기준선 키 */
 const SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY = 'editBaseline';
+/** 기준선이 짝지어진 초안 내용 해시 키 (매 초안 쓰기마다 갱신 — 구형 작성기가 초안을 다시 쓰면 어긋난다) */
+const SHARED_SCHEMA_DRAFT_EDIT_BASELINE_DRAFT_HASH_KEY = 'editBaselineDraftHash';
+
+/**
+ * 초안 내용(테이블·관계) 해시. 작성자 기준선이 이 초안과 짝인지 확인하는 데 쓴다.
+ *
+ * @param tables    초안 테이블
+ * @param relations 초안 관계
+ * @returns 해시
+ */
+function draftContentHash(tables: readonly ParsedTable[], relations: readonly ParsedRelation[]) {
+  return djb2(JSON.stringify([tables, relations]));
+}
 
 /**
  * 작성자 편집 기준선 (직렬화). 작성자 편집기가 문서와 마지막으로 맞춰졌을 때의 텍스트를 파싱한 줄과, 각 줄이
@@ -183,20 +197,27 @@ export function readSharedSchemaDraftSnapshot(doc: Y.Doc): SharedSchemaDraftSnap
   const mode = draftMap.get(SHARED_SCHEMA_DRAFT_MODE_KEY);
   const baselineRevision = draftMap.get(SHARED_SCHEMA_DRAFT_BASELINE_KEY);
   const schemaHash = draftMap.get(SHARED_SCHEMA_DRAFT_SCHEMA_HASH_KEY);
-  const baseline = parseEditBaselineJson(draftMap.get(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY));
+  const tables = parseArrayJson<ParsedTable>(draftMap.get(SHARED_SCHEMA_DRAFT_TABLES_KEY));
+  const relations = parseArrayJson<ParsedRelation>(draftMap.get(SHARED_SCHEMA_DRAFT_RELATIONS_KEY));
+  // 작성자 기준선은 지금 초안과 짝일 때만 쓴다(구형 작성기가 초안만 다시 썼으면 버린다 — 현재 문서 기준선 폴백).
+  const pairedBaseline =
+    draftMap.get(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_DRAFT_HASH_KEY) ===
+    draftContentHash(tables, relations)
+      ? parseEditBaselineJson(draftMap.get(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY))
+      : null;
 
   return {
     mode: mode === 'dsl' ? 'dsl' : 'dsl',
     baselineRevision: typeof baselineRevision === 'string' ? baselineRevision : null,
     schemaHash: typeof schemaHash === 'string' ? schemaHash : null,
-    tables: parseArrayJson<ParsedTable>(draftMap.get(SHARED_SCHEMA_DRAFT_TABLES_KEY)),
-    relations: parseArrayJson<ParsedRelation>(draftMap.get(SHARED_SCHEMA_DRAFT_RELATIONS_KEY)),
+    tables,
+    relations,
     positions: parsePositionsJson(draftMap.get(SHARED_SCHEMA_DRAFT_POSITIONS_KEY)),
     isIntentionalBlank: draftMap.get(SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY) === true,
     isConfirmedBlank: draftMap.get(SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY) === true,
     updatedAt: typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : null,
     // 작성자 편집 기준선은 실린 경우에만 둔다(이전 형식 초안과 같은 모양 유지).
-    ...(baseline ? { baseline } : {}),
+    ...(pairedBaseline ? { baseline: pairedBaseline } : {}),
   };
 }
 
@@ -307,10 +328,18 @@ export function writeSharedSchemaDraftSnapshot(
     draftMap.set(SHARED_SCHEMA_DRAFT_TABLES_KEY, nextTables);
     draftMap.set(SHARED_SCHEMA_DRAFT_RELATIONS_KEY, nextRelations);
     draftMap.set(SHARED_SCHEMA_DRAFT_POSITIONS_KEY, nextPositions);
+    // 기준선은 내용이 바뀔 때만 쓴다(키 입력마다 큰 기준선을 다시 보내지 않는다). 짝 확인용 초안 해시는 매번 쓴다.
     if (nextBaseline) {
-      draftMap.set(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY, nextBaseline);
+      if (draftMap.get(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY) !== nextBaseline) {
+        draftMap.set(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY, nextBaseline);
+      }
+      draftMap.set(
+        SHARED_SCHEMA_DRAFT_EDIT_BASELINE_DRAFT_HASH_KEY,
+        draftContentHash(snapshot.tables, snapshot.relations),
+      );
     } else {
       draftMap.delete(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY);
+      draftMap.delete(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_DRAFT_HASH_KEY);
     }
 
     if (snapshot.baselineRevision) {
@@ -399,6 +428,7 @@ export function clearSharedSchemaDraft(doc: Y.Doc, origin: unknown): void {
     draftMap.delete(SHARED_SCHEMA_DRAFT_INTENTIONAL_BLANK_KEY);
     draftMap.delete(SHARED_SCHEMA_DRAFT_CONFIRMED_BLANK_KEY);
     draftMap.delete(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_KEY);
+    draftMap.delete(SHARED_SCHEMA_DRAFT_EDIT_BASELINE_DRAFT_HASH_KEY);
     draftMap.set(SHARED_SCHEMA_DRAFT_UPDATED_AT_KEY, Date.now());
   }, origin);
 }

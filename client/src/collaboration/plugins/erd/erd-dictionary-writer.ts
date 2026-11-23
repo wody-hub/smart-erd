@@ -1164,41 +1164,68 @@ function refreshBaselineIdentity(
   projectTable: ProjectTableFn,
 ): DdlParseResult {
   if (!annotatedBaselines.has(baseline)) return baseline;
-  const tableIds = new Set(nodes.map(({ id }) => id));
-  const columnIds = new Map(
-    nodes.map((node) => [node.id, new Set(node.data.columns.map(({ id }) => id))]),
-  );
+  const { dialect } = baseline;
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const stale = baseline.tables.some((table) => {
     const tableId = baselineTableIds.get(table);
-    if (tableId !== undefined && !tableIds.has(tableId)) return true;
+    if (tableId === undefined) return false;
+    const node = nodeById.get(tableId);
+    if (!node) return true;
     return table.columns.some((column) => {
       const id = baselineColumnIds.get(column);
-      return id !== undefined && tableId !== undefined && !columnIds.get(tableId)?.has(id);
+      return id !== undefined && !node.data.columns.some((stored) => stored.id === id);
     });
   });
   if (!stale) return baseline;
-  const fresh = annotateBaseline(baseline, nodes, projectTable);
-  const usedTables = new Set<string>();
-  const tables = baseline.tables.map((table, tableIndex) => {
+  // 살아 있는 ID를 먼저 예약한다 — 사라진 줄이 살아 있는 항목의 ID를 가져가지 않게 한다.
+  const reservedTables = new Set(
+    baseline.tables.flatMap((table) => {
+      const id = baselineTableIds.get(table);
+      return id !== undefined && nodeById.has(id) ? [id] : [];
+    }),
+  );
+  /**
+   * 같은 키 후보가 하나뿐일 때만 그 후보를 고른다(중복 키면 표시하지 않는다 — 명시 연결은 보수적으로 거절된다).
+   *
+   * @param key        텍스트 키
+   * @param candidates 예약되지 않은 [키, ID] 후보
+   * @returns 유일한 후보 ID
+   */
+  const unique = (key: string, candidates: readonly (readonly [string, string])[]) => {
+    const found = candidates.filter(([candidate]) => candidate === key);
+    return found.length === 1 ? found[0][1] : undefined;
+  };
+  const tableCandidates = nodes
+    .filter(({ id }) => !reservedTables.has(id))
+    .map((node) => [viewTableKey(projectTable(node.data), dialect), node.id] as const);
+  const tables = baseline.tables.map((table) => {
     const copy = { ...table, columns: table.columns.map((column) => ({ ...column })) };
     const kept = baselineTableIds.get(table);
     const tableId =
-      kept !== undefined && tableIds.has(kept)
+      kept !== undefined && nodeById.has(kept)
         ? kept
-        : baselineTableIds.get(fresh.tables[tableIndex]);
-    if (tableId === undefined || usedTables.has(tableId)) return copy;
-    usedTables.add(tableId);
+        : unique(textTableKey(table, dialect), tableCandidates);
+    const node = tableId === undefined ? undefined : nodeById.get(tableId);
+    if (!tableId || !node) return copy;
     baselineTableIds.set(copy, tableId);
-    const usedColumns = new Set<string>();
+    const liveColumns = new Set(node.data.columns.map(({ id }) => id));
+    const reservedColumns = new Set(
+      table.columns.flatMap((column) => {
+        const id = baselineColumnIds.get(column);
+        return id !== undefined && liveColumns.has(id) ? [id] : [];
+      }),
+    );
+    const view = projectTable(node.data);
+    const columnCandidates = node.data.columns
+      .map((stored, index) => [viewColumnKey(view.columns[index], dialect), stored.id] as const)
+      .filter(([, id]) => !reservedColumns.has(id));
     copy.columns.forEach((column, index) => {
       const old = baselineColumnIds.get(table.columns[index]);
       const id =
-        old !== undefined && columnIds.get(tableId)?.has(old)
+        old !== undefined && liveColumns.has(old)
           ? old
-          : baselineColumnIds.get(fresh.tables[tableIndex].columns[index]);
-      if (id === undefined || usedColumns.has(id)) return;
-      usedColumns.add(id);
-      baselineColumnIds.set(column, id);
+          : unique(textColumnKey(column, dialect), columnCandidates);
+      if (id !== undefined) baselineColumnIds.set(column, id);
     });
     return copy;
   });
@@ -1720,6 +1747,9 @@ export function planParsedSchemaWrite(
         next = overridesInference
           ? {
               ...base,
+              // 이름은 텍스트가 정하지 않았다(논리명만 적음): 파싱 시점 사전의 물리명이 아니라 현재 사전으로 보던
+              // 이름을 쓴다 — 사전 개명 뒤 오버레이·적용이 옛 이름을 굳히지 않는다(QA r21).
+              name: view.name,
               type: column.typeExplicit
                 ? column.type
                 : base.domainId != null

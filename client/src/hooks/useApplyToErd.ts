@@ -113,6 +113,12 @@ interface UseApplyToErdReturn {
    * @returns 기준선 (모르면 null)
    */
   readBaseline: () => DdlParseResult | null;
+  /**
+   * 이미 표시된 기준선(공유 초안에 실린 작성자 기준선 등)을 그대로 기준선으로 삼는다.
+   *
+   * @param baseline 표시한 기준선
+   */
+  adoptBaseline: (baseline: DdlParseResult) => void;
 }
 
 /** 빈 텍스트의 기준선 (빈 스키마) */
@@ -447,12 +453,9 @@ export function useApplyToErd({
       const { projectTable } = dictionaryProjection;
       const accept = (parsed: DdlParseResult | null) => {
         if (seq !== baselineSeqRef.current) return;
-        // 파싱 오류가 있어도 파싱된 줄은 부분 기준선으로 쓴다(기준선에 없는 줄은 사용자가 쓴 값 — 규칙 T).
-        // 아무 줄도 얻지 못한 실패만 기준선 모름이다.
-        baselineRef.current =
-          parsed && (parsed.errors.length === 0 || parsed.tables.length > 0)
-            ? annotateBaseline(parsed, nodesAtSync, projectTable)
-            : null;
+        // 파싱 오류가 있어도 파싱된 줄은 부분 기준선으로 쓴다. 기준선에 없는 줄은 사용자가 쓴 값이다(규칙 T) —
+        // 줄을 하나도 얻지 못해도(빈 테이블 생성문 등) 텍스트 우선이다. 명시 연결은 R2로 보호된다.
+        baselineRef.current = parsed ? annotateBaseline(parsed, nodesAtSync, projectTable) : null;
       };
       // 빈 텍스트는 빈 스키마다(파서마다 빈 입력 처리가 달라 직접 정한다).
       if (!text.trim()) {
@@ -478,6 +481,17 @@ export function useApplyToErd({
    * @returns 기준선 (모르면 null)
    */
   const readBaseline = useCallback(() => baselineRef.current, []);
+  /**
+   * 표시한 기준선을 그대로 기준선으로 삼는다 (복원한 공유 초안의 작성자 기준선).
+   *
+   * @param baseline 표시한 기준선
+   */
+  const adoptBaseline = useCallback(
+    (baseline: DdlParseResult) => {
+      setBaseline(baseline);
+    },
+    [setBaseline],
+  );
   /** 다이어그램별 동기화 정책 */
   const syncPolicy = useMemo(
     () => loadSyncPolicy({ teamId, projectId, diagramId }),
@@ -868,5 +882,6 @@ export function useApplyToErd({
     canApply,
     markDocumentSyncedText,
     readBaseline,
+    adoptBaseline,
   };
 }
