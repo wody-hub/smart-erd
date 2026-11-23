@@ -419,9 +419,10 @@ export function useApplyToErd({
       : t('erd.codeEditor.confirmDescription');
 
     if (!confirmOpen || !parseResult) return description;
+    // 실제 적용(captureBeforeState)과 같은 최신 문서로 센다 — 화면 구독 스냅샷이 늦어도 0으로 보이지 않는다(O1).
     const { lostState } = planParsedSchemaWrite(
       resolveParseResultForApply?.() ?? parseResult,
-      diagramErdApplyRuntime.currentNodes,
+      diagramErdApplyRuntime.getCurrentNodes(),
       dictionaryProjection.projectTable,
     );
     return [
@@ -431,7 +432,7 @@ export function useApplyToErd({
     ].join(' ');
   }, [
     confirmOpen,
-    diagramErdApplyRuntime.currentNodes,
+    diagramErdApplyRuntime,
     dictionaryProjection.projectTable,
     isLargeDiagram,
     parseResult,
