@@ -46,14 +46,14 @@ export default function DslLiveProjectionPanel({
   onNavigateToTable,
 }: DslLiveProjectionPanelProps) {
   const { t } = useTranslation();
-  const { terms, domains, dictionaryRevision } = useErdDictionary();
+  const { terms, domains, words, retiredTerms, dictionaryRevision } = useErdDictionary();
   const dictionary = useMemo(
     () => ({
       version: dictionaryRevision,
-      fingerprint: JSON.stringify({ terms, domains }),
-      dictionary: { terms, domains },
+      fingerprint: JSON.stringify({ terms, domains, retiredTerms }),
+      dictionary: { terms, domains, words, retiredTerms },
     }),
-    [dictionaryRevision, terms, domains],
+    [dictionaryRevision, terms, domains, words, retiredTerms],
   );
   const projection = useDiagramCodeProjection(true, runtime, dictionary);
   const hasUnappliedSharedDraft = useDiagramUnappliedSharedDraft(runtime);

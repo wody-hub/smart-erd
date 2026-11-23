@@ -1,4 +1,11 @@
 import { normalizeBlockDisplayName } from './dsl-block-display.js';
+import {
+  createDictionaryProjectionSource,
+  indexByLogicalName,
+  projectNodesForOutput,
+  projectTableData,
+} from './dictionary-projection.js';
+import type { Domain, Term } from '../types/dictionary.js';
 import { extractColId } from './handle-id.js';
 import { formatDslTableLines, resolveTableLogicalName, type DslFkRef } from './dsl-generator.js';
 import type { DslGeneratorDictionary } from './dsl-generator.js';
@@ -19,9 +26,44 @@ function compareId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/**
+ * 투영에 쓸 수 있는(물리명이 있는) 용어·도메인 항목인지 판정한다. 부분 항목(이름 전용 사전 뷰)은
+ * 투영 입력에서 제외해 저장값을 그대로 보이게 한다.
+ *
+ * @param entry 사전 항목
+ * @returns 완전한 항목이면 true
+ */
+function isProjectable<T extends { physicalName?: string } | { physicalType?: string }>(
+  entry: T,
+): boolean {
+  return (
+    typeof (entry as { physicalName?: string }).physicalName === 'string' ||
+    typeof (entry as { physicalType?: string }).physicalType === 'string'
+  );
+}
+
+/**
+ * 스냅샷의 저장 노드를 현재 사전 투영값으로 바꾼다 (화면·DDL·Excel과 같은 값, I4·QA B2).
+ *
+ * @param snapshot 일반 데이터 스냅샷
+ * @returns 투영값을 담은 일반 노드 (문서에 쓰지 않는다)
+ */
+function projectSnapshotNodes(snapshot: ProjectionSnapshot): ProjectionSnapshot['nodes'] {
+  const source = createDictionaryProjectionSource({
+    terms: snapshot.dictionary.terms.filter(isProjectable) as Term[],
+    domains: snapshot.dictionary.domains.filter(isProjectable) as Domain[],
+    words: snapshot.dictionary.words ?? [],
+    retiredTerms: snapshot.dictionary.retiredTerms ?? [],
+  });
+  // 표시 전용 투영이다. 사전 뷰에 없는 저장 참조는 지우지 않고(unverified) 저장값을 보이며 잠근다(I3).
+  return projectNodesForOutput(snapshot.nodes, (data) =>
+    projectTableData(data, source, { verified: false }),
+  );
+}
+
 /** 반복 생성에서 공유할 순수 스냅샷 인덱스를 만든다. */
 function buildContext(snapshot: ProjectionSnapshot) {
-  const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
+  const nodes = new Map(projectSnapshotNodes(snapshot).map((node) => [node.id, node]));
   const columns = new Map(
     snapshot.nodes.map((node) => [node.id, new Map(node.data.columns.map((col) => [col.id, col]))]),
   );
@@ -295,26 +337,48 @@ function addUsage(
   index.set(id, users);
 }
 
-/** 테이블 용어·컬럼 용어·명시 및 용어 상속 도메인의 사용 인덱스를 만든다. */
+/**
+ * 테이블 용어·컬럼 용어·명시 및 용어 상속 도메인의 사용 인덱스를 만든다.
+ * ID가 없는 테이블·컬럼은 논리명으로 자동 연결될 용어(읽기 시 추론)도 사용으로 본다.
+ */
 export function buildDictionaryTableIndex(snapshot: ProjectionSnapshot): DictionaryTableIndex {
   const termToTables = new Map<number, Set<string>>();
   const domainToTables = new Map<number, Set<string>>();
   const terms = new Map(snapshot.dictionary.terms.map((term) => [term.id, term]));
+  const termByName = indexByLogicalName(snapshot.dictionary.terms);
+  /**
+   * 저장 참조 또는 논리명 추론으로 닿는 용어 ID.
+   * @param termId 저장 참조
+   * @param logicalName 논리명
+   * @param unlinked 해제 표식
+   * @returns 용어 ID 또는 undefined
+   */
+  const resolveTermId = (
+    termId: number | undefined,
+    logicalName: string | undefined,
+    unlinked: boolean | undefined,
+  ): number | undefined => {
+    if (termId != null) return termId;
+    if (unlinked || !logicalName?.trim()) return undefined;
+    return termByName.get(logicalName.trim())?.id;
+  };
   for (const node of snapshot.nodes) {
-    addUsage(termToTables, node.data.tableTermId, node.id);
+    const tableTermId = resolveTermId(
+      node.data.tableTermId,
+      node.data.logicalTableName,
+      node.data.tableTermUnlinked,
+    );
+    addUsage(termToTables, tableTermId, node.id);
     addUsage(
       domainToTables,
-      node.data.tableTermId == null ? undefined : terms.get(node.data.tableTermId)?.domainId,
+      tableTermId == null ? undefined : terms.get(tableTermId)?.domainId,
       node.id,
     );
     for (const col of node.data.columns) {
-      addUsage(termToTables, col.termId, node.id);
+      const termId = resolveTermId(col.termId, col.logicalName, col.termUnlinked);
+      addUsage(termToTables, termId, node.id);
       addUsage(domainToTables, col.domainId, node.id);
-      addUsage(
-        domainToTables,
-        col.termId == null ? undefined : terms.get(col.termId)?.domainId,
-        node.id,
-      );
+      addUsage(domainToTables, termId == null ? undefined : terms.get(termId)?.domainId, node.id);
     }
   }
   return { termToTables, domainToTables };
@@ -386,6 +450,11 @@ export function affectedTableIds(prev: ProjectionSnapshot, next: ProjectionSnaps
     }
   }
   const termIds = changedIds(prev.dictionary.terms, next.dictionary.terms);
+  for (const id of changedIds(
+    prev.dictionary.retiredTerms ?? [],
+    next.dictionary.retiredTerms ?? [],
+  ))
+    termIds.add(id);
   const domainIds = changedIds(prev.dictionary.domains, next.dictionary.domains);
   if (termIds.size || domainIds.size) {
     for (const snapshot of [prev, next]) {

@@ -601,3 +601,63 @@ for (const newline of ['\n', '\r\n', '\r']) {
     model.dispose();
   });
 }
+
+test('QA B2 (I4): 통합 모드 블록은 저장값이 아니라 현재 사전 투영값을 표시하고, 사전 변경은 추론 연결 테이블도 재생성한다', () => {
+  const snapshot: ProjectionSnapshot = {
+    revision: 1,
+    nodes: [
+      {
+        id: 'e',
+        data: {
+          label: 'event',
+          logicalTableName: '이벤트',
+          columns: [
+            // 명시 연결: 저장값은 옛 물리명·타입
+            { id: 'ec1', name: 'reg_dt', logicalName: '등록일시', type: 'VARCHAR(255)', termId: 20 },
+            // 자동 연결: ID 없음, 논리명만 등록 용어와 같음
+            { id: 'ec2', name: 'qty', logicalName: '수량', type: 'INT' },
+            // 폐기 참조: 동결값 (현재 도메인 타입과 다름)
+            { id: 'ec3', name: 'amt_old', logicalName: '금액', type: 'INT', termId: 99, domainId: 12 },
+          ],
+        },
+      },
+    ],
+    edges: [],
+    dictionary: {
+      terms: [
+        { id: 20, logicalName: '등록 일시', physicalName: 'reg_datetime', domainId: 13 },
+        { id: 2, logicalName: '수량', physicalName: 'qty', domainId: 11 },
+      ],
+      domains: [
+        { id: 13, logicalName: '일시', physicalType: 'TIMESTAMPTZ' },
+        { id: 11, logicalName: '수량', physicalType: 'BIGINT' },
+        { id: 12, logicalName: '금액', physicalType: 'DECIMAL(15,2)' },
+      ],
+      words: [
+        { id: 1, logicalName: '등록', physicalName: 'reg' },
+        { id: 2, logicalName: '일시', physicalName: 'dt' },
+        { id: 3, logicalName: '수량', physicalName: 'qty' },
+      ] as never,
+      retiredTerms: [
+        { id: 99, logicalName: '금액', physicalName: 'amt_old', domainId: 12, domainLogicalName: '금액', physicalType: 'INT' },
+      ] as never,
+    },
+  };
+  const text = generateProjection(snapshot).text;
+  assert.match(text, /'등록 일시' :일시/, '명시 연결은 현재 용어 논리명과 도메인');
+  assert.doesNotMatch(text, /등록일시|VARCHAR\(255\)/);
+  assert.match(text, /수량 :수량/, '자동 연결도 용어 도메인');
+  assert.match(text, /금액 ::INT/, '폐기 동결 타입은 도메인 대신 ::타입');
+  const block = generateTableBlock('e', snapshot);
+  assert.equal(block.metadata.columns[0].name, 'reg_datetime', '블록 메타데이터도 투영값');
+  // 사전 변경(추론 용어 2의 도메인 교체) → 추론 연결 테이블이 영향 범위에 든다
+  const next: ProjectionSnapshot = {
+    ...snapshot,
+    revision: 2,
+    dictionary: {
+      ...snapshot.dictionary,
+      terms: snapshot.dictionary.terms.map((term) => (term.id === 2 ? { ...term, domainId: 13 } : term)),
+    },
+  };
+  assert.deepEqual([...affectedTableIds(snapshot, next)], ['e']);
+});

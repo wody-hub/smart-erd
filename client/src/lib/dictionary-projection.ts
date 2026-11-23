@@ -351,21 +351,22 @@ export function projectNodesForOutput<TNode extends { data: TableNodeData }>(
   return nodes.map((node) => {
     const view = project(node.data);
     const columns = view.columns.map(
-      (column): Column => ({
-        id: column.id,
-        name: column.name,
-        type: column.type,
-        pk: column.pk,
-        fk: column.fk,
-        autoIncrement: column.autoIncrement,
-        nullable: column.nullable,
-        logicalName: column.logicalName,
-        termId: column.termId,
-        domainId: column.domainId,
-        ...(column.termUnlinked ? { termUnlinked: true } : {}),
-      }),
+      (column): Column =>
+        withoutUndefined({
+          id: column.id,
+          name: column.name,
+          type: column.type,
+          pk: column.pk,
+          fk: column.fk,
+          autoIncrement: column.autoIncrement,
+          nullable: column.nullable,
+          logicalName: column.logicalName,
+          termId: column.termId,
+          domainId: column.domainId,
+          ...(column.termUnlinked ? { termUnlinked: true } : {}),
+        }),
     );
-    const data: TableNodeData = {
+    const data: TableNodeData = withoutUndefined({
       label: view.label,
       logicalTableName: view.logicalTableName,
       tableTermId: view.tableTermId,
@@ -373,7 +374,17 @@ export function projectNodesForOutput<TNode extends { data: TableNodeData }>(
       headerColor: view.headerColor,
       handleLayout: view.handleLayout,
       columns,
-    };
+    });
     return { ...node, data };
   });
+}
+
+/**
+ * 값이 undefined인 선택 필드를 뺀다 (저장값과 같은 모양 — 엄격 비교·직렬화에서 "없음"과 같게).
+ *
+ * @param value 객체
+ * @returns undefined 필드를 뺀 같은 타입의 객체
+ */
+function withoutUndefined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
 }
