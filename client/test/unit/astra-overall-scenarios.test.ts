@@ -167,6 +167,7 @@ test('§4-1: 사전 개명 후 FK 생성 → DDL·Excel 본문·검증 패널·D
     NODES[1].data,
     'non-identifying',
     project,
+    true,
   );
   assert.equal(decision.status, 'write');
   if (decision.status !== 'write') return;

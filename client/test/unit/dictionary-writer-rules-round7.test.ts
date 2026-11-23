@@ -116,7 +116,15 @@ test('R1 잔여: 연결 해제한 부모에서 FK를 만들면 자식은 부모�
   assert.deepEqual([parentView.columns[0].name, parentView.columns[0].type], ['manual_id', 'TEXT']);
   const doc = new Y.Doc();
   migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
-  const decision = writeFkRelation('p', parentView, 'c', nodes[1].data, 'non-identifying', project);
+  const decision = writeFkRelation(
+    'p',
+    parentView,
+    'c',
+    nodes[1].data,
+    'non-identifying',
+    project,
+    true,
+  );
   assert.equal(decision.status, 'write');
   if (decision.status !== 'write') return;
   const applier = new ErdDocumentMutationApplier(new YjsSharedDocumentEngine(doc));

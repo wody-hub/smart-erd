@@ -32,7 +32,7 @@ export function useFkConnectMode() {
   const setHighlightedNodes = useCanvasStore((s) => s.setHighlightedNodes);
   const clearHighlights = useCanvasStore((s) => s.clearHighlights);
   const edgeActions = useDiagramErdEdgeActions();
-  const { projectTable } = useDictionaryProjection();
+  const { projectTable, verified } = useDictionaryProjection();
 
   /** FK 모드 상태를 초기화하고 하이라이트를 해제한다. */
   const resetFkMode = useCallback(() => {
@@ -135,6 +135,7 @@ export function useFkConnectMode() {
       childNode.data,
       relationType,
       projectTable,
+      verified,
     );
     if (decision.status === 'reject') {
       toast.error(t('erd.fkMode.dictionaryPending'));

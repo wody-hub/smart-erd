@@ -120,7 +120,12 @@ test('R1: FK 자동 생성은 명령 시점의 투영 부모 PK 이름·타입�
       parentLabel: parentView.label,
       parentKeys: parentView.columns
         .filter((column) => column.pk)
-        .map((column) => ({ columnId: column.id, name: column.name, type: column.type })),
+        .map((column) => ({
+          columnId: column.id,
+          childName: `${parentView.label}_${column.name}`,
+          name: column.name,
+          type: column.type,
+        })),
     },
     affectedScopes: [],
   });
@@ -147,7 +152,7 @@ test('R1: 명령 뒤 문서의 부모 PK 구성이 바뀌었으면 FK를 만들�
       childTableId: 'child',
       relationType: 'non-identifying',
       parentLabel: 'member',
-      parentKeys: [{ columnId: 'gone', name: 'id', type: 'BIGINT' }],
+      parentKeys: [{ columnId: 'gone', childName: 'member_id', name: 'id', type: 'BIGINT' }],
     },
     affectedScopes: [],
   });

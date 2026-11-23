@@ -80,7 +80,7 @@ const cases: { key: string; run: (actions: Actions) => unknown; success?: unknow
           childTableId: 'b',
           relationType: 'identifying' as const,
           parentLabel: 'a',
-          parentKeys: [{ columnId: 'id', name: 'id', type: 'BIGINT' }],
+          parentKeys: [{ columnId: 'id', childName: 'a_id', name: 'id', type: 'BIGINT' }],
         }),
       ),
     success: 1,

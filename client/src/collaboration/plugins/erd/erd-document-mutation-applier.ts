@@ -27,8 +27,6 @@ import type { DiffPlan } from '@/lib/erd-diff-plan';
 import {
   buildEdgePresentationByRelationKey,
   buildTableMetaRestoreMaps,
-  buildFkPrefix,
-  buildUniqueFkColumnName,
   buildUniqueName,
   populateFromDdl,
 } from '@/lib/erd-ddl-yjs-utils';
@@ -984,9 +982,12 @@ export class ErdDocumentMutationApplier {
 
     ensureColumnStorage(childTableYMap);
     const childColumns = this.readColumns(childTableYMap);
-    const existingNames = childColumns.map((column) => column.name);
+    // FK 이름은 작성기가 화면명까지 보고 정했다. 그사이 같은 저장명이 생겼으면 화면과 다른 이름을 만들지 않도록 거절한다.
+    const existingNames = new Set(childColumns.map((column) => column.name));
+    if (parentKeys.some((key) => existingNames.has(key.childName))) {
+      return false;
+    }
     const parentLabel = readString(parentTableYMap.get('label')) ?? parentTableId;
-    const prefix = buildFkPrefix(projectedParentLabel);
     const parentNode = this.readTableNodeLike(parentTableId, parentTableYMap);
     const childNode = this.readTableNodeLike(childTableId, childTableYMap);
     if (!parentNode || !childNode) {
@@ -994,12 +995,9 @@ export class ErdDocumentMutationApplier {
     }
 
     doc.transact(() => {
-      const assignedNames = [...existingNames];
       for (const [index, parentColumn] of parentColumns.entries()) {
         const parentKey = parentKeys[index];
-        const baseName = prefix ? `${prefix}_${parentKey.name}` : parentKey.name;
-        const fkName = buildUniqueFkColumnName(baseName, assignedNames);
-        assignedNames.push(fkName);
+        const fkName = parentKey.childName;
         const fkColumnId = `col-${crypto.randomUUID()}`;
         insertColumnYMap(
           childTableYMap,
@@ -1568,6 +1566,8 @@ export class ErdDocumentMutationApplier {
 interface FkParentKeyPayload {
   /** 부모 PK 컬럼 ID */
   columnId: string;
+  /** 자식 FK 컬럼 저장명 (작성기가 계산) */
+  childName: string;
   /** 투영 물리명 */
   name: string;
   /** 투영 타입 */
@@ -1591,16 +1591,18 @@ function readFkParentKeys(value: unknown): FkParentKeyPayload[] | null {
   const keys: FkParentKeyPayload[] = [];
   for (const item of value) {
     if (!item || typeof item !== 'object') return null;
-    const { columnId, name, type, logicalName, domainId, termUnlinked } = item as Record<
+    const { columnId, childName, name, type, logicalName, domainId, termUnlinked } = item as Record<
       string,
       unknown
     >;
     const id = readString(columnId);
     const keyName = readString(name);
     const keyType = readString(type);
-    if (!id || !keyName || !keyType) return null;
+    const fkName = readString(childName);
+    if (!id || !keyName || !keyType || !fkName) return null;
     keys.push({
       columnId: id,
+      childName: fkName,
       name: keyName,
       type: keyType,
       logicalName: readString(logicalName) ?? undefined,

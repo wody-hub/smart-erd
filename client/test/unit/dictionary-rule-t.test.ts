@@ -261,6 +261,7 @@ test('규칙 T [C]: 연결 부모 FK는 기본 FK 이름으로 보여 자식 PK�
     nodes[1].data,
     'non-identifying',
     project,
+    true,
   );
   assert.equal(decision.status, 'write');
   if (decision.status !== 'write') return;
