@@ -2,6 +2,7 @@ package com.smarterd.domain.dictionary.repository;
 
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.entity.Word;
+import com.smarterd.domain.team.entity.Team;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -16,6 +17,13 @@ import org.springframework.data.repository.query.Param;
  */
 public interface WordRepository extends JpaRepository<Word, Long> {
     List<Word> findByDictionarySet(DictionarySet dictionarySet);
+
+    /**
+     * 팀의 단어를 모두 삭제한다 (팀 삭제 시, 세트 미지정 레거시 단어 포함).
+     *
+     * @param team 팀
+     */
+    void deleteByTeam(Team team);
 
     List<Word> findByDictionarySetOrderByLogicalNameAscIdAsc(DictionarySet dictionarySet);
 

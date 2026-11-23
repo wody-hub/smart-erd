@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -58,6 +59,9 @@ class DictionarySetServiceTest {
 
     @Mock
     private RetiredTermRepository retiredTermRepository;
+
+    @Mock
+    private DictionaryChangeRecorder dictionaryChangeRecorder;
 
     @InjectMocks
     private DictionarySetService dictionarySetService;
@@ -140,8 +144,10 @@ class DictionarySetServiceTest {
         dictionarySetService.deleteDictionarySet(loginId, teamId, setId);
 
         // then
-        verify(diagramRepository).clearDictionarySetReferences(dictionarySet);
-        verify(termRepository).deleteByDictionarySet(dictionarySet);
+        final var order = inOrder(dictionaryChangeRecorder, diagramRepository, termRepository);
+        order.verify(dictionaryChangeRecorder).begin(dictionarySet, loginId);
+        order.verify(diagramRepository).clearDictionarySetReferences(dictionarySet);
+        order.verify(termRepository).deleteByDictionarySet(dictionarySet);
         verify(retiredTermRepository).deleteByDictionarySetId(dictionarySet.getId());
         verify(wordRepository).deleteByDictionarySet(dictionarySet);
         verify(domainRepository).deleteByDictionarySet(dictionarySet);

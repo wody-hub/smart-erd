@@ -5,6 +5,8 @@ import com.smarterd.domain.common.exception.DuplicateException;
 import com.smarterd.domain.common.exception.EntityNotFoundException;
 import com.smarterd.domain.common.message.MessageCode;
 import com.smarterd.domain.diagram.repository.DiagramRepository;
+import com.smarterd.domain.dictionary.entity.DictionaryChangeOperation;
+import com.smarterd.domain.dictionary.entity.DictionaryEntryType;
 import com.smarterd.domain.dictionary.entity.DictionarySet;
 import com.smarterd.domain.dictionary.repository.DictionarySetRepository;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
@@ -16,6 +18,7 @@ import com.smarterd.domain.team.service.TeamService;
 import com.smarterd.domain.user.service.AuthService;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -41,6 +44,8 @@ public class DictionarySetService {
     private final WordRepository wordRepository;
     /** 삭제된 용어 묘비 레포지토리 */
     private final RetiredTermRepository retiredTermRepository;
+    /** 세트 버전 증가·변경 로그 (삭제 시 세트 행 선잠금) */
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
     /** 인증 서비스 */
     private final AuthService authService;
     /** 팀 서비스 */
@@ -163,6 +168,10 @@ public class DictionarySetService {
             throw new BusinessException(MessageCode.ERROR_BUSINESS_DICTIONARY_SET_DEFAULT_DELETE_FORBIDDEN.code());
         }
 
+        // 일반 사전 쓰기와 같은 순서로 세트 행을 먼저 잠근다(자식부터 잠그면 교착). 버전을 올려 폴링 중인
+        // 클라이언트도 변화를 알게 하고, 삭제는 감사 로그(무기한 보존, FK 없음)에 남긴다.
+        final var change = dictionaryChangeRecorder.begin(dictionarySet, loginId);
+        final var before = Map.of("name", dictionarySet.getName());
         // 다이어그램은 독립 리소스로 유지하고, 세트 참조만 해제한다.
         diagramRepository.clearDictionarySetReferences(dictionarySet);
         // FK 제약 순서: Term -> Domain -> DictionarySet
@@ -171,6 +180,14 @@ public class DictionarySetService {
         wordRepository.deleteByDictionarySet(dictionarySet);
         domainRepository.deleteByDictionarySet(dictionarySet);
         dictionarySetRepository.delete(dictionarySet);
+        dictionaryChangeRecorder.record(
+            change,
+            DictionaryEntryType.SET,
+            dictionarySet.getId(),
+            DictionaryChangeOperation.DELETE,
+            before,
+            null
+        );
     }
 
     /**

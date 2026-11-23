@@ -19,6 +19,14 @@ public interface DictionarySetRepository extends JpaRepository<DictionarySet, Lo
     List<DictionarySet> findByTeamOrderByCreatedAtAsc(Team team);
 
     /**
+     * 팀의 세트를 ID 오름차순으로 조회한다 (팀 삭제 시 고정 잠금 순서).
+     *
+     * @param team 팀
+     * @return 세트 목록
+     */
+    List<DictionarySet> findByTeamOrderByIdAsc(Team team);
+
+    /**
      * 팀 범위에서 ID로 사전 세트를 조회한다.
      *
      * @param team 팀 엔티티

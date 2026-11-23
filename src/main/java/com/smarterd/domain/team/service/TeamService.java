@@ -15,10 +15,14 @@ import com.smarterd.domain.common.message.MessageCode;
 import com.smarterd.domain.diagram.repository.DiagramRepository;
 import com.smarterd.domain.diagram.service.DiagramSnapshotService;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
+import com.smarterd.domain.dictionary.entity.DictionaryChangeOperation;
+import com.smarterd.domain.dictionary.entity.DictionaryEntryType;
 import com.smarterd.domain.dictionary.repository.DictionarySetRepository;
 import com.smarterd.domain.dictionary.repository.DomainRepository;
 import com.smarterd.domain.dictionary.repository.RetiredTermRepository;
 import com.smarterd.domain.dictionary.repository.TermRepository;
+import com.smarterd.domain.dictionary.repository.WordRepository;
+import com.smarterd.domain.dictionary.service.DictionaryChangeRecorder;
 import com.smarterd.domain.project.repository.ProjectRepository;
 import com.smarterd.domain.team.entity.Team;
 import com.smarterd.domain.team.entity.TeamMember;
@@ -86,6 +90,12 @@ public class TeamService {
 
     /** 사전 세트 레포지토리 (팀 삭제 cascade용) */
     private final DictionarySetRepository dictionarySetRepository;
+
+    /** 단어 레포지토리 (팀 삭제 cascade용) */
+    private final WordRepository wordRepository;
+
+    /** 세트 버전 증가·변경 로그 (팀 삭제 시 세트 행 선잠금) */
+    private final DictionaryChangeRecorder dictionaryChangeRecorder;
 
     /**
      * 새 팀을 생성한다.
@@ -296,7 +306,14 @@ public class TeamService {
         final var team = Objects.requireNonNull(findTeamById(teamId));
         verifyAdmin(team, user);
 
-        // WebSocket 세션 정리 + CASCADE 삭제: Diagram → Project → Term → Domain → Team(+Members)
+        // 일반 사전 쓰기와 같은 순서로 팀의 세트 행을 ID 오름차순으로 먼저 잠근다(교착 방지, 그 사이 생긴 묘비도 함께 삭제).
+        final var setChanges = dictionarySetRepository
+            .findByTeamOrderByIdAsc(team)
+            .stream()
+            .map((dictionarySet) -> dictionaryChangeRecorder.begin(dictionarySet, loginId))
+            .toList();
+
+        // WebSocket 세션 정리 + CASCADE 삭제: Diagram → Project → Term → Word → Domain → Set → Team(+Members)
         final var projects = projectRepository.findByTeam(team);
         if (!projects.isEmpty()) {
             for (final var project : projects) {
@@ -311,9 +328,20 @@ public class TeamService {
         }
         termRepository.deleteByTeam(team);
         retiredTermRepository.deleteByTeamId(team.getId());
+        wordRepository.deleteByTeam(team);
         domainRepository.deleteByTeam(team);
         dictionarySetRepository.deleteByTeam(team);
         teamRepository.delete(team); // members는 orphanRemoval
+        setChanges.forEach((change) ->
+            dictionaryChangeRecorder.record(
+                change,
+                DictionaryEntryType.SET,
+                change.setId(),
+                DictionaryChangeOperation.DELETE,
+                null,
+                null
+            )
+        );
         eventPublisher.publishEvent(new TeamMembershipChangedEvent(team.getId()));
     }
 
