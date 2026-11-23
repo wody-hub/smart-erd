@@ -14,7 +14,7 @@ test('protocol header is attached and 426 blocks future content writes without r
   gate.subscribe(() => notices++);
   client.defaults.adapter = async (config) => {
     calls++;
-    assert.equal(config.headers.get('X-Smart-Erd-Client-Protocol'), '3');
+    assert.equal(config.headers.get('X-Smart-Erd-Client-Protocol'), '4');
     if (config.method === 'put') {
       throw new AxiosError('upgrade', 'ERR_BAD_RESPONSE', config, undefined, {
         data: { error: 'Reload', code: 'protocol-too-old', minEditProtocolVersion: 3 },
@@ -81,7 +81,7 @@ test('keepalive advertises v3, observes 426, and stops subsequent keepalive and 
         assert.equal(options.keepalive, true);
         assert.equal(
           (options.headers as Record<string, string>)['X-Smart-Erd-Client-Protocol'],
-          '3',
+          '4',
         );
         return {
           status: 426,
@@ -175,7 +175,7 @@ for (const outcome of ['ticket-426', 'ticket-proxy-426', 'handshake-close', 'res
       return;
     }
     if (outcome !== 'ticket-426') {
-      assert.match(sockets[0].url, /protocolVersion=3$/);
+      assert.match(sockets[0].url, /protocolVersion=4$/);
       if (outcome === 'handshake-close') {
         sockets[0].onclose({ code: 1008, reason: 'protocol-too-old' });
       } else {

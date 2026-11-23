@@ -139,7 +139,7 @@ for (const room of ['empty', 'snapshot-null-content', 'populated']) {
     assert.equal(ready(), false, '첫 연결도 서버 확인 전에는 편집할 수 없다');
     clock.advance(5_000);
     assert.equal(ready(), false, '5초 동안 확인이 없으면 계속 편집을 차단한다');
-    assert.match(sockets[0].url, /protocolVersion=3/);
+    assert.match(sockets[0].url, /protocolVersion=4/);
     sockets[0].receive(new Uint8Array([0x0f]));
     assert.equal(ready(), room === 'empty');
     assert.equal(provider.isSynced(), false, '빈 문서 확인은 실제 sync가 아니다');
