@@ -13,7 +13,10 @@ import { buildSectionCommands } from '@/collaboration/plugins/markdown/markdown-
 import type { RemoteMutationInfo } from '@/components/collaboration/RemotePendingBanner';
 import type { DiagramDetail } from '@/types/diagram';
 import type { DocumentBootstrapPayload } from '@/types/document';
-import { canConnectMarkdownProvider, resolveMarkdownSeedAction } from './markdown-snapshot-seed';
+import {
+  canConnectDocumentProvider,
+  resolveDocumentSeedAction,
+} from '@/lib/document-snapshot-seed';
 
 interface UseMarkdownDocumentSessionParams {
   teamId: string;
@@ -264,7 +267,7 @@ export function useMarkdownDocumentSession({
                 }
               : currentBootstrap,
         );
-        if (resolveMarkdownSeedAction(persisted) === 'reinitialize') {
+        if (resolveDocumentSeedAction(persisted) === 'reinitialize') {
           // 최초 저장 경쟁에서 졌다: 자기 시드 문서를 버리고(아직 provider 미연결이라 새어 나간 것 없음)
           // 새 attempt에서 영속본을 handoff로 받아 다시 초기화한다. 안 그러면 본문이 두 벌이 된다(리뷰 21).
           console.info(
@@ -304,7 +307,7 @@ export function useMarkdownDocumentSession({
       return;
     }
     if (
-      canConnectMarkdownProvider({
+      canConnectDocumentProvider({
         snapshotAvailable: documentBootstrap.snapshotAvailable === true,
         seededAttempt,
         setupAttempt,
