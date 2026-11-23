@@ -983,8 +983,8 @@ export class ErdDocumentMutationApplier {
     ensureColumnStorage(childTableYMap);
     const childColumns = this.readColumns(childTableYMap);
     // FK 이름은 작성기가 화면명까지 보고 정했다. 그사이 같은 저장명이 생겼으면 화면과 다른 이름을 만들지 않도록 거절한다.
-    const existingNames = new Set(childColumns.map((column) => column.name));
-    if (parentKeys.some((key) => existingNames.has(key.childName))) {
+    const existingNames = new Set(childColumns.map((column) => column.name.toLowerCase()));
+    if (parentKeys.some((key) => existingNames.has(key.childName.toLowerCase()))) {
       return false;
     }
     const parentLabel = readString(parentTableYMap.get('label')) ?? parentTableId;

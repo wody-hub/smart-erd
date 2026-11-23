@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import * as Y from 'yjs';
 import {
+  buildApprovedDiffPlan,
   planImportedSchemaWrite,
   planParsedSchemaWrite,
   writeFkRelation,
@@ -24,6 +25,7 @@ import {
 import { findDdlNameCollisions, generateDdl } from '../../src/lib/ddl-generator.js';
 import { parseDdl } from '../../src/lib/ddl-parser.js';
 import { parseDsl } from '../../src/lib/dsl-parser.js';
+import { applyDiffToYDoc } from '../../src/lib/erd-diff-apply.js';
 import { buildWordMatchIndex } from '../../src/lib/word-composition.js';
 import type { Domain, RetiredTerm, Term, Word } from '../../src/types/dictionary.js';
 import type { TableNode, TableNodeData } from '../../src/types/erd.js';
@@ -292,4 +294,97 @@ test('항목 6: 미확인 사전에서는 화면명이 사전에 달린 기존 �
     planImportedSchemaWrite(ddl, INFERRED, project, true).violation?.reason,
     'duplicate-name',
   );
+});
+
+/**
+ * 승인 결과를 증분 적용하고 화면 노드를 돌려준다.
+ *
+ * @param nodes 현재 문서
+ * @param ddl   DDL 원문
+ * @returns 화면 노드
+ */
+async function applyShown(nodes: TableNode[], ddl: string) {
+  const plan = planParsedSchemaWrite(await parseDdl(ddl, 'postgresql'), nodes, project);
+  assert.equal(plan.violation, undefined);
+  assert.ok(plan.approved);
+  const doc = new Y.Doc();
+  migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
+  applyDiffToYDoc(doc, buildApprovedDiffPlan(plan.approved, nodes, []));
+  const shown = projectNodesForOutput(
+    (JSON.parse(yDocToJson(doc)) as { nodes: TableNode[] }).nodes,
+    project,
+  );
+  doc.destroy();
+  return shown;
+}
+
+test('리뷰 4 항목 3: 주석을 미등록 논리명으로 바꿔 추론이 풀려도 DDL에 적힌 orders.id TEXT가 보인다', async () => {
+  const ddl = generateDdl(projectNodesForOutput(INFERRED, project), [], 'postgresql')
+    .replace('"id" BIGINT', '"id" TEXT')
+    .replace(/IS '주문'/, "IS '미등록 표'")
+    .replace(/IS '번호'/, "IS '미등록 열'");
+  const [table] = await applyShown(INFERRED, ddl);
+  assert.equal(table.data.label, 'orders');
+  assert.deepEqual(
+    table.data.columns.map((column) => [column.name, column.type]),
+    [['id', 'TEXT']],
+  );
+});
+
+test('리뷰 4 항목 4: 사전에서 사라진 저장 termId + 같은 논리명의 다른 용어 추론이어도 적힌 id TEXT가 보인다', async () => {
+  const dangling: TableNode[] = [
+    {
+      id: 't',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: {
+        label: 't',
+        columns: [{ id: 'c', name: 'old', type: 'INT', logicalName: '번호', termId: 99 }],
+      },
+    },
+  ];
+  assert.equal(project(dangling[0].data).columns[0].link, 'inferred');
+  const [table] = await applyShown(dangling, 'CREATE TABLE t (id TEXT);');
+  assert.deepEqual(
+    table.data.columns.map((column) => [column.name, column.type]),
+    [['id', 'TEXT']],
+  );
+});
+
+test('리뷰 4 항목 5a: 미확인 사전에서 자식에 추론 가능한 컬럼이 있으면 일반 부모 PK여도 FK를 보류한다', () => {
+  const decision = writeFkRelation(
+    'p',
+    project({ label: 'parent', columns: [{ id: 'pk', name: 'id', type: 'BIGINT', pk: true }] }),
+    'c',
+    {
+      label: 'child',
+      columns: [{ id: 'x', name: '부모번호', type: 'BIGINT', logicalName: '부모 번호' }],
+    },
+    'non-identifying',
+    project,
+    false,
+  );
+  assert.equal(decision.status, 'reject');
+});
+
+test('리뷰 4 항목 5b: FK 이름 충돌 회피는 대소문자를 무시한다 (PARENT_ID 옆에 parent_id를 만들지 않음)', () => {
+  const { child, collisions } = createFk([
+    {
+      id: 'p',
+      type: 'table',
+      position: { x: 0, y: 0 },
+      data: { label: 'parent', columns: [{ id: 'pk', name: 'id', type: 'BIGINT', pk: true }] },
+    },
+    {
+      id: 'c',
+      type: 'table',
+      position: { x: 300, y: 0 },
+      data: { label: 'child', columns: [{ id: 'x', name: 'PARENT_ID', type: 'BIGINT' }] },
+    },
+  ]);
+  assert.deepEqual(
+    child.map(([name]) => name),
+    ['PARENT_ID', 'parent_id_1'],
+  );
+  assert.deepEqual(collisions, []);
 });

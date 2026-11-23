@@ -16,7 +16,7 @@
 import type { DdlParseResult, ParsedColumn, ParsedTable } from '@/lib/ddl-parser';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
 import { ddlIdentifierKey } from '@/lib/ddl-generator';
-import { buildFkPrefix, buildUniqueFkColumnName, buildUniqueName } from '@/lib/erd-yjs-utils';
+import { buildFkPrefix, buildUniqueName } from '@/lib/erd-yjs-utils';
 import {
   getColumnFieldLock,
   getStoredColumnFieldLock,
@@ -450,6 +450,22 @@ export interface FkParentKey {
   termUnlinked?: boolean;
 }
 
+/**
+ * 대소문자를 무시하고 겹치지 않는 이름을 만든다 (가장 보수적인 방언 — MySQL·SQL Server — 기준).
+ * 접미사 형식은 기존 FK 이름 규칙(`이름_1`)과 같다.
+ *
+ * @param base  기본 이름
+ * @param taken 이미 쓰는 이름 (저장명·화면명)
+ * @returns 겹치지 않는 이름
+ */
+function uniqueNameIgnoringCase(base: string, taken: readonly string[]): string {
+  const used = new Set(taken.map((name) => name.toLowerCase()));
+  if (!used.has(base.toLowerCase())) return base;
+  let suffix = 1;
+  while (used.has(`${base}_${suffix}`.toLowerCase())) suffix += 1;
+  return `${base}_${suffix}`;
+}
+
 /** FK 관계 생성 명령 입력 */
 export interface FkRelationWrite {
   /** 부모 테이블 ID */
@@ -489,9 +505,14 @@ export function writeFkRelation(
   const parentPks = parentView.columns.filter((column) => column.pk);
   // 미확인 사전으로는 부모 PK의 화면값도, 복사한 논리명이 자식에서 자동 연결될지도(규칙 T) 정할 수 없다.
   // 추측으로 해제 표식을 쓰거나 옛 값을 복사하지 않고 생성을 보류한다(I3 — 가져오기 보류와 같은 판단).
+  // 자식에 화면명이 사전에 달린(추론될 수 있는) 컬럼이 있어도 같다: 조회 후 FK 이름과 겹칠 수 있다.
   if (
     parentPks.some((column) => column.link === 'unverified') ||
-    (!dictionaryVerified && parentPks.some((column) => !!column.logicalName))
+    (!dictionaryVerified &&
+      (parentPks.some((column) => !!column.logicalName) ||
+        childData.columns.some(
+          (column) => column.termId != null || (!!column.logicalName && !column.termUnlinked),
+        )))
   ) {
     return reject('dictionary-unverified');
   }
@@ -503,7 +524,7 @@ export function writeFkRelation(
     ...projectTable(childData).columns.map((column) => column.name),
   ];
   const parentKeys = parentPks.map((column): FkParentKey => {
-    const childName = buildUniqueFkColumnName(
+    const childName = uniqueNameIgnoringCase(
       prefix ? `${prefix}_${column.name}` : column.name,
       taken,
     );
@@ -909,7 +930,8 @@ export function planParsedSchemaWrite(
     column: ParsedColumn,
     written: { name?: string; type?: string; domainId?: number } = {},
   ): ParsedColumn => {
-    if (column.termId != null || column.termUnlinked) return column;
+    // 적용 뒤 화면값으로 판정한다(저장 termId·해제 표식까지 넣어 투영). 사전에서 사라진 termId는 투영에서
+    // 참조 없음이므로 여기서 같은 규칙을 따른다. 유효한 명시 연결만 R2(호출부)에 맡긴다.
     const view = projectTable({
       label: '',
       columns: [
@@ -918,11 +940,15 @@ export function planParsedSchemaWrite(
           name: column.name,
           type: column.type,
           logicalName: columnLabel(column),
+          termId: column.termId,
+          termUnlinked: column.termUnlinked,
           domainId: column.domainId,
         },
       ],
     }).columns[0];
-    if (view.link !== 'inferred') return column;
+    if (view.link === 'explicit' || view.link === 'retired' || view.link === 'unverified') {
+      return column;
+    }
     const name = written.name ?? view.name;
     const type = written.type ?? view.type;
     const sameDomain = written.domainId === undefined || written.domainId === view.domainId;
@@ -933,17 +959,20 @@ export function planParsedSchemaWrite(
     ) {
       return column;
     }
+    const domainId =
+      written.domainId !== undefined
+        ? written.domainId
+        : written.type !== undefined && typeKey(view.type, dialect) !== typeKey(type, dialect)
+          ? undefined
+          : column.domainId;
+    // 추론 연결이면 해제 표식으로 추론을 멈추고, 연결 없음(주석 변경으로 추론이 풀린 경우 등)이면 저장값이
+    // 그대로 보이므로 텍스트 값을 저장값으로 쓴다. 어느 쪽이든 적용 뒤 화면값 = 텍스트 값.
     return {
       ...column,
       name,
       type,
-      domainId:
-        written.domainId !== undefined
-          ? written.domainId
-          : written.type !== undefined
-            ? undefined
-            : column.domainId,
-      termUnlinked: true,
+      domainId,
+      ...(view.link === 'inferred' ? { termUnlinked: true } : {}),
     };
   };
 
@@ -1101,16 +1130,24 @@ export function planParsedSchemaWrite(
     } else if (!dialect && table.tableTermId != null && table.logicalTableName) {
       next.name = table.logicalTableName;
     }
-    if (dialect && !next.tableTermUnlinked && next.tableTermId == null) {
-      // 규칙 T: DDL에 적힌 테이블 이름(table.name)과 적용 뒤 화면 이름(투영)을 비교한다. 다르면 해제 표식과 함께
-      // 적힌 이름을 기록한다. 같으면(무편집 재적용 등) 저장값을 그대로 둔다.
+    if (dialect) {
+      // 규칙 T: DDL에 적힌 테이블 이름(table.name)과 적용 뒤 화면 이름(투영)을 비교한다. 다르면 적힌 이름을
+      // 저장하고, 추론 연결이면 해제 표식도 쓴다(주석 변경으로 추론이 풀려 저장명이 보이게 되는 경우 포함).
+      // 같으면(무편집 재적용 등) 저장값을 그대로 둔다. 유효한 명시 연결은 R2(위)에 맡긴다.
       const view = projectTable({
         label: next.name,
         logicalTableName: next.logicalTableName ?? next.comment,
+        tableTermId: next.tableTermId,
+        tableTermUnlinked: next.tableTermUnlinked,
         columns: [],
       });
-      if (view.tableLink === 'inferred' && view.label !== table.name) {
-        next = { ...next, name: table.name, tableTermUnlinked: true };
+      const explicitTable = ['explicit', 'retired', 'unverified'].includes(view.tableLink);
+      if (!explicitTable && view.label !== table.name) {
+        next = {
+          ...next,
+          name: table.name,
+          ...(view.tableLink === 'inferred' ? { tableTermUnlinked: true } : {}),
+        };
       }
     }
 
