@@ -155,7 +155,12 @@ export function buildColumnRenderMeta(
       resolved = resolutionCache.get(normalizedLogicalName) ?? null;
     }
 
-    const resolvedDomainId = column.domainId ?? resolved?.domainId ?? null;
+    // 투영 컬럼(`link` 보유)은 투영 도메인만 보인다 — 해제 후 도메인을 지운 컬럼에 논리명으로 도메인을
+    // 되살리지 않는다(C4). 투영 전 값(사전 대기 등)만 논리명 해석으로 보충한다.
+    const resolvedDomainId =
+      'link' in column
+        ? (column.domainId ?? null)
+        : (column.domainId ?? resolved?.domainId ?? null);
     let domain: Domain | undefined;
     if (resolvedDomainId != null) {
       if (!domainCache.has(resolvedDomainId)) {

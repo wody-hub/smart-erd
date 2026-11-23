@@ -381,9 +381,14 @@ export default function DslCodeEditorPanel({
     findTermById,
     findDomainById,
   } = useErdDictionary();
+  const { projectTable } = useDictionaryProjection();
+  /** DSL 물리명 힌트 입력 — 캔버스와 같은 투영 노드에서 만든다(옛 저장 물리명을 보이지 않는다, C4) */
   const erdPhysicalNameSourceEntries = useMemo(
-    () => buildErdPhysicalNameSourceEntries(diagramErdStructureSnapshot.currentNodes),
-    [diagramErdStructureSnapshot.currentNodes],
+    () =>
+      buildErdPhysicalNameSourceEntries(
+        projectNodesForOutput(diagramErdStructureSnapshot.currentNodes, projectTable),
+      ),
+    [diagramErdStructureSnapshot.currentNodes, projectTable],
   );
   const previewLayoutSourceEntries = useMemo(
     () => buildPreviewLayoutSourceEntries(diagramErdStructureSnapshot.currentNodes),
@@ -525,7 +530,6 @@ export default function DslCodeEditorPanel({
 
   /** ERD → DSL 생성 함수 (useCodeEditorRefresh에 전달) */
   /** 현재 사전 투영 (DSL 생성·적용 직전 조정·미리보기가 같은 투영을 쓴다) */
-  const { projectTable } = useDictionaryProjection();
   const generate = useCallback(
     (nodes: TableNode[], edges: ERDEdge[]) =>
       generateDsl(projectNodesForOutput(nodes, projectTable), edges, {
