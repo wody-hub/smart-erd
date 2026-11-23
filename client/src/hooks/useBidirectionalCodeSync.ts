@@ -67,23 +67,6 @@ interface UseBidirectionalCodeSyncReturn {
   handleGeneratedCodeChange: (text: string) => void;
   /** queue timeout 보류 상태를 수동으로 해제한다. */
   clearQueueTimeoutHold: () => void;
-  /** 수동 적용(확인 승인) 쓰기 직전에 부른다: 이 쓰기가 만드는 문서 리비전을 자기 쓰기로 인식한다. */
-  beginManualApply: () => void;
-  /**
-   * 수동 적용이 끝나면 부른다. 성공이면 기준선을 적용한 파싱 결과의 원문·해시로 바꾸고(원문을 모르면 비움),
-   * 그 쓰기의 리비전을 원격 변경 대기로 만들지 않는다. 실패면 자기 쓰기 예약을 지운다.
-   *
-   * @param applied       적용 성공 여부
-   * @param appliedText   적용한 파싱 결과를 만든 원문 (모르면 null)
-   * @param appliedHash   적용한 파싱 결과의 해시
-   * @param revisionAfter 쓰기 직후 문서 리비전 해시
-   */
-  endManualApply: (
-    applied: boolean,
-    appliedText: string | null,
-    appliedHash: string | null,
-    revisionAfter: string,
-  ) => void;
   /** 동기화 상태 */
   syncStatus: SyncStatus;
   /** draft reconcile 상태 */
@@ -140,19 +123,9 @@ export function useBidirectionalCodeSync({
   const lockBlockedSinceRef = useRef<number | null>(null);
   const autoApplyBlockedRef = useRef(false);
   const lastAppliedSchemaHashRef = useRef<string | null>(null);
-  /**
-   * 마지막으로 ERD에 반영한 코드 텍스트. 사전 변경은 같은 텍스트를 다시 파싱해 스키마 해시만 바꾸므로,
-   * 텍스트가 그대로면 자동 반영을 다시 실행하지 않는다(사전 변경만으로는 문서에 쓰지 않는다, I1).
-   */
-  const lastAppliedCodeTextRef = useRef<string | null>(null);
   const lastObservedErdRevisionRef = useRef<string | null>(null);
   const pendingErdSyncRevisionRef = useRef<string | null>(null);
   const suppressNextErdSyncRef = useRef(false);
-  /**
-   * 진행 중이거나 아직 관찰하지 않은 수동 적용 쓰기. expected가 null이면 쓰기 직후 리비전을 아직 모른다.
-   * 사용자 입력(originRef 변경)과 무관하게 유지되어, 승인 직후 편집해도 자기 쓰기를 원격 변경으로 보지 않는다.
-   */
-  const manualSelfWriteRef = useRef<{ expected: string | null } | null>(null);
   /**
    * 초기 sync의 리비전 변경을 흡수할 수 있는 상태인지 여부.
    *
@@ -227,17 +200,6 @@ export function useBidirectionalCodeSync({
       return;
     }
     if (lastObservedErdRevisionRef.current !== currentRevisionHash) {
-      const selfWrite = manualSelfWriteRef.current;
-      if (selfWrite && (selfWrite.expected == null || selfWrite.expected === currentRevisionHash)) {
-        // 수동 적용(승인)의 자기 쓰기: 원격 변경 대기로 만들지 않는다(자동 반영의 자기 쓰기와 같은 처리).
-        // 승인 직후 시작한 편집의 기준 리비전도 자기 쓰기 뒤로 옮겨 stale로 버리지 않는다.
-        manualSelfWriteRef.current = null;
-        if (parseBaseRevisionHashRef.current === lastObservedErdRevisionRef.current) {
-          parseBaseRevisionHashRef.current = currentRevisionHash;
-        }
-        acceptCurrentRevision(syncStatusRef.current);
-        return;
-      }
       lastObservedErdRevisionRef.current = currentRevisionHash;
       if (suppressNextErdSyncRef.current && originRef.current === 'code-auto-sync') {
         suppressNextErdSyncRef.current = false;
@@ -403,9 +365,6 @@ export function useBidirectionalCodeSync({
         if (parsedSchemaHash && lastAppliedSchemaHashRef.current === parsedSchemaHash) {
           return;
         }
-        if (!isClearRequest && lastAppliedCodeTextRef.current === codeText) {
-          return;
-        }
 
         if (inFlightApplyRef.current) {
           return;
@@ -423,7 +382,6 @@ export function useBidirectionalCodeSync({
             return;
           }
           lastAppliedSchemaHashRef.current = parsedSchemaHash;
-          lastAppliedCodeTextRef.current = codeText;
           userEditingSessionRef.current = false;
           setStatus(resolveCodeAutoApplyStatus(true));
         } finally {
@@ -567,49 +525,6 @@ export function useBidirectionalCodeSync({
     };
   }, [clearCodeToErdTimer, clearErdToCodeTimer]);
 
-  const beginManualApply = useCallback(() => {
-    manualSelfWriteRef.current = { expected: null };
-  }, []);
-
-  const endManualApply = useCallback(
-    (
-      applied: boolean,
-      appliedText: string | null,
-      appliedHash: string | null,
-      revisionAfter: string,
-    ) => {
-      if (!applied) {
-        manualSelfWriteRef.current = null;
-        return;
-      }
-      // 기준선: 적용한 파싱 결과의 원문·해시(최신 편집기 텍스트가 아님). 원문을 모르면 비운다.
-      lastAppliedCodeTextRef.current = appliedText;
-      lastAppliedSchemaHashRef.current = appliedText == null ? null : appliedHash;
-      userEditingSessionRef.current = false;
-      if (manualSelfWriteRef.current == null) {
-        return; // 리비전을 이미 관찰해 자기 쓰기로 수락했다
-      }
-      if (revisionAfter === lastObservedErdRevisionRef.current) {
-        manualSelfWriteRef.current = null; // 문서가 바뀌지 않았다
-        return;
-      }
-      if (pendingErdSyncRevisionRef.current === revisionAfter) {
-        // 이미 원격 대기로 표시됐다면 자기 쓰기로 되돌린다.
-        manualSelfWriteRef.current = null;
-        pendingErdSyncRevisionRef.current = null;
-        if (parseBaseRevisionHashRef.current === lastObservedErdRevisionRef.current) {
-          parseBaseRevisionHashRef.current = revisionAfter;
-        }
-        lastObservedErdRevisionRef.current = revisionAfter;
-        setPendingRemoteRevision(undefined);
-        setLastAcceptedRevision(revisionAfter || undefined);
-        return;
-      }
-      manualSelfWriteRef.current = { expected: revisionAfter };
-    },
-    [],
-  );
-
   const draftState = useMemo<DraftState>(() => {
     const parseStatus: DraftParseStatus = parsing
       ? 'parsing'
@@ -657,8 +572,6 @@ export function useBidirectionalCodeSync({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
-    beginManualApply,
-    endManualApply,
     syncStatus,
     draftState,
   };

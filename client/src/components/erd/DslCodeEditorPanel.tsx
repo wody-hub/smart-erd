@@ -32,9 +32,7 @@ import DslAssistPopup from './DslAssistPopup';
 import QuickTermDialog from './QuickTermDialog';
 import QuickDomainDialog from './QuickDomainDialog';
 import { DSL_LANGUAGE_ID, registerDslLanguage } from '@/lib/monaco-dsl-language';
-import type { DdlParseResult } from '@/lib/ddl-parser';
 import type { DslDictionary, DslParseResult } from '@/lib/dsl-parser';
-import { resolveAppliedSourceText } from '@/lib/code-sync-applied-source';
 import { parseDsl } from '@/lib/dsl-parser';
 import { generateDsl } from '@/lib/dsl-generator';
 import { projectNodesForOutput } from '@/lib/dictionary-projection';
@@ -312,13 +310,6 @@ export default function DslCodeEditorPanel({
   const lastSharedDraftTextKeyRef = useRef<string | null>(null);
   /** 마지막으로 승격을 판정한 레거시 원문 키 — 사전 등록만으로 같은 원문을 다시 승격하지 않는다(C2) */
   const lastLegacyPromotionKeyRef = useRef<string | null>(null);
-  /** 수동 적용 직전 포맷·재파싱한 결과와 그 원문 (기준선은 적용한 결과의 원문) */
-  const resolvedForApplyRef = useRef<{ result: DdlParseResult; text: string } | null>(null);
-  /** 동기화 훅의 수동 적용 알림 (훅이 아래에서 만들어지므로 ref로 잇는다) */
-  const manualApplySyncRef = useRef<Pick<
-    ReturnType<typeof useBidirectionalCodeSync>,
-    'beginManualApply' | 'endManualApply'
-  > | null>(null);
   const draftHydrationSourceRef = useRef<
     'shared' | 'shared-structure' | 'local' | 'generated' | null
   >(null);
@@ -452,12 +443,6 @@ export default function DslCodeEditorPanel({
     dictionary,
   });
   dslTextValueRef.current = dslText;
-  /** 현재 파싱 결과와 그 원문 (수동 적용 기준선을 "적용한 결과의 원문"으로 정하는 데 쓴다) */
-  const parsedSourceRef = useRef<{ result: DdlParseResult | null; text: string | null }>({
-    result: null,
-    text: null,
-  });
-  parsedSourceRef.current = { result: parseResult?.result ?? null, text: parsedText };
   const handleScopedDslChange = useCallback(
     (value: string | undefined) => {
       dslTextScopeKeyRef.current = editorScopeKey;
@@ -685,25 +670,8 @@ export default function DslCodeEditorPanel({
       const formatted = getFormattedDslTextForApply();
       if (!formatted) return null;
       const reparsed = parseDsl(formatted, dictionary).result;
-      if (reparsed.errors.length > 0) return null;
-      resolvedForApplyRef.current = { result: reparsed, text: formatted };
-      return reparsed;
+      return reparsed.errors.length > 0 ? null : reparsed;
     },
-    // 수동 적용(승인)의 문서 쓰기는 자기 쓰기다: 원격 변경 대기를 만들지 않고, 기준선은 적용한 결과의 원문.
-    onManualApplyStart: useCallback(() => manualApplySyncRef.current?.beginManualApply(), []),
-    onManualApplySettled: useCallback(
-      (applied: boolean, appliedParseResult: DdlParseResult | null) =>
-        manualApplySyncRef.current?.endManualApply(
-          applied,
-          resolveAppliedSourceText(appliedParseResult, [
-            [resolvedForApplyRef.current?.result, resolvedForApplyRef.current?.text],
-            [parsedSourceRef.current.result, parsedSourceRef.current.text],
-          ]),
-          appliedParseResult ? buildParsedSchemaHash(appliedParseResult) : null,
-          diagramErdStructureSnapshot.readCurrentRevisionHash(),
-        ),
-      [diagramErdStructureSnapshot],
-    ),
     beforeManualApply: useCallback(() => {
       if (!persistDraft) {
         return true;
@@ -1031,8 +999,6 @@ export default function DslCodeEditorPanel({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
-    beginManualApply,
-    endManualApply,
     syncStatus,
     draftState,
   } = useBidirectionalCodeSync({
@@ -1052,7 +1018,6 @@ export default function DslCodeEditorPanel({
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
   });
-  manualApplySyncRef.current = { beginManualApply, endManualApply };
 
   const isPersistedDraftStale = codeModeDraftPersistStatus === 'stale';
 

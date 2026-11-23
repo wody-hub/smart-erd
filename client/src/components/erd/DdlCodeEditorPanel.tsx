@@ -37,7 +37,6 @@ import { useRemoteEditLocks } from '@/hooks/useRemoteEditLocks';
 import { useEditorCursorGuard } from '@/hooks/useEditorCursorGuard';
 import { DSL_TABLE_KEYWORD, DSL_COLUMN_OPTIONS } from '@/lib/dsl-keywords';
 import { buildParsedSchemaHash } from '@/lib/code-sync-schema-hash';
-import { resolveAppliedSourceText } from '@/lib/code-sync-applied-source';
 import type {
   CodeEditorNavigableTable,
   CodeEditorTableFocusRequest,
@@ -410,21 +409,9 @@ function SqlDdlEditor({
   const hasRemoteEditLocks = remoteEditLocks.hasTableLocks;
   const diagramErdStructureSnapshot = useDiagramErdStructureSnapshot();
 
-  const { dbms, ddlText, parseResult, parsedText, parsing, handleDdlChange, handleDbmsChange } =
-    useDdlParse({
-      persistDbms: true,
-    });
-  /** 현재 파싱 결과와 그 원문 (수동 적용 기준선을 "적용한 결과의 원문"으로 정하는 데 쓴다) */
-  const parsedSourceRef = useRef<{ result: DdlParseResult | null; text: string | null }>({
-    result: null,
-    text: null,
+  const { dbms, ddlText, parseResult, parsing, handleDdlChange, handleDbmsChange } = useDdlParse({
+    persistDbms: true,
   });
-  parsedSourceRef.current = { result: parseResult, text: parsedText };
-  /** 동기화 훅의 수동 적용 알림 (훅이 아래에서 만들어지므로 ref로 잇는다) */
-  const manualApplySyncRef = useRef<Pick<
-    ReturnType<typeof useBidirectionalCodeSync>,
-    'beginManualApply' | 'endManualApply'
-  > | null>(null);
   /** 현재 사전 투영 (DDL 생성과 적용 직전 사전 상태 조정이 같은 투영을 쓴다) */
   const { projectTable, verified: isDictionaryVerified } = useDictionaryProjection();
   const dictionaryProjection = useMemo(() => ({ projectTable }), [projectTable]);
@@ -446,20 +433,6 @@ function SqlDdlEditor({
     // SQL DDL 전체 적용도 쓰기용으로 확인된 사전에서만 한다(미확인 참조를 지우지 않도록).
     isDictionaryComplete: isDictionaryVerified,
     dictionaryProjection,
-    // 수동 적용(승인)의 문서 쓰기는 자기 쓰기다: 원격 변경 대기를 만들지 않고, 기준선은 적용한 결과의 원문.
-    onManualApplyStart: useCallback(() => manualApplySyncRef.current?.beginManualApply(), []),
-    onManualApplySettled: useCallback(
-      (applied: boolean, appliedParseResult: DdlParseResult | null) =>
-        manualApplySyncRef.current?.endManualApply(
-          applied,
-          resolveAppliedSourceText(appliedParseResult, [
-            [parsedSourceRef.current.result, parsedSourceRef.current.text],
-          ]),
-          appliedParseResult ? buildParsedSchemaHash(appliedParseResult) : null,
-          diagramErdStructureSnapshot.readCurrentRevisionHash(),
-        ),
-      [diagramErdStructureSnapshot],
-    ),
   });
 
   /** ERD → SQL DDL 생성 함수 (useCodeEditorRefresh에 전달) */
@@ -493,8 +466,6 @@ function SqlDdlEditor({
     handleUserCodeChange,
     handleGeneratedCodeChange,
     clearQueueTimeoutHold,
-    beginManualApply,
-    endManualApply,
     syncStatus,
     draftState,
   } = useBidirectionalCodeSync({
@@ -512,7 +483,6 @@ function SqlDdlEditor({
     currentErdRevisionHash: diagramErdStructureSnapshot.currentRevisionHash,
     applyParsedToErd,
   });
-  manualApplySyncRef.current = { beginManualApply, endManualApply };
 
   const handleApplyWithSyncReset = useCallback(() => {
     if (isCodeEditorApplyBlocked(draftState)) {
