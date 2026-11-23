@@ -133,6 +133,7 @@ test('결정 1·②: 용어 연결 컬럼에 용어 도메인과 다른 타입�
 test('결정 1: 해제된 컬럼의 도메인·타입은 사용자 값이라 위반이 아니다', () => {
   const base = parsed();
   base.tables[0].columns[0].domainId = 13;
+  base.tables[0].columns[0].domainExplicit = true;
   base.tables[0].columns[0].type = 'VARCHAR(10)';
   const { result, violation } = reconcileParsedDictionaryState(base, CURRENT, projectTable);
   assert.equal(violation, undefined);

@@ -779,6 +779,7 @@ function resolveColumn(
   const physicalName = colTerm.physicalName;
   const termId = colTerm.termId;
   let domainId = colTerm.domainId;
+  let domainExplicit = false;
   let physicalType = 'VARCHAR(255)';
 
   pushPhysicalNameHint(
@@ -813,6 +814,7 @@ function resolveColumn(
     if (explicitDomain) {
       domainId = explicitDomain.id;
       physicalType = explicitDomain.physicalType;
+      domainExplicit = true;
     } else {
       diagnostics.push({
         messageKey: 'erd.dsl.error.unknownDomain',
@@ -906,6 +908,7 @@ function resolveColumn(
     logicalName: rawCol.logicalName,
     termId,
     domainId,
+    ...(domainExplicit ? { domainExplicit: true } : {}),
   });
 
   colPhysicalMap.set(rawCol.logicalName, physicalName);

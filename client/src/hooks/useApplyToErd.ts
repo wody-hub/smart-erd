@@ -450,8 +450,8 @@ export function useApplyToErd({
         if (source === 'manual') {
           const args = { table: violation.table, column: violation.column ?? '' };
           toast.error(
-            violation.reason === 'ambiguous'
-              ? t('erd.codeEditor.ambiguousApply', args)
+            violation.reason === 'duplicate-name'
+              ? t('erd.codeEditor.duplicatePhysicalNameApply', args)
               : t('erd.codeEditor.termOwnsDomainApply', args),
           );
         }

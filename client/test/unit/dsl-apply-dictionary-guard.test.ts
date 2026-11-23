@@ -63,6 +63,7 @@ function seedDoc(): Y.Doc {
   doc.transact(() => {
     const table = new Y.Map<unknown>();
     table.set('label', 'user');
+    table.set('logicalTableName', '사용자');
     const position = new Y.Map<number>();
     position.set('x', 0);
     position.set('y', 0);
@@ -90,6 +91,7 @@ const BEFORE_NODES = [
     position: { x: 0, y: 0 },
     data: {
       label: 'user',
+      logicalTableName: '사용자',
       columns: [
         {
           id: 'col-1',

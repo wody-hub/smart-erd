@@ -21,6 +21,8 @@ export interface ParsedColumn {
   termId?: number;
   /** DSL 파서에서 해석된 Domain ID */
   domainId?: number;
+  /** 사용자가 텍스트에 `:도메인`을 명시했는지 (용어에서 파생된 도메인과 구분; 적용 시 명시한 도메인만 기록) */
+  domainExplicit?: boolean;
   /** 문서에서 사용자가 연결 해제한 컬럼 (DSL 적용 시 보존) */
   termUnlinked?: boolean;
 }
