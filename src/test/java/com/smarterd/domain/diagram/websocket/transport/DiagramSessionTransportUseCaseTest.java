@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.model.JoinResult;
 import com.smarterd.domain.diagram.websocket.model.LeaveResult;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
@@ -56,7 +57,7 @@ class DiagramSessionTransportUseCaseTest {
         final var roomManager = mock(DiagramRoomManager.class);
         final var useCase = new DiagramSessionTransportUseCase(roomManager);
         final var session = mock(WebSocketSession.class);
-        final var leaveResult = new LeaveResult(false, new byte[0], null, null, 0L);
+        final var leaveResult = new LeaveResult(false, DrainedUpdates.EMPTY, null, null, 0L);
         when(session.getId()).thenReturn("session-1");
 
         when(roomManager.findDiagramIdBySessionId("session-1")).thenReturn(100L);

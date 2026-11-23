@@ -215,19 +215,51 @@ final class DiagramUpdateBuffer {
      * 영속된 전체 상태를 방에도 두므로, 커밋과 이 호출 사이에 다른 저장이 DB를 비워도 방은 그 정보를 잃지 않고
      * 다음 flush가 되살린다. 전체 상태는 persisted=true라 상한에 들지 않는다(리뷰 21·23·25).</p>
      *
+     * <p>영속 항목 보유 총량에는 상한이 있다: 넘으면 가장 오래된 영속 항목부터 버퍼에서 뺀다(이미 DB에 있으므로 일반
+     * 경로 무손실). 가장 새 전체 상태는 크기와 무관하게 남기고, 미flush 항목은 절대 빼지 않는다. dev는 항상 마지막 전체
+     * 상태 1개만 보유하므로 이 버퍼의 영속 보유량은 언제나 dev 이상이다(리뷰 26).</p>
+     *
      * @param diagramId 다이어그램 ID
      * @param fullStateUpdate 영속된 전체 상태 update
      * @param covered 전체 상태가 덮는 update 판정
-     * @return 제거한 update 수
+     * @param maxPersistedBytes 영속 항목 보유 총량 상한 (바이트)
+     * @return 제거한 update 수 (덮인 항목 + 상한 초과로 뺀 오래된 영속 항목)
      */
-    int supersedeUpdates(Long diagramId, byte[] fullStateUpdate, Predicate<byte[]> covered) {
+    int supersedeUpdates(Long diagramId, byte[] fullStateUpdate, Predicate<byte[]> covered, long maxPersistedBytes) {
         final var updates = listOf(diagramId);
-        final var removedCount = removeMatching(diagramId, updates, (item) -> covered.test(item.bytes()));
+        var removedCount = removeMatching(diagramId, updates, (item) -> covered.test(item.bytes()));
         synchronized (updates) {
             updates.add(0, BufferedUpdate.persisted(fullStateUpdate));
+            removedCount += evictOldestPersisted(updates, maxPersistedBytes);
         }
         markDirty(diagramId);
         return removedCount;
+    }
+
+    /**
+     * 영속 항목 총량이 상한을 넘는 동안 가장 오래된(리스트 뒤쪽) 영속 항목을 뺀다. 맨 앞(가장 새) 영속 항목은 남긴다.
+     *
+     * @param updates 항목 리스트 (호출자가 락을 쥔 상태)
+     * @param maxPersistedBytes 영속 항목 보유 총량 상한
+     * @return 뺀 항목 수
+     */
+    private static int evictOldestPersisted(List<BufferedUpdate> updates, long maxPersistedBytes) {
+        var persistedBytes = 0L;
+        for (final var item : updates) {
+            if (item.persisted()) {
+                persistedBytes += item.bytes().length;
+            }
+        }
+        var evicted = 0;
+        for (var index = updates.size() - 1; index > 0 && persistedBytes > maxPersistedBytes; index--) {
+            final var item = updates.get(index);
+            if (item.persisted()) {
+                updates.remove(index);
+                persistedBytes -= item.bytes().length;
+                evicted++;
+            }
+        }
+        return evicted;
     }
 
     /**

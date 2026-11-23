@@ -135,7 +135,12 @@ final class DiagramRoomUpdateSupport {
      */
     int supersedeUpdates(Long diagramId, byte[] fullStateUpdate, Predicate<byte[]> covered) {
         synchronized (getFlushLock(diagramId)) {
-            return updateBuffer.supersedeUpdates(diagramId, fullStateUpdate, covered);
+            return updateBuffer.supersedeUpdates(
+                diagramId,
+                fullStateUpdate,
+                covered,
+                webSocketProperties.getMaxAccumulatedUpdatesSize()
+            );
         }
     }
 

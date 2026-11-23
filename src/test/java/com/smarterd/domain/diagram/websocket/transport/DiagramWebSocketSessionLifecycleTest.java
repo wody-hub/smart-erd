@@ -12,6 +12,7 @@ import com.smarterd.application.diagram.model.DiagramPresenceSnapshotPayload;
 import com.smarterd.application.diagram.model.DiagramSessionJoinCompletion;
 import com.smarterd.application.diagram.model.DiagramSessionLeaveCompletion;
 import com.smarterd.application.diagram.port.DiagramSessionRef;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.model.JoinRejectionReason;
 import com.smarterd.domain.diagram.websocket.model.JoinResult;
 import com.smarterd.domain.diagram.websocket.model.LeaveResult;
@@ -150,7 +151,7 @@ class DiagramWebSocketSessionLifecycleTest {
             legacyPresencePort
         );
         final var session = mock(WebSocketSession.class);
-        final var leaveResult = new LeaveResult(false, new byte[0], null, null, 0L);
+        final var leaveResult = new LeaveResult(false, DrainedUpdates.EMPTY, null, null, 0L);
 
         when(session.getId()).thenReturn("session-1");
         when(diagramSessionTransportUseCase.close(session, null, null)).thenReturn(
@@ -163,7 +164,7 @@ class DiagramWebSocketSessionLifecycleTest {
         verify(completeLeaveUseCase).complete(
             new DiagramSessionRef("session-1"),
             100L,
-            new DiagramSessionLeaveCompletion(false, new byte[0], null, null, 0L)
+            new DiagramSessionLeaveCompletion(false, DrainedUpdates.EMPTY, null, null, 0L)
         );
         verifyNoMoreInteractions(completeJoinUseCase);
         verifyNoMoreInteractions(legacyPresencePort);
@@ -190,7 +191,7 @@ class DiagramWebSocketSessionLifecycleTest {
         );
         final var session = mock(WebSocketSession.class);
         final var info = sessionInfo();
-        final var leaveResult = new LeaveResult(false, new byte[0], "epoch-1", "user-1", 3L);
+        final var leaveResult = new LeaveResult(false, DrainedUpdates.EMPTY, "epoch-1", "user-1", 3L);
 
         when(session.getId()).thenReturn("session-1");
         when(diagramSessionTransportUseCase.close(session, info.diagramId(), info.userId())).thenReturn(
@@ -202,7 +203,7 @@ class DiagramWebSocketSessionLifecycleTest {
         verify(completeLeaveUseCase).complete(
             new DiagramSessionRef("session-1"),
             info.diagramId(),
-            new DiagramSessionLeaveCompletion(false, new byte[0], "epoch-1", "user-1", 3L)
+            new DiagramSessionLeaveCompletion(false, DrainedUpdates.EMPTY, "epoch-1", "user-1", 3L)
         );
         verify(legacyPresencePort).broadcastPeerLeftLegacy(
             info.diagramId(),

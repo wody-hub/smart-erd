@@ -16,6 +16,7 @@ import com.smarterd.config.websocket.WebSocketProperties;
 import com.smarterd.domain.diagram.collaboration.DiagramCollaborationResourceKeyFactory;
 import com.smarterd.domain.diagram.collaboration.DiagramCollaborationSessionMetadataPolicy;
 import com.smarterd.domain.diagram.service.DiagramSnapshotService;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.model.LeaveResult;
 import com.smarterd.domain.diagram.websocket.relay.DiagramMessageContext;
 import com.smarterd.domain.diagram.websocket.relay.DiagramMessageHandler;
@@ -255,7 +256,7 @@ class DiagramWebSocketHandlerTest {
         when(session.getId()).thenReturn("session-1");
         when(session.getAttributes()).thenReturn(new HashMap<>());
         when(fixture.diagramSessionTransportUseCase().close(session, null, null)).thenReturn(
-            new DiagramSessionCloseResult(100L, new LeaveResult(false, new byte[0], null, null, 0))
+            new DiagramSessionCloseResult(100L, new LeaveResult(false, DrainedUpdates.EMPTY, null, null, 0))
         );
 
         // when

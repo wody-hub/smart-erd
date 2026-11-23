@@ -1,5 +1,6 @@
 package com.smarterd.domain.diagram.websocket.room;
 
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.model.LeaveResult;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.socket.WebSocketSession;
@@ -55,7 +56,7 @@ final class DiagramRoomLeaveSupport {
             }
             return new LeaveResult(
                 false,
-                new byte[0],
+                DrainedUpdates.EMPTY,
                 presenceLeaveResult.roomEpoch(),
                 presenceLeaveResult.leftUserId(),
                 presenceLeaveResult.leftPresenceVersion()
@@ -158,7 +159,7 @@ final class DiagramRoomLeaveSupport {
     ) {
         sessionRegistry.removeRoomIfSame(diagramId, sessions);
         presenceManager.removeRoom(diagramId);
-        final var drained = updateBuffer.drainAndMergeUpdates(diagramId).merged();
+        final var drained = updateBuffer.drainAndMergeUpdates(diagramId);
         updateBuffer.removeDiagram(diagramId);
         return new LeaveResult(
             true,
@@ -175,6 +176,6 @@ final class DiagramRoomLeaveSupport {
      * @return 빈 퇴장 결과
      */
     private LeaveResult emptyResult() {
-        return new LeaveResult(false, new byte[0], null, null, 0);
+        return new LeaveResult(false, DrainedUpdates.EMPTY, null, null, 0);
     }
 }

@@ -227,7 +227,10 @@ class DiagramSnapshotClientStateRaceTest {
             state[0] = (byte) i;
             assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", state, false)).isTrue();
         }
-        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).hasSize(3);
+        // 리뷰 26: 영속 항목 보유 총량 상한(10MiB) — 5.3MB 두 개는 넘으므로 가장 새 상태 1개만 남는다(dev와 동일)
+        final var buffered = YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID));
+        assertThat(buffered).hasSize(1);
+        assertThat(buffered.getFirst()[0]).isEqualTo((byte) 3);
 
         final var nextEdit = new byte[26];
         nextEdit[0] = 9;
@@ -235,7 +238,7 @@ class DiagramSnapshotClientStateRaceTest {
             .as("영속 완료 전체 상태들은 상한에 세지 않는다")
             .isTrue();
         assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID)))
-            .hasSize(4)
+            .hasSize(2)
             .last()
             .isEqualTo(nextEdit);
     }
@@ -288,5 +291,65 @@ class DiagramSnapshotClientStateRaceTest {
         assertThat(storedFrames()).containsExactly(SEED, fullState, fullState);
         assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
         assertThat(storedFrames()).containsExactly(SEED, fullState);
+    }
+
+    @Test
+    @DisplayName(
+        "리뷰 26(2): 영속 항목 총량이 상한 안이면 모두 남고, 넘으면 가장 오래된 것부터 빠지되 미flush 항목과 최신 상태는 남는다"
+    )
+    void persistedRetentionCap_evictsOldestPersistedOnly() {
+        final var uncovered = new byte[100];
+        uncovered[0] = 8;
+        roomManager.appendUpdate(DIAGRAM_ID, uncovered);
+        final var states = new byte[4][];
+        for (var i = 1; i <= 3; i++) {
+            states[i] = new byte[4_000_000];
+            states[i][0] = (byte) i;
+            assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", states[i], false)).isTrue();
+        }
+
+        // 4MB×2 = 8MB ≤ 10MiB → [S3, S2] 유지, S1(12MB 초과분)만 제거. 미flush uncovered는 그대로.
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            states[3],
+            states[2],
+            uncovered
+        );
+
+        // 상한보다 큰 단일 전체 상태도 최신이면 남는다(dev와 같이 마지막 1개는 항상 보유)
+        final var huge = new byte[12_000_000];
+        huge[0] = 4;
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", huge, false)).isTrue();
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(huge, uncovered);
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, new byte[21])).isTrue();
+    }
+
+    @Test
+    @DisplayName("리뷰 26(1): 마지막 퇴장 flush가 실패해 복원돼도 영속 표시가 유지되어 재접속 후 21B 편집이 수락된다")
+    void leaveFlushFailure_restoresPersistedMarks() {
+        final var fullState = new byte[10_465_779];
+        fullState[0] = 7;
+        final var uncovered = new byte[32_786];
+        uncovered[0] = 8;
+        roomManager.appendUpdate(DIAGRAM_ID, uncovered);
+        assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", fullState, false)).isTrue();
+
+        // 퇴장 경로: drain한 묶음(표시 포함)을 그대로 넘기고, 저장 실패 시 그 묶음으로 복원한다
+        final var drained = roomManager.drainAndMergeUpdates(DIAGRAM_ID);
+        final var useCase = new com.smarterd.application.diagram.command.FlushDiagramDrainedUpdatesUseCase(
+            roomManager,
+            service
+        );
+        when(repositoryMock.findContentRevisionForUpdate(DIAGRAM_ID))
+            .thenThrow(new IllegalStateException("db down"))
+            .thenReturn(5L);
+        useCase.flush(DIAGRAM_ID, drained);
+
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
+            fullState,
+            uncovered
+        );
+        final var nextEdit = new byte[21];
+        nextEdit[0] = 9;
+        assertThat(roomManager.appendUpdate(DIAGRAM_ID, nextEdit)).isTrue();
     }
 }

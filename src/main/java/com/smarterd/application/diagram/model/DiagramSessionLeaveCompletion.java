@@ -1,6 +1,6 @@
 package com.smarterd.application.diagram.model;
 
-import java.util.Arrays;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import java.util.Objects;
 
 /**
@@ -9,20 +9,20 @@ import java.util.Objects;
 public final class DiagramSessionLeaveCompletion {
 
     private final boolean roomEmpty;
-    private final byte[] drainedUpdates;
+    private final DrainedUpdates drainedUpdates;
     private final String roomEpoch;
     private final String leftUserId;
     private final long leftPresenceVersion;
 
     public DiagramSessionLeaveCompletion(
         boolean roomEmpty,
-        byte[] drainedUpdates,
+        DrainedUpdates drainedUpdates,
         String roomEpoch,
         String leftUserId,
         long leftPresenceVersion
     ) {
         this.roomEmpty = roomEmpty;
-        this.drainedUpdates = drainedUpdates == null ? null : Arrays.copyOf(drainedUpdates, drainedUpdates.length);
+        this.drainedUpdates = drainedUpdates == null ? DrainedUpdates.EMPTY : drainedUpdates;
         this.roomEpoch = roomEpoch;
         this.leftUserId = leftUserId;
         this.leftPresenceVersion = leftPresenceVersion;
@@ -32,8 +32,8 @@ public final class DiagramSessionLeaveCompletion {
         return roomEmpty;
     }
 
-    public byte[] drainedUpdates() {
-        return drainedUpdates == null ? null : Arrays.copyOf(drainedUpdates, drainedUpdates.length);
+    public DrainedUpdates drainedUpdates() {
+        return drainedUpdates;
     }
 
     public String roomEpoch() {
@@ -59,7 +59,7 @@ public final class DiagramSessionLeaveCompletion {
         return (
             roomEmpty == that.roomEmpty &&
             leftPresenceVersion == that.leftPresenceVersion &&
-            Arrays.equals(drainedUpdates, that.drainedUpdates) &&
+            Objects.equals(drainedUpdates, that.drainedUpdates) &&
             Objects.equals(roomEpoch, that.roomEpoch) &&
             Objects.equals(leftUserId, that.leftUserId)
         );
@@ -67,9 +67,7 @@ public final class DiagramSessionLeaveCompletion {
 
     @Override
     public int hashCode() {
-        var result = Objects.hash(roomEmpty, roomEpoch, leftUserId, leftPresenceVersion);
-        result = 31 * result + Arrays.hashCode(drainedUpdates);
-        return result;
+        return Objects.hash(roomEmpty, roomEpoch, leftUserId, leftPresenceVersion, drainedUpdates);
     }
 
     @Override
@@ -79,7 +77,7 @@ public final class DiagramSessionLeaveCompletion {
             "roomEmpty=" +
             roomEmpty +
             ", drainedUpdates=" +
-            Arrays.toString(drainedUpdates) +
+            drainedUpdates +
             ", roomEpoch=" +
             roomEpoch +
             ", leftUserId=" +

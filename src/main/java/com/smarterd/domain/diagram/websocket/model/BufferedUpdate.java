@@ -1,5 +1,8 @@
 package com.smarterd.domain.diagram.websocket.model;
 
+import java.util.Arrays;
+import java.util.Objects;
+
 /**
  * room 버퍼 항목: Yjs update 바이트와 "이미 DB에 영속됨" 표시.
  *
@@ -29,5 +32,20 @@ public record BufferedUpdate(byte[] bytes, boolean persisted) {
      */
     public static BufferedUpdate persisted(byte[] bytes) {
         return new BufferedUpdate(bytes, true);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof BufferedUpdate other && persisted == other.persisted && Arrays.equals(bytes, other.bytes);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(persisted, Arrays.hashCode(bytes));
+    }
+
+    @Override
+    public String toString() {
+        return "BufferedUpdate[bytes=" + bytes.length + "B, persisted=" + persisted + "]";
     }
 }

@@ -1,6 +1,7 @@
 package com.smarterd.application.diagram.command;
 
 import com.smarterd.domain.diagram.service.DiagramSnapshotService;
+import com.smarterd.domain.diagram.websocket.model.DrainedUpdates;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,15 +22,15 @@ public class FlushDiagramDrainedUpdatesUseCase {
      * room이 비워진 뒤 drain된 update를 flush한다.
      *
      * @param diagramId 다이어그램 ID
-     * @param drainedUpdates drain된 update
+     * @param drainedUpdates drain된 항목 묶음 (영속 표시 포함 — 실패 복원 시 표시를 유지한다, 리뷰 26)
      */
-    public void flush(Long diagramId, byte[] drainedUpdates) {
+    public void flush(Long diagramId, DrainedUpdates drainedUpdates) {
         snapshotService.clearCompactionCoolDown(diagramId);
         try {
-            if (drainedUpdates != null && drainedUpdates.length > 0) {
+            if (drainedUpdates != null && !drainedUpdates.isEmpty()) {
                 synchronized (roomManager.getFlushLock(diagramId)) {
                     try {
-                        snapshotService.saveSnapshotWithUpdates(diagramId, drainedUpdates);
+                        snapshotService.saveSnapshotWithUpdates(diagramId, drainedUpdates.merged());
                     } catch (Exception e) {
                         restoreDrainedUpdates(diagramId, drainedUpdates);
                         log.error("연결 종료 flush 실패, drain된 update 복원 (diagramId={})", diagramId, e);
@@ -41,7 +42,7 @@ public class FlushDiagramDrainedUpdatesUseCase {
         }
     }
 
-    private void restoreDrainedUpdates(Long diagramId, byte[] drainedUpdates) {
+    private void restoreDrainedUpdates(Long diagramId, DrainedUpdates drainedUpdates) {
         final var restored = roomManager.restoreUpdates(diagramId, drainedUpdates);
         if (!restored) {
             log.error("연결 종료 flush 실패 후 update 복원 실패 (diagramId={})", diagramId);
