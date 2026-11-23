@@ -34,6 +34,7 @@ public final class YjsUpdateV1Reader {
     private static final int HAS_PARENT_SUB = 0x20;
     private static final int STRUCT_GC = 0;
     private static final int STRUCT_SKIP = 10;
+    private static final int CONTENT_STRING = 4;
     private static final int TYPE_REF_XML_ELEMENT = 3;
     private static final int TYPE_REF_XML_HOOK = 5;
     private static final int TYPE_REF_MAX = 6;
@@ -84,6 +85,7 @@ public final class YjsUpdateV1Reader {
             final var client = in.readVarUint();
             var clock = in.readVarUint();
             final var ranges = structs.computeIfAbsent(client, (k) -> new ArrayList<>());
+            var previousStringEndsWithReplacement = false;
             for (var j = 0; j < numStructs; j++) {
                 final var info = in.readUint8();
                 final var kind = info & STRUCT_TYPE_MASK;
@@ -93,6 +95,14 @@ public final class YjsUpdateV1Reader {
                 } else {
                     length = readItem(in, info);
                 }
+                // Yjs가 서로게이트 쌍 사이에서 Item을 쪼개면 연속 clock의 두 ContentString이 각각 U+FFFD로 끝나고
+                // 시작한다(짝 잃은 서로게이트의 UTF-8 인코딩). clock·길이는 원본과 같아도 내용이 달라 덮음 판정을 할 수
+                // 없으므로 해석 불가로 본다. U+FFFD 자체는 정상 문자이므로 이 인접 쌍만 본다(리뷰 22).
+                final var isString = kind == CONTENT_STRING;
+                if (isString && previousStringEndsWithReplacement && in.lastStringStartsWithReplacement()) {
+                    throw new MalformedYjsUpdateException("surrogate pair split across items");
+                }
+                previousStringEndsWithReplacement = isString && in.lastStringEndsWithReplacement();
                 if (kind != STRUCT_SKIP) {
                     ranges.add(new ClockRange(clock, clock + length));
                 }

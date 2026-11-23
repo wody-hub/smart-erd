@@ -1,6 +1,8 @@
 package com.smarterd.domain.diagram.service;
 
+import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -81,14 +83,7 @@ final class DiagramRealtimeSnapshotStateSupport {
             return;
         }
 
-        // persisted snapshot에는 클라이언트 상태가 기존 프레임과 무손실로 병합됐다. room 버퍼를 그 상태로 교체하면
-        // 클라이언트가 인코딩한 뒤 서버가 받은 다른 클라이언트의 update가 사라진다(QA r23). 버퍼는 그대로 두고
-        // 다음 flush가 이어 붙이게 한다(중복 적용 안전). 캐시는 비워 다음 조회가 커밋된 DB를 읽게 한다.
-        // 영속된 전체 상태가 덮는 버퍼 update는 지워 버퍼 상한이 다음 편집을 거부하지 않게 한다(리뷰 21).
-        synchronized (roomManager.getFlushLock(diagramId)) {
-            cacheSupport.removeSnapshot(diagramId);
-            final var pruned = DiagramSnapshotFrameReducer.pruneRoomBuffer(roomManager, diagramId, fullStateUpdate);
-            log.debug("authoritative 저장 후 버퍼 정리: diagramId={}, pruned={}", diagramId, pruned);
-        }
+        cacheSupport.cacheSnapshot(diagramId, YjsUpdateFormat.encode(List.of(fullStateUpdate)));
+        roomManager.replaceUpdates(diagramId, fullStateUpdate);
     }
 }

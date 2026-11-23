@@ -32,7 +32,6 @@ public class DiagramSnapshotService implements SmartLifecycle {
     private final DiagramSnapshotCompactionSupport compactionSupport;
     private final DiagramSnapshotFlushSupport flushSupport;
     private final DiagramSnapshotLifecycleSupport lifecycleSupport;
-    private final DiagramRoomManager roomManager;
 
     /**
      * @param diagramRepository 다이어그램 레포지토리
@@ -46,10 +45,9 @@ public class DiagramSnapshotService implements SmartLifecycle {
         DiagramRoomManager roomManager,
         TransactionTemplate transactionTemplate
     ) {
-        this.roomManager = roomManager;
         final var encodingSupport = new DiagramSnapshotEncodingSupport();
         this.cacheSupport = new DiagramSnapshotCacheSupport(diagramRepository, encodingSupport);
-        this.compactionSupport = new DiagramSnapshotCompactionSupport(diagramRepository, cacheSupport);
+        this.compactionSupport = new DiagramSnapshotCompactionSupport(diagramRepository, cacheSupport, encodingSupport);
         this.persistenceSupport = new DiagramSnapshotPersistenceSupport(diagramRepository, roomManager, cacheSupport);
         this.realtimeStateSupport = new DiagramRealtimeSnapshotStateSupport(
             roomManager,
@@ -189,22 +187,16 @@ public class DiagramSnapshotService implements SmartLifecycle {
     }
 
     /**
-     * 컴팩션된 스냅샷으로 기존 ydocSnapshot을 무손실로 줄인다 (덮이지 않는 프레임·drain된 update는 보존).
-     * 결과가 기존(+drain분)보다 크면 거부한다.
+     * 컴팩션된 스냅샷으로 기존 ydocSnapshot을 교체한다.
+     * 크기 비교 검증을 수행하여 컴팩션 결과가 기존보다 큰 경우 거부한다.
      *
      * @param diagramId        다이어그램 ID
      * @param compactedUpdate  클라이언트가 전송한 컴팩션 바이트 (단일 Yjs update)
-     * @param drainedUpdates   같은 flush 락 아래에서 drain한 버퍼 update (YLPF, 없으면 null)
      * @return 교체 성공 여부
      */
     @Transactional
-    public boolean replaceSnapshot(Long diagramId, byte[] compactedUpdate, byte[] drainedUpdates) {
-        return compactionSupport.replaceSnapshot(diagramId, compactedUpdate, drainedUpdates);
-    }
-
-    /** 영속된 전체 상태가 덮는 room 버퍼 update를 제거한다 (flush 락 아래, 커밋 뒤). @param diagramId 다이어그램 ID @param fullStateUpdate 영속된 전체 상태 @return 제거 수 */
-    public int pruneRoomBufferCoveredBy(Long diagramId, byte[] fullStateUpdate) {
-        return DiagramSnapshotFrameReducer.pruneRoomBuffer(roomManager, diagramId, fullStateUpdate);
+    public boolean replaceSnapshot(Long diagramId, byte[] compactedUpdate) {
+        return compactionSupport.replaceSnapshot(diagramId, compactedUpdate);
     }
 
     /**

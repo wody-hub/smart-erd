@@ -20,6 +20,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -101,19 +103,6 @@ class DiagramSnapshotClientStateRaceTest {
     }
 
     @Test
-    @DisplayName("authoritative 저장 정렬: room 버퍼의 update를 잃지 않는다(교체하지 않음)")
-    void authoritativeReconcile_keepsBufferedUpdates() {
-        final byte[] bufferedLate = { 52 };
-        roomManager.appendUpdate(DIAGRAM_ID, bufferedLate);
-
-        service.reconcileRealtimeStateWithPersistedContentAfterCommit(DIAGRAM_ID, CLIENT_STATE);
-
-        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).anySatisfy((frame) ->
-            assertThat(frame).isEqualTo(bufferedLate)
-        );
-    }
-
-    @Test
     @DisplayName("persistOnlyIfMissing: 기존 snapshot이 있으면 저장하지 않고 버퍼도 그대로다")
     void persistOnlyIfMissing_keepsExistingSnapshotAndBuffer() {
         final byte[] late = { 61 };
@@ -162,20 +151,44 @@ class DiagramSnapshotClientStateRaceTest {
     }
 
     @Test
-    @DisplayName("리뷰 21: authoritative 저장 정렬과 압축 성공 뒤에도 덮는 버퍼 프레임만 제거된다")
-    void authoritativeReconcileAndCompaction_pruneCoveredFrames() {
+    @DisplayName(
+        "리뷰 22: 커밋과 콜백 사이에 다른 저장이 DB를 비웠으면 콜백은 DB에 없는 프레임을 버퍼에서 지우지 않는다"
+    )
+    void delayedCallback_prunesOnlyFramesPersistedAtCallbackTime() {
         final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
-        for (final var frame : scenario.frames()) {
-            roomManager.appendUpdate(DIAGRAM_ID, frame);
+        final var covered = scenario.frames().get(0);
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", scenario.fullState(), false)).isTrue();
+            // 콜백이 지연된 사이: 전체 상태가 덮는 X가 방에 도착하고, 다른 저장(snapshot 없는 authoritative 저장)이 DB를 비운다
+            roomManager.appendUpdate(DIAGRAM_ID, covered);
+            stored.set(new byte[0]);
+            TransactionSynchronizationUtils.triggerAfterCommit();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
         }
 
-        service.reconcileRealtimeStateWithPersistedContentAfterCommit(DIAGRAM_ID, scenario.fullState());
-        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
-            scenario.frames().get(2)
-        );
+        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(covered);
+    }
 
-        roomManager.appendUpdate(DIAGRAM_ID, scenario.frames().get(0));
-        assertThat(service.pruneRoomBufferCoveredBy(DIAGRAM_ID, scenario.fullState())).isEqualTo(1);
+    @Test
+    @DisplayName("리뷰 22: 콜백 시점 DB에 그 정보가 남아 있으면(지연 중 다른 저장 없음) 덮인 프레임은 제거된다")
+    void delayedCallback_prunesFramesStillPersisted() {
+        final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThat(service.replaceSnapshotWithClientState(DIAGRAM_ID, "5", scenario.fullState(), false)).isTrue();
+            roomManager.appendUpdate(DIAGRAM_ID, scenario.frames().get(0));
+            roomManager.appendUpdate(DIAGRAM_ID, scenario.frames().get(2));
+            TransactionSynchronizationUtils.triggerAfterCommit();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
         assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(DIAGRAM_ID))).containsExactly(
             scenario.frames().get(2)
         );

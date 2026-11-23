@@ -21,6 +21,8 @@ final class Lib0Decoder {
 
     private final byte[] bytes;
     private int position;
+    private boolean lastStringStartsWithReplacement;
+    private boolean lastStringEndsWithReplacement;
 
     /**
      * @param bytes 읽을 바이트
@@ -114,22 +116,33 @@ final class Lib0Decoder {
 
     /**
      * ContentString을 읽어 UTF-16 코드 유닛 수(Yjs의 {@code string.length}, 즉 struct 길이)를 돌려준다.
-     *
-     * <p>경계가 U+FFFD인 문자열은 해석 불가로 본다: Yjs가 서로게이트 쌍 사이에서 Item을 쪼개면 각 조각의 짝 잃은
-     * 서로게이트가 U+FFFD로 인코딩되어 clock·길이는 같아도 내용이 원본과 다르다. 그런 프레임은 보존해야 재오픈 시
-     * 원본 조각이 먼저 적용된다(리뷰 21).</p>
+     * 경계가 U+FFFD인지도 기록한다({@link #lastStringStartsWithReplacement()}, {@link #lastStringEndsWithReplacement()}).
      *
      * @return UTF-16 코드 유닛 수
      */
     int readVarStringUtf16Length() {
         final var text = readVarString();
-        if (
-            !text.isEmpty() &&
-            (text.charAt(0) == REPLACEMENT_CHARACTER || text.charAt(text.length() - 1) == REPLACEMENT_CHARACTER)
-        ) {
-            throw new MalformedYjsUpdateException("string boundary is U+FFFD");
-        }
+        lastStringStartsWithReplacement = !text.isEmpty() && text.charAt(0) == REPLACEMENT_CHARACTER;
+        lastStringEndsWithReplacement = !text.isEmpty() && text.charAt(text.length() - 1) == REPLACEMENT_CHARACTER;
         return text.length();
+    }
+
+    /**
+     * 마지막으로 읽은 ContentString이 U+FFFD로 시작하는지.
+     *
+     * @return 시작하면 true
+     */
+    boolean lastStringStartsWithReplacement() {
+        return lastStringStartsWithReplacement;
+    }
+
+    /**
+     * 마지막으로 읽은 ContentString이 U+FFFD로 끝나는지.
+     *
+     * @return 끝나면 true
+     */
+    boolean lastStringEndsWithReplacement() {
+        return lastStringEndsWithReplacement;
     }
 
     /**

@@ -407,7 +407,7 @@ class DiagramWebSocketFlowIntegrationTest {
         send(fixture, viewer, DiagramMessageTypes.MSG_COMPACTED_SNAPSHOT, 0x01, 0x02, 0x03);
 
         verify(fixture.snapshotService(), never()).isCompactionInCoolDown(any());
-        verify(fixture.snapshotService(), never()).replaceSnapshot(any(), any(), any());
+        verify(fixture.snapshotService(), never()).replaceSnapshot(any(), any());
     }
 
     @Test
@@ -551,7 +551,7 @@ class DiagramWebSocketFlowIntegrationTest {
         send(fixture, editor, DiagramMessageTypes.MSG_COMPACTED_SNAPSHOT, 0x03);
 
         verify(fixture.snapshotService(), times(1)).isCompactionInCoolDown(diagramId);
-        verify(fixture.snapshotService(), times(1)).replaceSnapshot(eq(diagramId), any(), any());
+        verify(fixture.snapshotService(), times(1)).replaceSnapshot(eq(diagramId), any());
     }
 
     private void requestSnapshot(Fixture fixture, SessionProbe requester) throws Exception {

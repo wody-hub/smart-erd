@@ -271,5 +271,20 @@
   },
   "skips": {},
   "deletes": {}
+ },
+ {
+  "name": "replacement-char-body",
+  "update": "AQUPACcBAW0BdAIEAA8ABu+/ve2ajIQPAgnsnZjroZ3vv73EDwIPAwF4KAEBbQFrAXcD77+9AA==",
+  "expectUnparsable": false,
+  "structs": {
+   "15": [
+    [
+     0,
+     8
+    ]
+   ]
+  },
+  "skips": {},
+  "deletes": {}
  }
 ]

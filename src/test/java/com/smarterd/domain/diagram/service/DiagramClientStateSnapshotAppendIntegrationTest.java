@@ -3,7 +3,6 @@ package com.smarterd.domain.diagram.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.smarterd.TestcontainersConfiguration;
-import com.smarterd.application.diagram.command.SaveDiagramAuthoritativeContentUseCase;
 import com.smarterd.domain.diagram.entity.Diagram;
 import com.smarterd.domain.diagram.repository.DiagramRepository;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
@@ -46,9 +45,6 @@ class DiagramClientStateSnapshotAppendIntegrationTest {
 
     @Autowired
     private DiagramRepository diagramRepository;
-
-    @Autowired
-    private SaveDiagramAuthoritativeContentUseCase authoritativeContentUseCase;
 
     @Autowired
     private UserRepository userRepository;
@@ -168,23 +164,5 @@ class DiagramClientStateSnapshotAppendIntegrationTest {
         );
         final var warm = snapshotService.buildWarmHandoffSnapshot(diagramId, roomManager.peekMergedUpdates(diagramId));
         assertThat(YjsUpdateFormat.decode(warm)).containsExactly(SEED, flushed, client, buffered);
-    }
-
-    @Test
-    @DisplayName("(5) authoritative 저장도 기존 프레임 뒤에 클라이언트 상태를 추가하고 room 버퍼를 지우지 않는다")
-    void authoritativeSaveAppends() {
-        final byte[] flushed = { 13 };
-        final byte[] buffered = { 14 };
-        final byte[] client = { 15 };
-        receiveAndFlush(flushed);
-        roomManager.appendUpdate(diagramId, buffered);
-
-        transactionTemplate.executeWithoutResult((status) -> {
-            final var diagram = diagramRepository.findById(diagramId).orElseThrow();
-            authoritativeContentUseCase.execute(diagram, "{\"nodes\":[]}", client);
-        });
-
-        assertThat(storedFrames()).containsExactly(SEED, flushed, client);
-        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(diagramId))).containsExactly(buffered);
     }
 }

@@ -102,32 +102,38 @@ class DiagramSnapshotFrameReducerTest {
         final var result = DiagramSnapshotFrameReducer.reduce(sixteen, opaque.clone());
 
         assertThat(result.frames()).containsExactly(opaque);
-        assertThat(result.duplicates()).isEqualTo(16);
+        assertThat(result.duplicates()).isEqualTo(15);
         assertThat(YjsUpdateFormat.encode(result.frames()).length).isEqualTo(4 + 4 + opaque.length);
     }
 
     @Test
-    @DisplayName("coveredBy: 전체 상태가 덮는 프레임과 같은 바이트는 true, 덮지 못하는 프레임·해석 불가 프레임은 false")
-    void coveredByPredicate() {
+    @DisplayName(
+        "리뷰 22: 중복 제거는 첫 등장을 유지한다 — 해석 불가 원본이 앞에 있으면 전체 상태를 뒤에 다시 붙이지 않는다"
+    )
+    void deduplicationKeepsFirstOccurrenceOrder() {
+        final byte[] original = { 1, 1, 1 };
+        final byte[] later = { 2, 2 };
+
+        final var result = DiagramSnapshotFrameReducer.reduce(List.of(original, later), original.clone());
+
+        assertThat(result.frames()).containsExactly(original, later);
+        assertThat(result.duplicates()).isZero();
+    }
+
+    @Test
+    @DisplayName(
+        "coveredByAny: 영속 프레임 중 하나가 덮거나 바이트가 같으면 true, 아니면 false (영속 프레임이 없으면 모두 false)"
+    )
+    void coveredByAnyPredicate() {
         final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
-        final var covered = DiagramSnapshotFrameReducer.coveredBy(scenario.fullState());
+        final var covered = DiagramSnapshotFrameReducer.coveredByAny(List.of(scenario.fullState()));
 
         assertThat(covered.test(scenario.frames().get(0))).isTrue();
         assertThat(covered.test(scenario.frames().get(2))).isFalse();
         assertThat(covered.test(scenario.fullState().clone())).isTrue();
         assertThat(covered.test(new byte[] { 1, 1, 1 })).isFalse();
-        assertThat(
-            DiagramSnapshotFrameReducer.coveredBy(new byte[] { 1, 1, 1 }).test(scenario.frames().get(0))
-        ).isFalse();
-    }
-
-    @Test
-    @DisplayName("같은 전체 상태를 두 번 저장하면 두 번째가 첫 번째를 덮어 1개만 남는다")
-    void sameStateTwiceLeavesOne() {
-        final var scenario = scenarios().getFirst();
-        final var first = DiagramSnapshotFrameReducer.reduce(scenario.frames(), scenario.fullState());
-        final var second = DiagramSnapshotFrameReducer.reduce(first.frames(), scenario.fullState());
-
-        assertThat(second.frames()).containsExactlyElementsOf(first.frames());
+        assertThat(DiagramSnapshotFrameReducer.coveredByAny(List.of()).test(scenario.frames().get(0))).isFalse();
+        final var opaqueOnly = DiagramSnapshotFrameReducer.coveredByAny(List.of(new byte[] { 1, 1, 1 }));
+        assertThat(opaqueOnly.test(scenario.frames().get(0))).isFalse();
     }
 }

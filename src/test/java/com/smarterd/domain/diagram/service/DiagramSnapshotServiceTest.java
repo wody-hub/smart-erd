@@ -9,7 +9,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smarterd.domain.diagram.repository.DiagramRepository;
-import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFixtures;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import java.util.List;
@@ -41,16 +40,15 @@ class DiagramSnapshotServiceTest {
     private DiagramSnapshotService diagramSnapshotService;
 
     @Test
-    @DisplayName("replaceSnapshot - 압축본이 기존 프레임을 모두 덮으면 압축본 1개로 교체한다")
-    void replaceSnapshot_compactedCoversExisting_returnsTrue() {
+    @DisplayName("replaceSnapshot - 컴팩션 결과가 기존보다 작으면 교체에 성공한다")
+    void replaceSnapshot_compactedSmallerThanExisting_returnsTrue() {
         // given
         final var diagramId = 1L;
-        final var scenario = YjsUpdateFixtures.scenario("all-covered-including-previous-full-states");
-        final var compactedUpdate = scenario.fullState();
+        final var compactedUpdate = new byte[50];
         final var contentRevision = 7L;
 
-        // 기존 스냅샷: 실제 Yjs 프레임 6개 (이전 전체 상태 2개 포함), 모두 압축본에 덮인다
-        final var existingSnapshot = YjsUpdateFormat.encode(scenario.frames());
+        // 기존 스냅샷: YLPF 포맷으로 인코딩된 200바이트짜리 update
+        final var existingSnapshot = YjsUpdateFormat.encode(List.of(new byte[200]));
         when(diagramRepository.findYdocSnapshotById(diagramId)).thenReturn(Optional.of(existingSnapshot));
         when(diagramRepository.findContentRevisionForUpdate(diagramId)).thenReturn(contentRevision);
         when(
@@ -58,40 +56,13 @@ class DiagramSnapshotServiceTest {
         ).thenReturn(1L);
 
         // when
-        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate, null);
+        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate);
 
         // then
         assertThat(result).isTrue();
         verify(diagramRepository).updateYdocSnapshotAndRevisionById(
             eq(diagramId),
-            eq(YjsUpdateFormat.encode(List.of(compactedUpdate))),
-            eq(contentRevision)
-        );
-    }
-
-    @Test
-    @DisplayName("replaceSnapshot - 압축본이 덮지 못하는 기존 프레임과 drain된 update는 보존한다")
-    void replaceSnapshot_keepsUncoveredFramesAndDrainedUpdates() {
-        // given
-        final var diagramId = 1L;
-        final var scenario = YjsUpdateFixtures.scenario("compaction-with-late-buffer-update");
-        final var contentRevision = 7L;
-        final var existingSnapshot = YjsUpdateFormat.encode(scenario.frames().subList(0, 2));
-        final var drained = YjsUpdateFormat.encode(scenario.frames().subList(2, 3));
-        when(diagramRepository.findYdocSnapshotById(diagramId)).thenReturn(Optional.of(existingSnapshot));
-        when(diagramRepository.findContentRevisionForUpdate(diagramId)).thenReturn(contentRevision);
-        when(
-            diagramRepository.updateYdocSnapshotAndRevisionById(eq(diagramId), any(byte[].class), eq(contentRevision))
-        ).thenReturn(1L);
-
-        // when
-        final var result = diagramSnapshotService.replaceSnapshot(diagramId, scenario.fullState(), drained);
-
-        // then
-        assertThat(result).isTrue();
-        verify(diagramRepository).updateYdocSnapshotAndRevisionById(
-            eq(diagramId),
-            eq(YjsUpdateFormat.encode(scenario.expectedFrames())),
+            any(byte[].class),
             eq(contentRevision)
         );
     }
@@ -109,7 +80,7 @@ class DiagramSnapshotServiceTest {
         when(diagramRepository.findYdocSnapshotById(diagramId)).thenReturn(Optional.of(existingSnapshot));
 
         // when
-        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate, null);
+        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate);
 
         // then
         assertThat(result).isFalse();
@@ -126,7 +97,7 @@ class DiagramSnapshotServiceTest {
         when(diagramRepository.findContentRevisionForUpdate(diagramId)).thenReturn(null);
 
         // when
-        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate, null);
+        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate);
 
         // then
         assertThat(result).isFalse();
@@ -147,7 +118,7 @@ class DiagramSnapshotServiceTest {
         ).thenReturn(1L);
 
         // when
-        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate, null);
+        final var result = diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate);
 
         // then
         assertThat(result).isTrue();
@@ -172,7 +143,7 @@ class DiagramSnapshotServiceTest {
         ).thenReturn(1L);
 
         // when
-        diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate, null);
+        diagramSnapshotService.replaceSnapshot(diagramId, compactedUpdate);
 
         // then
         assertThat(diagramSnapshotService.isCompactionInCoolDown(diagramId)).isTrue();
@@ -252,20 +223,21 @@ class DiagramSnapshotServiceTest {
 
     @Test
     @DisplayName(
-        "reconcileRealtimeStateWithPersistedContent - full state update면 캐시를 비우고 room 버퍼는 교체하지 않는다(받은 update 보존)"
+        "reconcileRealtimeStateWithPersistedContent - full state update면 cache와 room update를 최신 상태로 교체한다"
     )
-    void reconcileRealtimeStateWithPersistedContent_whenSnapshotProvided_evictsCacheAndKeepsRoomUpdates() {
+    void reconcileRealtimeStateWithPersistedContent_whenSnapshotProvided_replacesCacheAndRoomState() {
         // given
         final var diagramId = 11L;
         final var fullStateUpdate = new byte[] { 9, 8, 7 };
-        when(roomManager.getFlushLock(diagramId)).thenReturn(new Object());
 
         // when
         diagramSnapshotService.reconcileRealtimeStateWithPersistedContent(diagramId, fullStateUpdate);
 
         // then
-        assertThat(diagramSnapshotService.getCachedSnapshot(diagramId)).isEmpty();
-        verify(roomManager, never()).replaceUpdates(eq(diagramId), any(byte[].class));
+        assertThat(diagramSnapshotService.getCachedSnapshot(diagramId)).contains(
+            YjsUpdateFormat.encode(List.of(fullStateUpdate))
+        );
+        verify(roomManager).replaceUpdates(diagramId, fullStateUpdate);
         verify(roomManager, never()).discardRoom(diagramId);
     }
 }

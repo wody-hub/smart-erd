@@ -14,10 +14,6 @@ import { getErrorMessage } from '@/lib/api-error';
 import type { DiagramDetail } from '@/types/diagram';
 import type { DocumentChangeSummary } from '@/types/collaboration';
 import type { DocumentBootstrapPayload } from '@/types/document';
-import {
-  canConnectDocumentProvider,
-  resolveDocumentSeedAction,
-} from '@/lib/document-snapshot-seed';
 
 interface UseScreenDesignSessionParams {
   teamId: string;
@@ -58,10 +54,6 @@ export function useScreenDesignSession({
   const [setupAttempt, setSetupAttempt] = useState(0);
   const [collaborationReady, setCollaborationReady] = useState(false);
   const [collaborationError, setCollaborationError] = useState(false);
-  /** 이 세션의 최초 snapshot 시드가 받아들여진 setup attempt (snapshot 없는 문서에서만 의미) */
-  const [seededAttempt, setSeededAttempt] = useState<number | null>(null);
-  /** provider 연결이 허용된 setup attempt — 한 번 열리면 같은 attempt 안에서는 다시 닫히지 않는다 */
-  const [providerGateAttempt, setProviderGateAttempt] = useState<number | null>(null);
   const seededSetupSignatureRef = useRef<string | null>(null);
   const snapshotAvailableRef = useRef(false);
   const localBootstrapReadyRef = useRef(false);
@@ -141,7 +133,7 @@ export function useScreenDesignSession({
       snapshotCodec.encodeForPersistence(sharedDocumentEngine.exportSnapshot()),
       { persistOnlyIfMissing: true },
     )
-      .then((persisted) => {
+      .then(() => {
         queryClient.setQueryData<DocumentBootstrapPayload | undefined>(
           bootstrapQueryKey,
           (currentBootstrap) =>
@@ -152,18 +144,6 @@ export function useScreenDesignSession({
                 }
               : currentBootstrap,
         );
-        if (resolveDocumentSeedAction(persisted) === 'reinitialize') {
-          // 최초 저장 경쟁에서 졌다: 자기 시드 문서를 버리고(아직 provider 미연결) 새 attempt에서 영속본을
-          // handoff로 받아 다시 초기화한다. 안 그러면 두 시드가 합쳐져 본문이 두 벌이 된다(리뷰 21).
-          console.info(
-            '[useScreenDesignSession] snapshot seed lost the first-save race; reinitializing',
-          );
-          localBootstrapReadyRef.current = false;
-          setCollaborationReady(false);
-          setSetupAttempt((currentAttempt) => currentAttempt + 1);
-          return;
-        }
-        setSeededAttempt(setupAttempt);
       })
       .catch((error) => {
         console.warn('[useScreenDesignSession] screen spec snapshot seed failed', error);
@@ -183,26 +163,7 @@ export function useScreenDesignSession({
   ]);
 
   useEffect(() => {
-    if (!documentBootstrap) {
-      return;
-    }
-    if (
-      canConnectDocumentProvider({
-        snapshotAvailable: documentBootstrap.snapshotAvailable === true,
-        seededAttempt,
-        setupAttempt,
-      })
-    ) {
-      setProviderGateAttempt(setupAttempt);
-    }
-  }, [documentBootstrap, seededAttempt, setupAttempt]);
-
-  useEffect(() => {
     if (!diagramId || !sharedDocumentEngine) {
-      return;
-    }
-    // snapshot 없는 문서는 이 attempt의 시드가 최초 snapshot으로 받아들여진 뒤에만 연결한다(리뷰 21).
-    if (providerGateAttempt !== setupAttempt) {
       return;
     }
 
@@ -260,7 +221,7 @@ export function useScreenDesignSession({
       provider.onSyncStateChange = null;
       provider.destroy();
     };
-  }, [diagramId, providerGateAttempt, sharedDocumentEngine, setupAttempt]);
+  }, [diagramId, sharedDocumentEngine, setupAttempt]);
 
   const retryCollaborationSetup = useCallback(() => {
     localBootstrapReadyRef.current = false;

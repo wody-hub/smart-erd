@@ -41,6 +41,17 @@ class YjsUpdateV1ReaderTest {
     }
 
     @Test
+    @DisplayName(
+        "리뷰 22: U+FFFD 자체는 정상 문자 — U+FFFD로 시작·끝나는 본문은 해석되고, 서로게이트 분할 인접 쌍만 해석 불가"
+    )
+    void replacementCharacterAloneIsParsable() {
+        assertThat(
+            YjsUpdateV1Reader.read(YjsUpdateFixtures.coverageCase("replacement-char-body").update())
+        ).isPresent();
+        assertThat(YjsUpdateV1Reader.read(YjsUpdateFixtures.coverageCase("split-surrogate-format").update())).isEmpty();
+    }
+
+    @Test
     @DisplayName("600단 중첩 Any도 깊이 제한 없이 해석한다 (리뷰 21: 514단에서 해석 불가 → 반복 저장 누적)")
     void deepNestingIsParsed() {
         final var deep = YjsUpdateFixtures.coverageCase("deep-nested-any-600");
@@ -101,7 +112,8 @@ class YjsUpdateV1ReaderTest {
             "content-json-legacy",
             "erd-200-tables",
             "deep-nested-any-600",
-            "split-surrogate-format"
+            "split-surrogate-format",
+            "replacement-char-body"
         );
     }
 

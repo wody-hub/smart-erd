@@ -150,9 +150,19 @@ public final class YjsUpdateFixtures {
      * @return 라운드
      */
     public static List<Scenario> convergenceRounds() {
+        return convergenceRounds("convergence");
+    }
+
+    /**
+     * 이름으로 반복 저장 수렴 라운드를 찾는다 ({@code convergence}, {@code convergenceReplacementChar}).
+     *
+     * @param key 픽스처 키
+     * @return 라운드
+     */
+    public static List<Scenario> convergenceRounds(String key) {
         final var out = new ArrayList<Scenario>();
         var index = 0;
-        for (final var node : read("/yjs/snapshot-reduce-scenarios.json").get("convergence").get("rounds")) {
+        for (final var node : read("/yjs/snapshot-reduce-scenarios.json").get(key).get("rounds")) {
             out.add(scenario("round-" + index++, node));
         }
         return out;

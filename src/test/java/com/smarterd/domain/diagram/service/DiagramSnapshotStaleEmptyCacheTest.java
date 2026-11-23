@@ -184,15 +184,10 @@ class DiagramSnapshotStaleEmptyCacheTest {
     void restReconcileBoundary_afterEmptyLoad_cacheIsRefreshed() {
         // given
         final var fullState = new byte[] { 7, 8 };
-        // 첫 로드는 빈 DB, authoritative 저장(유스케이스)이 DB에 snapshot을 쓴 뒤 정렬을 부른다
-        when(diagramRepository.findYdocSnapshotById(DIAGRAM_ID)).thenReturn(
-            Optional.empty(),
-            Optional.of(YjsUpdateFormat.encode(List.of(fullState)))
-        );
-        when(roomManager.getFlushLock(DIAGRAM_ID)).thenReturn(new Object());
+        when(diagramRepository.findYdocSnapshotById(DIAGRAM_ID)).thenReturn(Optional.empty());
         assertThat(snapshotService.loadSnapshot(DIAGRAM_ID)).isEmpty();
 
-        // when - 정렬은 빈 캐시를 비워 다음 조회가 커밋된 DB를 읽게 한다(room 버퍼는 교체하지 않는다)
+        // when
         snapshotService.reconcileRealtimeStateWithPersistedContent(DIAGRAM_ID, fullState);
 
         // then

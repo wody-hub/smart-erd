@@ -29,28 +29,7 @@ class ApplyDiagramCompactedSnapshotUseCaseTest {
         useCase.apply(1L, new byte[] { 0x01 });
 
         verify(snapshotService).setCompactionRejectCoolDown(1L);
-        verify(snapshotService, never()).replaceSnapshot(eq(1L), any(), any());
-    }
-
-    @Test
-    @DisplayName("drain한 update를 압축본과 함께 넘겨 압축본이 덮지 못하는 update가 보존되게 한다")
-    void apply_passesDrainedUpdatesToReplace() {
-        final var roomManager = mock(DiagramRoomManager.class);
-        final var snapshotService = mock(DiagramSnapshotService.class);
-        final var useCase = new ApplyDiagramCompactedSnapshotUseCase(roomManager, snapshotService);
-        final var drained = new byte[] { 0x11, 0x22 };
-        final var compacted = new byte[] { 0x01 };
-
-        when(roomManager.getFlushLock(1L)).thenReturn(new Object());
-        when(snapshotService.isCompactionInCoolDown(1L)).thenReturn(false);
-        when(roomManager.drainIfAlone(1L)).thenReturn(drained);
-        when(snapshotService.replaceSnapshot(1L, compacted, drained)).thenReturn(true);
-
-        useCase.apply(1L, compacted);
-
-        verify(snapshotService).replaceSnapshot(1L, compacted, drained);
-        verify(snapshotService).pruneRoomBufferCoveredBy(1L, compacted);
-        verify(roomManager, never()).restoreUpdates(eq(1L), any());
+        verify(snapshotService, never()).replaceSnapshot(eq(1L), any());
     }
 
     @Test
@@ -66,12 +45,11 @@ class ApplyDiagramCompactedSnapshotUseCaseTest {
         when(roomManager.getFlushLock(1L)).thenReturn(flushLock);
         when(snapshotService.isCompactionInCoolDown(1L)).thenReturn(false);
         when(roomManager.drainIfAlone(1L)).thenReturn(drained);
-        when(snapshotService.replaceSnapshot(1L, compacted, drained)).thenReturn(false);
+        when(snapshotService.replaceSnapshot(1L, compacted)).thenReturn(false);
 
         useCase.apply(1L, compacted);
 
         verify(roomManager).restoreUpdates(1L, drained);
-        verify(snapshotService, never()).pruneRoomBufferCoveredBy(any(), any());
     }
 
     @Test
@@ -87,7 +65,7 @@ class ApplyDiagramCompactedSnapshotUseCaseTest {
         when(roomManager.getFlushLock(1L)).thenReturn(flushLock);
         when(snapshotService.isCompactionInCoolDown(1L)).thenReturn(false);
         when(roomManager.drainIfAlone(1L)).thenReturn(drained);
-        when(snapshotService.replaceSnapshot(1L, compacted, drained)).thenThrow(new IllegalStateException("boom"));
+        when(snapshotService.replaceSnapshot(1L, compacted)).thenThrow(new IllegalStateException("boom"));
 
         useCase.apply(1L, compacted);
 

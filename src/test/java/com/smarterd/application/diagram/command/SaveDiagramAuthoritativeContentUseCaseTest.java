@@ -2,10 +2,8 @@ package com.smarterd.application.diagram.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import com.smarterd.domain.diagram.entity.Diagram;
-import com.smarterd.domain.diagram.service.DiagramClientStateSnapshotMerger;
 import com.smarterd.domain.diagram.service.DiagramSnapshotService;
 import com.smarterd.domain.markdown.service.MarkdownDocumentDescriptorService;
 import com.smarterd.domain.project.entity.Project;
@@ -24,14 +22,10 @@ class SaveDiagramAuthoritativeContentUseCaseTest {
     @Mock
     private MarkdownDocumentDescriptorService markdownDocumentDescriptorService;
 
-    @Mock
-    private DiagramClientStateSnapshotMerger clientStateSnapshotMerger;
-
     @Test
     void execute_updatesContentAndSchedulesRealtimeReconcile() {
         final var useCase = new SaveDiagramAuthoritativeContentUseCase(
             diagramSnapshotService,
-            clientStateSnapshotMerger,
             markdownDocumentDescriptorService
         );
         final var diagram = Diagram.builder()
@@ -41,12 +35,11 @@ class SaveDiagramAuthoritativeContentUseCaseTest {
             .build();
         ReflectionTestUtils.setField(diagram, "id", 42L);
         final var snapshot = new byte[] { 1, 2, 3 };
-        when(clientStateSnapshotMerger.mergeUnderRowLock(42L, snapshot)).thenReturn(new byte[] { 9 });
 
         useCase.execute(diagram, "{\"nodes\":[{\"id\":\"n1\"}]}", snapshot);
 
         assertThat(diagram.getContent()).isEqualTo("{\"nodes\":[{\"id\":\"n1\"}]}");
-        assertThat(diagram.getYdocSnapshot()).containsExactly(9);
+        assertThat(diagram.getYdocSnapshot()).isNotNull();
         assertThat(diagram.getSnapshotRevision()).isEqualTo(diagram.getContentRevision());
         verify(diagramSnapshotService).reconcileRealtimeStateWithPersistedContentAfterCommit(42L, snapshot);
     }

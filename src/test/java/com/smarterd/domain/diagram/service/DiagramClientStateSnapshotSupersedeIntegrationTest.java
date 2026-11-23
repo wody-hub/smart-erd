@@ -3,10 +3,10 @@ package com.smarterd.domain.diagram.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.smarterd.TestcontainersConfiguration;
-import com.smarterd.application.diagram.command.SaveDiagramAuthoritativeContentUseCase;
 import com.smarterd.domain.diagram.entity.Diagram;
 import com.smarterd.domain.diagram.repository.DiagramRepository;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFixtures;
+import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFixtures.Scenario;
 import com.smarterd.domain.diagram.websocket.protocol.YjsUpdateFormat;
 import com.smarterd.domain.diagram.websocket.room.DiagramRoomManager;
 import com.smarterd.domain.project.entity.Project;
@@ -50,9 +50,6 @@ class DiagramClientStateSnapshotSupersedeIntegrationTest {
 
     @Autowired
     private DiagramRepository diagramRepository;
-
-    @Autowired
-    private SaveDiagramAuthoritativeContentUseCase authoritativeContentUseCase;
 
     @Autowired
     private UserRepository userRepository;
@@ -143,7 +140,21 @@ class DiagramClientStateSnapshotSupersedeIntegrationTest {
     @Test
     @DisplayName("(4) 반복 저장 수렴: 같은 revision으로 N회 저장해도 DB snapshot은 항상 '현재 전체 상태 + 8바이트'이다")
     void repeatedSavesKeepSnapshotBoundedToCurrentState() {
-        final var rounds = YjsUpdateFixtures.convergenceRounds();
+        assertRepeatedSavesConverge(YjsUpdateFixtures.convergenceRounds());
+    }
+
+    @Test
+    @DisplayName("(8) U+FFFD로 시작하는 정상 본문도 반복 저장이 '현재 전체 상태 + 8바이트'로 수렴한다 (리뷰 22)")
+    void replacementCharacterBodyConverges() {
+        assertRepeatedSavesConverge(YjsUpdateFixtures.convergenceRounds("convergenceReplacementChar"));
+    }
+
+    /**
+     * 라운드마다 "이전 결과 + flush된 update"를 같은 revision으로 전체 저장해도 DB가 전체 상태 1개로 수렴하는지 확인한다.
+     *
+     * @param rounds 수렴 라운드
+     */
+    private void assertRepeatedSavesConverge(List<Scenario> rounds) {
         final var sameRevision = revision();
         var persistedCount = 0;
         for (final var round : rounds) {
@@ -160,40 +171,6 @@ class DiagramClientStateSnapshotSupersedeIntegrationTest {
             persistedCount = 1;
         }
         assertThat(rounds).hasSizeGreaterThanOrEqualTo(10);
-    }
-
-    @Test
-    @DisplayName("(5) authoritative 저장도 같은 규칙으로 병합하고 room 버퍼는 건드리지 않는다")
-    void authoritativeSaveSupersedesWithSameRule() {
-        final var scenario = YjsUpdateFixtures.scenario("r23-update-arrives-after-encode");
-        receiveAndFlush(scenario.frames());
-        final var buffered = scenario.later().getFirst();
-        roomManager.appendUpdate(diagramId, buffered);
-
-        transactionTemplate.executeWithoutResult((status) -> {
-            final var diagram = diagramRepository.findById(diagramId).orElseThrow();
-            authoritativeContentUseCase.execute(diagram, "{\"nodes\":[]}", scenario.fullState());
-        });
-
-        assertThat(storedFrames()).containsExactlyElementsOf(scenario.expectedFrames());
-        assertThat(YjsUpdateFormat.decode(roomManager.peekMergedUpdates(diagramId))).containsExactly(buffered);
-        assertThat(snapshotService.flushDiagramSnapshotNow(diagramId)).isTrue();
-        final var afterFlush = storedFrames();
-        assertThat(afterFlush.getLast()).isEqualTo(buffered);
-    }
-
-    @Test
-    @DisplayName("(6) 압축 경합: 압축본 인코딩 뒤 버퍼에 도착한 update와 세션 뒤 추가된 프레임은 압축 후에도 남는다")
-    void compactionKeepsLateBufferedUpdateAndUncoveredFrames() {
-        final var scenario = YjsUpdateFixtures.scenario("compaction-with-late-buffer-update");
-        receiveAndFlush(scenario.frames().subList(0, 2));
-        roomManager.appendUpdate(diagramId, scenario.frames().get(2));
-        final var drained = roomManager.drainAndMergeUpdates(diagramId);
-
-        assertThat(snapshotService.replaceSnapshot(diagramId, scenario.fullState(), drained)).isTrue();
-
-        assertThat(storedFrames()).containsExactlyElementsOf(scenario.expectedFrames());
-        assertThat(storedFrames()).contains(scenario.frames().get(2));
     }
 
     @Test

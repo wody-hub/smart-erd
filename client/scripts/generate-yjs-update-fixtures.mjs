@@ -334,6 +334,15 @@ function addCase(name, update, expectUnparsable = false) {
   text.format(1, 1, { bold: true });
   addCase('split-surrogate-format', Y.encodeStateAsUpdate(doc), true);
 }
+{
+  // U+FFFD 자체는 정상 문자: 본문이 U+FFFD로 시작·끝나는 문서는 해석 가능해야 한다(리뷰 22)
+  const doc = newDoc(15);
+  const text = doc.getMap('m').set('t', new Y.Text());
+  text.insert(0, '\uFFFD회의록\uFFFD');
+  text.insert(2, 'x');
+  doc.getMap('m').set('k', '\uFFFD');
+  addCase('replacement-char-body', Y.encodeStateAsUpdate(doc));
+}
 
 // ---------------------------------------------------------------- reduce scenarios
 
@@ -482,6 +491,34 @@ const convergence = { rounds: [], roots: ['tables', 'draft'] };
   }
 }
 
+// 반복 저장 수렴 2: U+FFFD로 시작하는 Y.Text 본문(Markdown 유사)에 한 글자씩 추가하며 저장. 보존 프레임 0이어야 한다.
+// (같은 클라이언트가 U+FFFD를 연속 입력하면 서로게이트 분할과 바이트가 같아 해석 불가로 보존된다 — 알려진 한계)
+/** @type {{rounds: Array<{frames: string[], fullState: string, expectedKept: number[]}>, roots: string[]}} */
+const convergenceReplacementChar = { rounds: [], roots: ['m'] };
+{
+  const a = newDoc(107);
+  const b = newDoc(207);
+  const text = a.getMap('m').set('body', new Y.Text());
+  text.insert(0, '\uFFFD' + '회의록 본문 '.repeat(200));
+  const persisted = relay(a, b);
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+  let accumulated = [Y.encodeStateAsUpdate(a)];
+  for (let round = 0; round < 10; round++) {
+    persisted.length = 0;
+    text.insert(text.length, String.fromCharCode(0x61 + round));
+    b.getMap('m').get('body').insert(1, 'x'); // 다른 클라이언트의 편집(일반 문자)
+    const fullState = Y.encodeStateAsUpdate(a);
+    const frames = [...accumulated, ...persisted];
+    const kept = keptIndices(frames, fullState);
+    convergenceReplacementChar.rounds.push({
+      frames: frames.map(b64),
+      fullState: b64(fullState),
+      expectedKept: kept,
+    });
+    accumulated = [...kept.map((i) => frames[i]), fullState];
+  }
+}
+
 mkdirSync(outDir, { recursive: true });
 writeFileSync(
   path.join(outDir, 'update-v1-coverage-cases.json'),
@@ -489,7 +526,7 @@ writeFileSync(
 );
 writeFileSync(
   path.join(outDir, 'snapshot-reduce-scenarios.json'),
-  JSON.stringify({ scenarios, convergence }, null, 1) + '\n',
+  JSON.stringify({ scenarios, convergence, convergenceReplacementChar }, null, 1) + '\n',
 );
 console.log(
   `cases=${cases.length} scenarios=${scenarios.length} rounds=${convergence.rounds.length} -> ${outDir}`,
