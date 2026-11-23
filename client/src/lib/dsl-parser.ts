@@ -19,6 +19,7 @@ import {
 import type { Term, Domain } from '../types/dictionary.js';
 import { DSL_TABLE_KEYWORD, DSL_COLUMN_OPTIONS } from './dsl-keywords.js';
 import { buildTableLockKey } from './table-lock-key.js';
+import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
 
 /** DSL 파싱에 필요한 사전 데이터 */
 export interface DslDictionary {
@@ -780,7 +781,8 @@ function resolveColumn(
   const termId = colTerm.termId;
   let domainId = colTerm.domainId;
   let domainExplicit = false;
-  let physicalType = 'VARCHAR(255)';
+  let typeExplicit = false;
+  let physicalType = DEFAULT_COLUMN_TYPE;
 
   pushPhysicalNameHint(
     physicalNameHints,
@@ -855,6 +857,7 @@ function resolveColumn(
       } else {
         domainId = undefined;
         physicalType = normalizedType;
+        typeExplicit = true;
       }
     }
   }
@@ -909,6 +912,7 @@ function resolveColumn(
     termId,
     domainId,
     ...(domainExplicit ? { domainExplicit: true } : {}),
+    ...(typeExplicit ? { typeExplicit: true } : {}),
   });
 
   colPhysicalMap.set(rawCol.logicalName, physicalName);

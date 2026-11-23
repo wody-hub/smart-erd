@@ -21,7 +21,7 @@ import {
   migrateJsonToYDoc,
   yDocToJson,
 } from '../../src/collaboration/yjsBridge.js';
-import type { DdlParseResult } from '../../src/lib/ddl-parser.js';
+import { parseDdl, type DdlParseResult } from '../../src/lib/ddl-parser.js';
 import type { Domain, RetiredTerm, Term, Word } from '../../src/types/dictionary.js';
 import type { Column, TableNode, TableNodeData } from '../../src/types/erd.js';
 
@@ -195,7 +195,7 @@ test('I2: 새 컬럼도 파서의 용어 ID를 기록하지 않는다(읽을 때
   const reconciled = reconcileParsedDictionaryState(parsed.result, [], projectTable);
   assert.equal(reconciled.violation, undefined);
   assert.equal(reconciled.result.tables[0].columns[0].termId, undefined);
-  assert.equal(reconciled.result.tables[0].columns[0].name, 'reg_dt', '초기 물리명은 자동 채움');
+  assert.equal(reconciled.result.tables[0].columns[0].name, '등록 일시', '저장 이름은 DSL의 입력 이름');
   assert.equal(reconciled.result.tables[0].tableTermId, undefined);
   const override = parseDsl("Table 회원 {\n  '등록 일시' ::DATE\n}", DSL_DICTIONARY);
   const rejected = reconcileParsedDictionaryState(override.result, [], projectTable);
@@ -222,43 +222,24 @@ test('결정(메인 세션): 연결 컬럼의 :도메인/::타입 덮어쓰기�
 });
 
 /**
- * 생성 DDL을 SQL DDL 파서가 돌려주는 형태(물리명 + COMMENT 논리명, 용어 ID 없음)로 만든다.
- * Node 테스트 환경은 node-sql-parser ESM 경로를 해석하지 못하므로 파서 출력 형태를 직접 구성한다.
+ * 앱에서 생성한 PostgreSQL DDL을 실제 파서로 다시 읽는다.
  *
  * @param current 저장 노드
  * @returns DDL 파싱 결과
  */
-function parsedDdlOf(current: TableNode[]): DdlParseResult {
-  const projected = projectNodesForOutput(current, projectTable);
-  assert.match(
-    generateDdl(projected, [], 'postgresql'),
-    /"cust_no" BIGINT NOT NULL/,
-    'DDL은 투영 물리명·타입을 담는다',
-  );
-  return parsedResult(
-    projected.map((node) => ({
-      name: node.data.label,
-      comment: node.data.logicalTableName,
-      columns: node.data.columns.map((column) => ({
-        name: column.name,
-        type: column.type,
-        pk: column.pk ?? false,
-        nullable: column.nullable ?? true,
-        autoIncrement: column.autoIncrement ?? false,
-        comment: column.logicalName,
-        logicalName: column.logicalName,
-      })),
-    })),
-  );
+async function parsedDdlOf(current: TableNode[]): Promise<DdlParseResult> {
+  const ddl = generateDdl(projectNodesForOutput(current, projectTable), [], 'postgresql');
+  assert.match(ddl, /"cust_no" BIGINT NOT NULL/, 'DDL은 투영 물리명·타입을 담는다');
+  const result = await parseDdl(ddl, 'postgresql');
+  assert.deepEqual(result.errors, []);
+  return result;
 }
 
-test('I2: 생성 DDL 재가져오기(물리명 대응)도 참조·표식·저장값을 보존한다', () => {
+test('I2: 생성 DDL 재가져오기(물리명 대응)도 참조·표식·저장값을 보존한다', async () => {
   const current = storedNodes();
-  const parsed = parsedDdlOf(current);
+  const parsed = await parsedDdlOf(current);
   assert.equal(parsed.tables[0].columns[1].name, 'cust_no');
-  const reconciled = reconcileParsedDictionaryState(parsed, current, projectTable, {
-    typeOverrides: 'ignore',
-  });
+  const reconciled = reconcileParsedDictionaryState(parsed, current, projectTable);
   assert.equal(reconciled.violation, undefined);
   const [table] = reconciled.result.tables;
   assert.equal(table.name, 'my_member');
@@ -268,12 +249,12 @@ test('I2: 생성 DDL 재가져오기(물리명 대응)도 참조·표식·저장
   }
 });
 
-test('Astra 공백 3: DSL 증분·전체 적용과 DDL 재가져오기 뒤 Y.Doc의 사전 소유 필드와 표식이 그대로다', () => {
+test('Astra 공백 3: DSL 증분·전체 적용과 DDL 재가져오기 뒤 Y.Doc의 사전 소유 필드와 표식이 그대로다', async () => {
   const current = storedNodes();
   const dsl = generateDsl(projectNodesForOutput(current, projectTable), [], { findTermById, findDomainById });
   const cases = [
     { name: 'dsl', result: reconcileParsedDictionaryState(parseDsl(dsl, DSL_DICTIONARY).result, current, projectTable).result },
-    { name: 'ddl', result: reconcileParsedDictionaryState(parsedDdlOf(current), current, projectTable, { typeOverrides: 'ignore' }).result },
+    { name: 'ddl', result: reconcileParsedDictionaryState(await parsedDdlOf(current), current, projectTable).result },
   ];
   for (const { name, result } of cases) {
     // 증분(diff) 경로
@@ -398,8 +379,8 @@ test('Astra ② 일대일: 같은 논리명의 두 컬럼은 물리명으로 각
     ] } },
   ];
   // DDL: qty INT COMMENT '수량', custom INT COMMENT '수량' (투영 물리명 qty = 용어 2)
-  const parsed = parsedResult([{ name: 'order', comment: '주문', columns: [col('qty', '수량'), col('custom', '수량')] }]);
-  const { result, violation } = reconcileParsedDictionaryState(parsed, current, projectTable, { typeOverrides: 'ignore' });
+  const parsed = parsedResult([{ name: 'order', comment: '주문', columns: [col('qty', '수량', { type: 'BIGINT' }), col('custom', '수량')] }]);
+  const { result, violation } = reconcileParsedDictionaryState({ ...parsed, dialect: 'mysql' }, current, projectTable);
   assert.equal(violation, undefined);
   const [a, b] = result.tables[0].columns;
   assert.deepEqual([a.name, a.termId, a.termUnlinked], ['old', 2, undefined]);
@@ -513,7 +494,7 @@ test('R3/R5: 새 컬럼은 텍스트에 명시한 :도메인만 기록하고, �
   assert.equal(violation, undefined);
   const [no, amt, cnt] = result.tables[0].columns;
   assert.deepEqual([no.domainId, no.type], [11, 'INTEGER'], '다른 도메인 명시: domainId만 바꾸고 타입은 도메인 소유(저장값 유지)');
-  assert.deepEqual([amt.domainId, amt.type], [12, 'BIGINT'], '새 컬럼의 명시 도메인은 기록');
+  assert.deepEqual([amt.domainId, amt.type], [12, 'VARCHAR(255)'], '명시 도메인만 기록하고 투영 타입은 쓰지 않는다');
   assert.equal(cnt.domainId, undefined, '명시하지 않은(용어 파생) 도메인은 기록하지 않는다');
 });
 
@@ -531,14 +512,14 @@ test('QA B / Astra ③: 도메인 단독 컬럼의 타입은 도메인이 정하
   assert.deepEqual([r1.result.tables[0].columns[0].type, r1.result.tables[0].columns[0].domainId], ['INTEGER', 12]);
   // DDL 왕복(도메인 표현 불가): 도메인 단독 참조 보존
   const ddl = parsedResult([{ name: 'a', comment: 'A', columns: [col('no', '번호', { type: 'BIGINT' })] }]);
-  const r2 = reconcileParsedDictionaryState(ddl, current, projectTable, { typeOverrides: 'ignore' });
+  const r2 = reconcileParsedDictionaryState({ ...ddl, dialect: 'postgresql' }, current, projectTable);
   assert.deepEqual([r2.result.tables[0].columns[0].type, r2.result.tables[0].columns[0].domainId], ['INTEGER', 12]);
   // DSL에서 도메인을 바꾸면 새 도메인과 그 타입을 쓴다
   const changed = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('no', '번호', { type: 'BIGINT', domainId: 11, domainExplicit: true })] }]);
   const r3 = reconcileParsedDictionaryState(changed, current, projectTable);
   assert.deepEqual([r3.result.tables[0].columns[0].type, r3.result.tables[0].columns[0].domainId], ['INTEGER', 11], 'R5: 타입은 도메인 소유라 쓰지 않는다');
   // DSL ::타입은 도메인 해제(사용자 값)
-  const typed = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('no', '번호', { type: 'VARCHAR(10)' })] }]);
+  const typed = parsedResult([{ name: 'a', logicalTableName: 'A', columns: [col('no', '번호', { type: 'VARCHAR(10)', typeExplicit: true })] }]);
   const r4 = reconcileParsedDictionaryState(typed, current, projectTable);
   assert.deepEqual([r4.result.tables[0].columns[0].type, r4.result.tables[0].columns[0].domainId], ['VARCHAR(10)', undefined]);
 });
