@@ -40,6 +40,8 @@ export interface Domain {
   teamId: number;
   /** 소속 사전 세트 ID */
   dictionarySetId: number | null;
+  /** 행 버전 (서버 낙관적 잠금, 로컬 사전에는 없음) */
+  version?: number;
   /** 생성 일시 (ISO 8601) */
   createdAt: string;
   /** 수정 일시 (ISO 8601) */
@@ -54,6 +56,8 @@ export interface Word {
   description: string | null;
   teamId: number;
   dictionarySetId: number | null;
+  /** 행 버전 (서버 낙관적 잠금, 로컬 사전에는 없음) */
+  version?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -76,10 +80,75 @@ export interface Term {
   domainId: number | null;
   /** 연결 도메인 논리명 (nullable) */
   domainLogicalName: string | null;
+  /** 행 버전 (서버 낙관적 잠금, 로컬 사전에는 없음) */
+  version?: number;
   /** 생성 일시 (ISO 8601) */
   createdAt: string;
   /** 수정 일시 (ISO 8601) */
   updatedAt: string;
+}
+
+/** 삭제(폐기)된 용어의 삭제 직전 동결값. 문서의 termId는 이 값으로 계속 해석된다. */
+export interface RetiredTerm {
+  /** 원래 용어 ID (문서의 termId) */
+  id: number;
+  /** 동결 논리명 */
+  logicalName: string;
+  /** 동결 물리명 */
+  physicalName: string;
+  /** 동결 도메인 ID (nullable) */
+  domainId: number | null;
+  /** 동결 도메인 논리명 (nullable) */
+  domainLogicalName: string | null;
+  /** 동결 도메인 물리 타입 (nullable) */
+  physicalType: string | null;
+  /** 동결 설명 (nullable) */
+  description: string | null;
+  /** 삭제 시각 (ISO 8601, UTC) */
+  retiredAt: string;
+  /** 삭제로 올라간 세트 버전 */
+  retiredSetVersion: number;
+}
+
+/** 사전 세트 복합 스냅샷. 한 DB 시점의 세트 버전과 전체 목록이다(페이지 없음). */
+export interface DictionarySnapshot {
+  /** 사전 세트 ID */
+  setId: number;
+  /** 세트 내용 버전 (사전 revision) */
+  version: number;
+  /** 투영 스키마 버전 */
+  projectionSchema: number;
+  /** 활성 용어 전체 */
+  terms: Term[];
+  /** 도메인 전체 */
+  domains: Domain[];
+  /** 단어 전체 */
+  words: Word[];
+  /** 폐기 용어 동결값 전체 */
+  retiredTerms: RetiredTerm[];
+}
+
+/** 스냅샷 조건부 조회 결과. 304면 본문 없이 변경 없음만 알린다. */
+export type DictionarySnapshotFetchResult =
+  | {
+      /** 변경 없음 (304) */
+      notModified: true;
+    }
+  | {
+      /** 새 본문 (200) */
+      notModified: false;
+      /** 응답 ETag (없으면 null) */
+      etag: string | null;
+      /** 스냅샷 본문 */
+      snapshot: DictionarySnapshot;
+    };
+
+/** 스냅샷 쿼리 캐시 값. 다음 조건부 조회에 쓸 ETag를 본문과 함께 보관한다. */
+export interface DictionarySnapshotState {
+  /** 마지막으로 받은 스냅샷 */
+  snapshot: DictionarySnapshot;
+  /** 그 스냅샷의 ETag (없으면 null — 조건부 조회 없이 매번 전체 조회) */
+  etag: string | null;
 }
 
 /** 페이지네이션 응답 공통 타입 */

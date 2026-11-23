@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { createTerm } from '@/api/termApi';
-import { queryKeys } from '@/constants/query-keys';
+import { invalidateDictionaryEntryQueries } from '@/lib/dictionary-query-invalidation';
 import { useCreateWordMutation } from '@/hooks/useCreateWordMutation';
 import { getErrorMessage } from '@/lib/api-error';
 import { buildSuggestHintText } from '@/lib/dictionary-suggest-utils';
@@ -110,7 +110,7 @@ export default function QuickTermDialog({
     },
     onSuccess: (term) => {
       if (!localWriter) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId, setId) });
+        invalidateDictionaryEntryQueries(queryClient, teamId, setId, 'terms');
       }
       onApply(buildColumnUpdatesFromTerm(term, findDomainById));
       toast.success(t('erd.quickTerm.success'));

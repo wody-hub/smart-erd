@@ -66,6 +66,9 @@ export const queryKeys = {
     /** 팀별 용어 페이지 */
     termsPage: (teamId: string, setId: string, page: number, size: number, q: string) =>
       ['teams', teamId, 'dictionary-sets', setId, 'terms', { page, size, q }] as const,
+    /** 사전 세트 복합 스냅샷 (ERD 투영 입력: 버전 + 용어/도메인/단어/폐기 용어) */
+    snapshot: (teamId: string, setId: string) =>
+      ['teams', teamId, 'dictionary-sets', setId, 'snapshot'] as const,
     /** 키워드 추천 */
     suggest: (teamId: string, setId: string, keyword: string) =>
       ['teams', teamId, 'dictionary-sets', setId, 'dictionary', 'suggest', keyword] as const,

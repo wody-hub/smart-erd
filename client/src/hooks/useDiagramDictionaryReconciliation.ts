@@ -40,6 +40,7 @@ export function useDiagramDictionaryReconciliation({
     dictionaryRevision,
     findTermById,
     findDomainById,
+    findRetiredTermById,
     resolveLogicalName,
   } = useErdDictionary();
   const diagramErdNodesSnapshot = useDiagramErdNodesSnapshot();
@@ -68,6 +69,7 @@ export function useDiagramDictionaryReconciliation({
     const plan = buildDiagramDictionaryReconciliationPlan(diagramErdNodesSnapshot.currentNodes, {
       findTermById,
       findDomainById,
+      isRetiredTerm: (id) => findRetiredTermById(id) !== undefined,
       resolveLogicalName,
     });
     probeEnd('dictionary-plan', planStartedAt, {
@@ -107,6 +109,7 @@ export function useDiagramDictionaryReconciliation({
     diagramErdNodesSnapshot.currentNodes,
     diagramId,
     findDomainById,
+    findRetiredTermById,
     findTermById,
     isPreviewMode,
     isDictionaryComplete,

@@ -222,3 +222,39 @@ test('explicit domain mapping keeps link and updates type to latest domain physi
     },
   ]);
 });
+
+test('C1: 폐기(소프트 삭제) 용어를 가리키는 컬럼·테이블 참조는 지우지도 재연결하지도 않는다', () => {
+  const words = [createWord(1, '등록', 'reg'), createWord(2, '일시', 'dt')];
+  const domains = [createDomain(10, '일시', 'TIMESTAMP')];
+  // 같은 논리명으로 새 용어(101)가 생겼어도 폐기 용어(100) 참조는 그대로 둔다.
+  const terms = [createTerm(101, '등록 일시', 'reg_dt_new', 10)];
+  const nodes = [
+    createTableNode({
+      label: 'reg_dt',
+      logicalTableName: '등록 일시',
+      tableTermId: 100,
+      columns: [
+        {
+          id: 'col-1',
+          name: 'reg_dt',
+          type: 'TIMESTAMP',
+          logicalName: '등록 일시',
+          termId: 100,
+          domainId: 10,
+        },
+      ],
+    }),
+  ];
+  const termByName = new Map(terms.map((term) => [term.logicalName, term]));
+  const domainById = new Map(domains.map((domain) => [domain.id, domain]));
+  const wordMatchIndex = buildWordMatchIndex(words);
+  const plan = buildDiagramDictionaryReconciliationPlan(nodes, {
+    findTermById: (id) => terms.find((term) => term.id === id),
+    findDomainById: (id) => domainById.get(id),
+    isRetiredTerm: (id) => id === 100,
+    resolveLogicalName: (logicalName) =>
+      resolveLogicalName(logicalName, { termByName, domainById, wordMatchIndex }),
+  });
+
+  assert.deepEqual(plan, { tableMetaUpdates: [], columnUpdates: [] });
+});

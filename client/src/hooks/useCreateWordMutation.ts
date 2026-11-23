@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { createWord } from '@/api/wordApi';
 import { queryKeys } from '@/constants/query-keys';
+import { invalidateDictionaryEntryQueries } from '@/lib/dictionary-query-invalidation';
 import { getErrorMessage } from '@/lib/api-error';
 import type { Word, WordFormData } from '@/types/dictionary';
 
@@ -54,7 +55,7 @@ export function useCreateWordMutation({
           return [...current, word];
         },
       );
-      await queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.words(teamId, setId) });
+      await invalidateDictionaryEntryQueries(queryClient, teamId, setId, 'words');
       toast.success(t(successMessageKey));
       onSuccess?.();
     },

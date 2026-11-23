@@ -28,6 +28,7 @@ import {
   updateDomain,
 } from '@/api/domainApi';
 import { queryKeys } from '@/constants/query-keys';
+import { invalidateDictionaryEntryQueries } from '@/lib/dictionary-query-invalidation';
 import { getErrorMessage } from '@/lib/api-error';
 import { rankDictionarySearchResults } from '@/lib/dictionary-search-ranking';
 import { usePaginatedSearch } from '@/hooks/usePaginatedSearch';
@@ -97,7 +98,7 @@ export default function DomainTab({ canEdit = true, setId }: DomainTabProps) {
   const createMutation = useMutation({
     mutationFn: (data: DomainFormData) => createDomain(teamId!, setId, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.domains(teamId!, setId) });
+      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, 'domains');
       toast.success(t('dictionary.domain.toast.created'));
     },
     onError: (err) => toast.error(getErrorMessage(err, t('dictionary.domain.toast.createFailed'))),
@@ -107,7 +108,7 @@ export default function DomainTab({ canEdit = true, setId }: DomainTabProps) {
     mutationFn: ({ id, data }: { id: number; data: DomainFormData }) =>
       updateDomain(teamId!, setId, id, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.domains(teamId!, setId) });
+      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, 'domains');
       toast.success(t('dictionary.domain.toast.updated'));
     },
     onError: (err) => toast.error(getErrorMessage(err, t('dictionary.domain.toast.updateFailed'))),
@@ -116,7 +117,7 @@ export default function DomainTab({ canEdit = true, setId }: DomainTabProps) {
   const deleteMutation = useMutation({
     mutationFn: (domainId: number) => deleteDomain(teamId!, setId, domainId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.domains(teamId!, setId) });
+      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, 'domains');
       setDeleteTarget(null);
       toast.success(t('dictionary.domain.toast.deleted'));
     },

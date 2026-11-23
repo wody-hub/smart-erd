@@ -1,20 +1,19 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { fetchTerms } from '@/api/termApi';
-import { fetchDomains } from '@/api/domainApi';
-import { fetchWords } from '@/api/wordApi';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchDictionarySnapshot } from '@/api/dictionarySnapshotApi';
 import { queryKeys } from '@/constants/query-keys';
+import { DICTIONARY_SNAPSHOT_POLICY } from '@/constants/dictionary-snapshot';
+import {
+  createDictionarySnapshotQueryFn,
+  dictionarySnapshotRevision,
+} from '@/lib/dictionary-snapshot-query';
 import { buildWordMatchIndex, type WordMatchIndex } from '@/lib/word-composition';
 import {
   resolveLogicalName as resolveLogicalNameFromDictionary,
   type LogicalNameResolution,
 } from '@/lib/logical-name-resolution';
 import { DEFAULT_COLUMN_TYPE } from '@/lib/diagram-dictionary-reconciliation';
-import {
-  isDictionaryQuerySetComplete,
-  isWithinSingleBulkPage,
-} from '@/lib/dictionary-completeness';
-import type { Domain, Term, Word } from '@/types/dictionary';
+import type { DictionarySnapshotState, Domain, RetiredTerm, Term, Word } from '@/types/dictionary';
 import type { Column } from '@/types/erd';
 
 /**
@@ -79,6 +78,8 @@ export interface ErdDictionaryView {
   domainByNameMap: Map<string, Domain>;
   /** 단어 id → 단어 */
   wordMap: Map<number, Word>;
+  /** 폐기 용어 id → 삭제 직전 동결값 */
+  retiredTermMap: Map<number, RetiredTerm>;
   /** 단어 매칭 인덱스 */
   wordMatchIndex: WordMatchIndex;
   /** 용어 검색 (상위 10개) */
@@ -89,6 +90,8 @@ export interface ErdDictionaryView {
   findDomainById: (domainId: number) => Domain | undefined;
   /** 단어 id 조회 */
   findWordById: (wordId: number) => Word | undefined;
+  /** 폐기 용어 id 조회 (활성 용어에 없을 때 동결값) */
+  findRetiredTermById: (termId: number) => RetiredTerm | undefined;
   /** 용어에 연결 도메인의 물리 타입 첨부 */
   getTermWithType: (term: Term) => TermWithType;
   /** 논리명 해석 */
@@ -101,15 +104,17 @@ export interface ErdDictionaryView {
  * 서버 훅과 로컬 Provider가 공유한다. `resolveLogicalName`의 해석 캐시는
  * 이 호출 단위로 유지된다 (호출자는 데이터 변경 시에만 다시 호출한다).
  *
- * @param terms   용어 목록
- * @param domains 도메인 목록
- * @param words   단어 목록
+ * @param terms        용어 목록
+ * @param domains      도메인 목록
+ * @param words        단어 목록
+ * @param retiredTerms 폐기 용어 동결값 목록 (로컬 사전은 없음)
  * @returns 파생 뷰
  */
 export function buildErdDictionaryView(
   terms: Term[],
   domains: Domain[],
   words: Word[],
+  retiredTerms: readonly RetiredTerm[] = [],
 ): ErdDictionaryView {
   const domainMap = new Map<number, Domain>();
   for (const domain of domains) {
@@ -130,6 +135,10 @@ export function buildErdDictionaryView(
   const wordMap = new Map<number, Word>();
   for (const word of words) {
     wordMap.set(word.id, word);
+  }
+  const retiredTermMap = new Map<number, RetiredTerm>();
+  for (const retired of retiredTerms) {
+    retiredTermMap.set(retired.id, retired);
   }
   const wordMatchIndex = buildWordMatchIndex(words);
 
@@ -156,6 +165,10 @@ export function buildErdDictionaryView(
 
   /** 단어 id 조회. @param wordId 단어 ID @returns 단어 또는 undefined */
   const findWordById = (wordId: number): Word | undefined => wordMap.get(wordId);
+
+  /** 폐기 용어 id 조회. @param termId 용어 ID @returns 동결값 또는 undefined */
+  const findRetiredTermById = (termId: number): RetiredTerm | undefined =>
+    retiredTermMap.get(termId);
 
   /** 용어에 연결 도메인의 물리 타입 첨부. @param term 용어 @returns 타입 포함 용어 */
   const getTermWithType = (term: Term): TermWithType => {
@@ -185,11 +198,13 @@ export function buildErdDictionaryView(
     termByNameMap,
     domainByNameMap,
     wordMap,
+    retiredTermMap,
     wordMatchIndex,
     searchTerms,
     findTermById,
     findDomainById,
     findWordById,
+    findRetiredTermById,
     getTermWithType,
     resolveLogicalName,
   };
@@ -201,64 +216,57 @@ const EMPTY_TERMS: Term[] = [];
 const EMPTY_DOMAINS: Domain[] = [];
 /** 데이터가 없을 때 쓰는 안정된 빈 단어 배열 */
 const EMPTY_WORDS: Word[] = [];
+/** 데이터가 없을 때 쓰는 안정된 빈 폐기 용어 배열 */
+const EMPTY_RETIRED_TERMS: RetiredTerm[] = [];
 
 /**
  * ERD 전용 사전 조회 훅.
  *
- * ERD 화면은 용어/도메인/단어 캐시와 논리명 해석 계약을 소비한다.
+ * 세트 복합 스냅샷 하나를 조회한다(C1). 문서가 열려 있는 동안 `If-None-Match`로 조건부 폴링하고
+ * 창 포커스 때 다시 조회한다. 조회 실패·부분 응답은 이전 스냅샷을 유지하므로 "사전에서 삭제됨"으로
+ * 해석되는 빈 목록이 생기지 않는다. revision은 서버 세트 버전이다.
+ *
+ * 폴링·백그라운드 조회 상태는 반환값에 넣지 않는다(4초마다 모든 TableNode가 다시 그려지지 않게).
+ *
+ * @param teamId 팀 ID
+ * @param setId  사전 세트 ID
+ * @returns 스냅샷 목록·준비 상태·revision·파생 뷰
  */
 export function useErdDictionaryData(teamId: string | undefined, setId: string | undefined) {
-  const termsQuery = useQuery({
-    queryKey: queryKeys.dictionary.terms(teamId!, setId!),
-    queryFn: () => fetchTerms(teamId!, setId!),
-    enabled: !!teamId && !!setId,
+  const queryClient = useQueryClient();
+  const enabled = !!teamId && !!setId;
+  const snapshotKey = queryKeys.dictionary.snapshot(teamId!, setId!);
+  const snapshotQuery = useQuery({
+    queryKey: snapshotKey,
+    queryFn: createDictionarySnapshotQueryFn(
+      (etag) => fetchDictionarySnapshot(teamId!, setId!, etag),
+      () => queryClient.getQueryData<DictionarySnapshotState>(snapshotKey),
+    ),
+    enabled,
     staleTime: 0,
     refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchInterval: DICTIONARY_SNAPSHOT_POLICY.POLL_INTERVAL_MS,
   });
-
-  const domainsQuery = useQuery({
-    queryKey: queryKeys.dictionary.domains(teamId!, setId!),
-    queryFn: () => fetchDomains(teamId!, setId!),
-    enabled: !!teamId && !!setId,
-    staleTime: 0,
-    refetchOnMount: 'always',
-  });
-
-  const wordsQuery = useQuery({
-    queryKey: queryKeys.dictionary.words(teamId!, setId!),
-    queryFn: () => fetchWords(teamId!, setId!),
-    enabled: !!teamId && !!setId,
-    staleTime: 0,
-    refetchOnMount: 'always',
-  });
-  const terms = termsQuery.data ?? EMPTY_TERMS;
-  const domains = domainsQuery.data ?? EMPTY_DOMAINS;
-  const words = wordsQuery.data ?? EMPTY_WORDS;
-  const isDictionaryFetching =
-    termsQuery.isFetching || domainsQuery.isFetching || wordsQuery.isFetching;
-  const isDictionaryReady =
-    !!teamId &&
-    !!setId &&
-    termsQuery.isFetched &&
-    domainsQuery.isFetched &&
-    wordsQuery.isFetched &&
-    !isDictionaryFetching;
+  const state = snapshotQuery.data;
+  const terms = state?.snapshot.terms ?? EMPTY_TERMS;
+  const domains = state?.snapshot.domains ?? EMPTY_DOMAINS;
+  const words = state?.snapshot.words ?? EMPTY_WORDS;
+  const retiredTerms = state?.snapshot.retiredTerms ?? EMPTY_RETIRED_TERMS;
+  /** 첫 스냅샷을 받는 중 (백그라운드 폴링은 포함하지 않는다) */
+  const isDictionaryFetching = enabled && snapshotQuery.isLoading;
+  /** 한 번이라도 완전한 스냅샷을 받았으면 준비됨 (이후 실패는 이전 스냅샷 유지) */
+  const isDictionaryReady = enabled && state !== undefined;
   /**
-   * 세 조회가 모두 성공했고 각 목록이 전체 조회 한 페이지 안에서 끝났을 때만 true.
-   * 재조정·DSL 적용처럼 "목록에 없음"을 연결 해제로 이어 가는 소비자 전용이다.
+   * 스냅샷은 한 DB 시점의 전체 목록이라 받은 값은 항상 완전하다.
+   * "목록에 없음"을 연결 해제로 이어 가는 소비자는 이 값이 true일 때만 적용한다.
    */
-  const isDictionaryComplete =
-    isDictionaryQuerySetComplete(!!teamId && !!setId, [termsQuery, domainsQuery, wordsQuery]) &&
-    isWithinSingleBulkPage([terms, domains, words]);
-  const dictionaryRevision = [
-    termsQuery.dataUpdatedAt,
-    domainsQuery.dataUpdatedAt,
-    wordsQuery.dataUpdatedAt,
-  ].join(':');
+  const isDictionaryComplete = isDictionaryReady;
+  const dictionaryRevision = dictionarySnapshotRevision(state);
 
   const view = useMemo(
-    () => buildErdDictionaryView(terms, domains, words),
-    [terms, domains, words],
+    () => buildErdDictionaryView(terms, domains, words, retiredTerms),
+    [terms, domains, words, retiredTerms],
   );
 
   return useMemo(
@@ -266,6 +274,7 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
       terms,
       domains,
       words,
+      retiredTerms,
       isDictionaryReady,
       isDictionaryComplete,
       isDictionaryFetching,
@@ -276,6 +285,7 @@ export function useErdDictionaryData(teamId: string | undefined, setId: string |
       terms,
       domains,
       words,
+      retiredTerms,
       isDictionaryReady,
       isDictionaryComplete,
       isDictionaryFetching,

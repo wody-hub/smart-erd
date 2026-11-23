@@ -9,6 +9,11 @@ export interface DiagramDictionaryRuntime {
   findTermById: (id: number) => Term | undefined;
   findDomainById: (id: number) => Domain | undefined;
   resolveLogicalName: (logicalName: string) => LogicalNameResolution;
+  /**
+   * 폐기(소프트 삭제)된 용어 ID인지 (선택). 폐기 용어 참조는 동결값으로 계속 해석되므로
+   * 재조정이 지우거나 다른 용어로 바꾸지 않는다. 없으면 모든 미존재 ID를 삭제로 본다(기존 동작).
+   */
+  isRetiredTerm?: (id: number) => boolean;
 }
 
 export interface DiagramDictionaryReconciliationPlan {
@@ -46,6 +51,9 @@ function reconcileTableMeta(
   const logicalTableName = data.logicalTableName?.trim() ?? '';
 
   if (data.tableTermId != null) {
+    if (!runtime.findTermById(data.tableTermId) && runtime.isRetiredTerm?.(data.tableTermId)) {
+      return updates;
+    }
     const linkedTerm = runtime.findTermById(data.tableTermId);
     if (linkedTerm) {
       setIfChanged(updates, 'logicalTableName', data.logicalTableName, linkedTerm.logicalName);
@@ -91,6 +99,9 @@ function reconcileColumn(column: Column, runtime: DiagramDictionaryRuntime): Par
   const logicalName = column.logicalName?.trim() ?? '';
 
   if (column.termId != null) {
+    if (!runtime.findTermById(column.termId) && runtime.isRetiredTerm?.(column.termId)) {
+      return updates;
+    }
     const linkedTerm = runtime.findTermById(column.termId);
     if (linkedTerm) {
       setIfChanged(updates, 'logicalName', column.logicalName, linkedTerm.logicalName);

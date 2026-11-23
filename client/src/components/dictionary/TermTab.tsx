@@ -28,6 +28,7 @@ import {
   updateTerm,
 } from '@/api/termApi';
 import { queryKeys } from '@/constants/query-keys';
+import { invalidateDictionaryEntryQueries } from '@/lib/dictionary-query-invalidation';
 import { getErrorMessage } from '@/lib/api-error';
 import { rankDictionarySearchResults } from '@/lib/dictionary-search-ranking';
 import { usePaginatedSearch } from '@/hooks/usePaginatedSearch';
@@ -95,7 +96,7 @@ export default function TermTab({ canEdit = true, setId }: TermTabProps) {
   const createMutation = useMutation({
     mutationFn: (data: TermFormData) => createTerm(teamId!, setId, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId!, setId) });
+      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, 'terms');
       toast.success(t('dictionary.term.toast.created'));
     },
     onError: (err) => toast.error(getErrorMessage(err, t('dictionary.term.toast.createFailed'))),
@@ -105,7 +106,7 @@ export default function TermTab({ canEdit = true, setId }: TermTabProps) {
     mutationFn: ({ id, data }: { id: number; data: TermFormData }) =>
       updateTerm(teamId!, setId, id, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId!, setId) });
+      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, 'terms');
       toast.success(t('dictionary.term.toast.updated'));
     },
     onError: (err) => toast.error(getErrorMessage(err, t('dictionary.term.toast.updateFailed'))),
@@ -114,7 +115,7 @@ export default function TermTab({ canEdit = true, setId }: TermTabProps) {
   const deleteMutation = useMutation({
     mutationFn: (termId: number) => deleteTerm(teamId!, setId, termId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId!, setId) });
+      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, 'terms');
       setDeleteTarget(null);
       toast.success(t('dictionary.term.toast.deleted'));
     },

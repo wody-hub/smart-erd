@@ -34,7 +34,7 @@ import {
   downloadWordUploadErrors,
   validateWordUpload,
 } from '@/api/wordApi';
-import { queryKeys } from '@/constants/query-keys';
+import { invalidateDictionaryEntryQueries } from '@/lib/dictionary-query-invalidation';
 import { getErrorMessage } from '@/lib/api-error';
 import type { BulkValidationResponse, BulkSaveResponse } from '@/types/dictionary';
 
@@ -244,13 +244,8 @@ export default function BulkUploadDialog({
   const handleClose = () => {
     onOpenChange(false);
     if (saveResult) {
-      const key =
-        mode === 'domain'
-          ? queryKeys.dictionary.domains(teamId!, setId)
-          : mode === 'term'
-            ? queryKeys.dictionary.terms(teamId!, setId)
-            : queryKeys.dictionary.words(teamId!, setId);
-      queryClient.invalidateQueries({ queryKey: key });
+      const kind = mode === 'domain' ? 'domains' : mode === 'term' ? 'terms' : 'words';
+      invalidateDictionaryEntryQueries(queryClient, teamId!, setId, kind);
     }
     setTimeout(() => {
       setStep(1);

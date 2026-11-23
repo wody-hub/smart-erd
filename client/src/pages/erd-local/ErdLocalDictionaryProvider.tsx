@@ -1,7 +1,11 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { ErdDictionaryContext } from '@/components/erd/ErdDictionaryContext';
 import { buildErdDictionaryView } from '@/components/erd/erdDictionaryData';
+import type { RetiredTerm } from '@/types/dictionary';
 import { useErdLocalDictionary, type ErdLocalDictionaryStore } from './useErdLocalDictionary';
+
+/** 로컬 사전에는 폐기 용어가 없다 (안정된 빈 배열). */
+const NO_RETIRED_TERMS: RetiredTerm[] = [];
 
 /** 로컬 사전 스코프 식별자 (context teamId/setId 자리표시자). */
 export const ERD_LOCAL_DICTIONARY_SCOPE_ID = 'local';
@@ -61,6 +65,7 @@ export function ErdLocalDictionaryProvider({ children }: ErdLocalDictionaryProvi
       terms: store.terms,
       domains: store.domains,
       words: store.words,
+      retiredTerms: NO_RETIRED_TERMS,
       isDictionaryReady: true,
       isDictionaryComplete: true,
       isDictionaryFetching: false,

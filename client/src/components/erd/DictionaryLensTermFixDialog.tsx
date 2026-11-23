@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { queryKeys } from '@/constants/query-keys';
+import { invalidateDictionaryEntryQueries } from '@/lib/dictionary-query-invalidation';
 import { getErrorMessage, undefinedIfNotFound } from '@/lib/api-error';
 import type { DictionaryLensIssue } from '@/lib/dictionary-lens';
 import {
@@ -78,7 +78,7 @@ export default function DictionaryLensTermFixDialog({
       return updateTerm(teamId, setId, draft!.termId, plan.payload);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId, setId) });
+      invalidateDictionaryEntryQueries(queryClient, teamId, setId, 'terms');
       toast.success(
         t('erd.dictionaryLens.fix.saved', {
           logical: draft?.logicalName ?? '',
@@ -90,7 +90,7 @@ export default function DictionaryLensTermFixDialog({
     onError: (err) => {
       if (err instanceof TermFixConflictError) {
         // 낡은 점검 결과로 덮어쓰지 않고 사전을 다시 읽어 목록을 새로 만든다.
-        queryClient.invalidateQueries({ queryKey: queryKeys.dictionary.terms(teamId, setId) });
+        invalidateDictionaryEntryQueries(queryClient, teamId, setId, 'terms');
         toast.error(t(`erd.dictionaryLens.fix.conflict.${err.reason}`));
         onClose();
         return;
