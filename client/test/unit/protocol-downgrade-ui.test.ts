@@ -19,9 +19,8 @@ test('QA N3: 강등 화면은 제목·헤더 문구를 잠금 상태와 맞추�
   const preview = readFileSync('src/components/erd/PreviewTableNodes.tsx', 'utf8');
   assert.match(preview, /useDictionaryProjection\(\)/);
   const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
-  // 초안 텍스트 복원은 투영(논리명)을 거치되 도메인·타입은 사용자가 명시한 것만 남긴다(C3).
-  assert.match(panel, /generateDslFromSharedSchemaDraftSnapshot\(snapshot, \{\s*projectTable,/);
-  assert.match(readFileSync('src/lib/shared-draft-dsl-restore.ts', 'utf8'), /projectNodesForOutput\(/);
+  // 규칙 D: 원문 없는 구조 초안만 dev와 같은 생성으로 복원한다(원문이 있으면 원문 그대로).
+  assert.match(panel, /generateDslFromSharedSchemaDraftSnapshot\(snapshot, \{ findTermById, findDomainById \}\)/);
   // D: 미리보기는 적용과 같은 조정 결과로, 정의서 요청은 저장 형태로(투영은 서버)
   assert.match(panel, /buildPreviewGraphFromDslParsedSchema\(\s*planParsedSchemaWrite\(/);
   const previewCanvas = readFileSync('src/components/erd/PreviewCanvas.tsx', 'utf8');

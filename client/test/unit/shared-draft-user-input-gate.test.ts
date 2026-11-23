@@ -184,66 +184,39 @@ function draftOf(text: string): SharedSchemaDraftSnapshot {
   };
 }
 
-/**
- * 초안 복원 → 재파싱 → 작성기 판정까지 돌려 새 컬럼의 저장 도메인·타입을 돌려준다.
- *
- * @param text 처음 입력한 DSL 원문
- * @returns 복원 원문과 저장될 첫 컬럼
- */
-function restoreAndApply(text: string) {
-  const restored = generateDslFromSharedSchemaDraftSnapshot(draftOf(text), {
-    projectTable: project,
-    findTermById: SOURCE.findTermById,
-    findDomainById: SOURCE.findDomainById,
-  });
-  const plan = planParsedSchemaWrite(parseDsl(restored, DICT).result, [], project);
-  assert.equal(plan.violation, undefined);
-  return { restored, column: plan.result.tables[0].columns[0] };
-}
-
-test('C3: 생략한 도메인은 초안 복원 후에도 생략돼 저장 domainId가 생기지 않는다', () => {
-  const direct = planParsedSchemaWrite(
-    parseDsl('Table 주문 {\n  번호\n}', DICT).result,
-    [],
-    project,
-  ).result.tables[0].columns[0];
-  assert.equal(direct.domainId, undefined, '바로 적용하면 domainId 없음');
-  const { restored, column } = restoreAndApply('Table 주문 {\n  번호\n}');
-  assert.doesNotMatch(restored, /:번호형/, '복원 원문에 사용자가 쓰지 않은 :도메인이 없다');
-  assert.equal(column.domainId, undefined, '복원 후 적용해도 domainId 없음');
+test('규칙 D: 원문 없는 dev 구조 초안은 dev와 같이 복원한다 (명시 기본 타입 ::VARCHAR(255)·::TEXT 유지)', () => {
+  for (const [text, expected] of [
+    ['Table 주문 {\n  주문 ::VARCHAR(255)\n}', /::VARCHAR\(255\)/],
+    ['Table 주문 {\n  주문 ::TEXT\n}', /::TEXT/],
+  ] as const) {
+    const snapshot = draftOf(text);
+    // dev 파서가 만든 초안에는 typeExplicit·domainExplicit 표식이 없다
+    const legacy = {
+      ...snapshot,
+      tables: snapshot.tables.map((table) => ({
+        ...table,
+        columns: table.columns.map(({ typeExplicit: _t, domainExplicit: _d, ...column }) => column),
+      })),
+    };
+    const restored = generateDslFromSharedSchemaDraftSnapshot(legacy, {
+      findTermById: SOURCE.findTermById,
+      findDomainById: SOURCE.findDomainById,
+    });
+    assert.match(restored, expected);
+    const plan = planParsedSchemaWrite(parseDsl(restored, DICT).result, [], project);
+    assert.equal(
+      plan.result.tables[0].columns[0].type,
+      text.includes('TEXT') ? 'TEXT' : 'VARCHAR(255)',
+    );
+  }
 });
 
-test('C3: 명시한 도메인·타입은 복원 후에도 그대로 명시된다', () => {
-  assert.equal(restoreAndApply('Table 주문 {\n  번호 :번호형\n}').column.domainId, 11);
-  const typed = restoreAndApply('Table 주문 {\n  주문 ::TEXT\n}');
-  assert.match(typed.restored, /::TEXT/);
-  assert.equal(typed.column.type, 'TEXT');
-});
-
-test('C3 구형 초안: 명시 여부 표식이 없는 dev 구조 초안도 사용자가 쓴 ::타입은 dev처럼 보존한다', () => {
-  const snapshot = draftOf('Table 주문 {\n  주문 ::TEXT\n}');
-  // dev 파서가 만든 초안에는 typeExplicit·domainExplicit 표식이 없다
-  const legacy = {
-    ...snapshot,
-    tables: snapshot.tables.map((table) => ({
-      ...table,
-      columns: table.columns.map(({ typeExplicit: _t, domainExplicit: _d, ...column }) => column),
-    })),
-  };
-  const restored = generateDslFromSharedSchemaDraftSnapshot(legacy, {
-    projectTable: project,
-    findTermById: SOURCE.findTermById,
-    findDomainById: SOURCE.findDomainById,
-  });
-  assert.match(restored, /::TEXT/);
-  const plan = planParsedSchemaWrite(parseDsl(restored, DICT).result, [], project);
-  assert.equal(plan.result.tables[0].columns[0].type, 'TEXT');
-  // 구형 초안의 용어 파생 도메인(용어 도메인과 같음)은 여전히 승격하지 않는다
-  const derived = draftOf('Table 주문 {\n  번호\n}');
-  const restoredDerived = generateDslFromSharedSchemaDraftSnapshot(derived, {
-    projectTable: project,
-    findTermById: SOURCE.findTermById,
-    findDomainById: SOURCE.findDomainById,
-  });
-  assert.doesNotMatch(restoredDerived, /:번호형/);
+test('규칙 D: 원문이 있으면 편집기는 원문을 그대로 복원하고, 값 기반 명시성 추론 코드는 없다 (C3)', () => {
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  assert.match(panel, /const shouldPreferLegacySharedDraft = hasLegacySharedDraftState;/);
+  const restore = readFileSync('src/lib/shared-draft-dsl-restore.ts', 'utf8');
+  assert.doesNotMatch(
+    restore,
+    /domainExplicit|typeExplicit|projectNodesForOutput|DEFAULT_COLUMN_TYPE/,
+  );
 });

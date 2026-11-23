@@ -165,3 +165,52 @@ test('C2 잔여: 패널의 원문 재기록·레거시 승격이 사용자 입�
     '공유 초안 복원 세 경로 모두 원문 예약도 소모한다',
   );
 });
+
+for (const invalidate of [false, true]) {
+  test(`규칙 D [R] (${invalidate ? '수정' : '대조군: 키 무효화 없음'}): 주석 추가 → 유휴 저장 → 구조 승격 → 저장 직전 콜백 뒤에도 주석이 원문에 남는다`, () => {
+    const doc = new Y.Doc();
+    const withComment = `${TEXT}\n// 메모`;
+    const key = buildSharedDraftInputKey(withComment, {
+      baselineRevision: 'r1',
+      positions: {},
+      confirmedBlank: false,
+    });
+    const state: GateState = { text: null, promotion: null };
+    /** 유휴 저장·저장 직전 콜백의 원문 쓰기 (패널 flushPendingDraftImmediately) */
+    const flushText = () => {
+      const gate = decideSharedDraftWrite({
+        inputKey: key,
+        lastConsumedInputKey: state.text,
+        parsePending: false,
+        snapshotReady: true,
+      });
+      state.text = gate.consumedInputKey;
+      if (gate.decision === 'write') {
+        writeCodeModeSharedDraftTextSnapshot(doc, withComment, 'r1', false, false, 'draft');
+      }
+    };
+    flushText(); // 유휴 저장
+    // 레거시 승격 (사용자 입력이므로 허용): 구조 쓰기 + 원문 지우기
+    const legacy = readCodeModeSharedDraftSnapshot(doc);
+    const migrated = buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(legacy, AFTER)!;
+    writeSharedSchemaDraftSnapshot(doc, migrated, 'draft');
+    clearCodeModeSharedDraft(doc, 'draft');
+    if (invalidate) state.text = null;
+    flushText(); // 저장 직전 콜백
+    const restored = readCodeModeSharedDraftSnapshot(doc).text;
+    if (invalidate) {
+      assert.equal(restored, withComment, 'dev와 같이 주석이 원문에 남는다');
+    } else {
+      assert.equal(restored, '', '대조군: 같은 입력 키라 재기록을 건너뛰어 주석이 사라진다');
+    }
+    doc.destroy();
+  });
+}
+
+test('규칙 D [R]: 패널은 승격으로 원문을 지운 뒤 원문 쓰기 예약을 되살린다', () => {
+  const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
+  assert.match(
+    panel,
+    /clearCodeModeSharedDraft\(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN\);\s*\/\/[^\n]*\n(\s*\/\/[^\n]*\n)*\s*lastSharedDraftTextKeyRef\.current = null;/,
+  );
+});

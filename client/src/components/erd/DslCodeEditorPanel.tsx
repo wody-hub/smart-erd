@@ -909,12 +909,8 @@ export default function DslCodeEditorPanel({
    * @returns local editor hydrate에 사용할 DSL 문자열
    */
   function generateDslFromSharedSchemaDraft(snapshot: SharedSchemaDraftSnapshot): string {
-    // 논리명은 현재 사전 투영(QA N2), 도메인·타입은 사용자가 명시한 것만 복원한다(C3).
-    return generateDslFromSharedSchemaDraftSnapshot(snapshot, {
-      projectTable,
-      findTermById,
-      findDomainById,
-    });
+    // 규칙 D: 원문 없는 구조 초안만 이 경로를 쓴다(dev와 같은 생성, 투영·명시성 추론 없음).
+    return generateDslFromSharedSchemaDraftSnapshot(snapshot, { findTermById, findDomainById });
   }
 
   /**
@@ -1652,10 +1648,8 @@ export default function DslCodeEditorPanel({
       hasDictionary && legacySharedDraft
         ? buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(legacySharedDraft, dictionary)
         : null;
-    const shouldPreferLegacySharedDraft =
-      hasLegacySharedDraftState &&
-      (!hasSharedDraftBootstrapState ||
-        isLegacyCodeModeSharedDraftNewer(legacySharedDraft, sharedSchemaDraftBootstrap));
+    // 규칙 D: 공유 초안에 원문(Y.Text)이 있으면 원문을 그대로 복원한다. 구조에서 재생성하지 않는다.
+    const shouldPreferLegacySharedDraft = hasLegacySharedDraftState;
     const storedDraft = sanitizeHydrationDraftRecord(
       loadDiagramDslDraftRecord(draftScope),
       persistedDiagramHasContent,
@@ -1876,6 +1870,9 @@ export default function DslCodeEditorPanel({
 
     writeSharedSchemaDraftSnapshot(ydoc, migratedSnapshot, SHARED_SCHEMA_DRAFT_ORIGIN);
     clearCodeModeSharedDraft(ydoc, SHARED_SCHEMA_DRAFT_ORIGIN);
+    // 승격이 사용자 원문을 지웠다: 원문 쓰기 예약을 되살려 다음 저장(유휴·저장 직전)이 원문을 다시 기록한다.
+    // 구조에는 주석이 없으므로 이렇게 해야 dev처럼 주석이 남는다. 같은 원문의 재승격은 승격 게이트가 막는다.
+    lastSharedDraftTextKeyRef.current = null;
   }, [
     codeModeSharedDraftBootstrap,
     dictionary,
