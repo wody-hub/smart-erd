@@ -203,7 +203,8 @@ public class TermController {
      */
     @Operation(
         summary = "삭제된 용어 복원",
-        description = "삭제된 용어를 같은 ID와 삭제 직전 값으로 되돌린다. 팀 멤버(ADMIN/MEMBER)만 가능."
+        description = "삭제된 용어를 같은 ID와 삭제 직전 값으로 되돌린다. 팀 멤버(ADMIN/MEMBER)만 가능. " +
+            "v3 클라이언트가 이미 문서에서 끊은 참조는 복원되지 않는다."
     )
     @ApiResponse(responseCode = "200", description = "복원 성공")
     @ApiResponse(responseCode = "400", description = "동결된 도메인이 세트에 없음")
