@@ -213,7 +213,7 @@ test('규칙 D: 원문 없는 dev 구조 초안은 dev와 같이 복원한다 (�
 
 test('규칙 D: 원문이 있으면 편집기는 원문을 그대로 복원하고, 값 기반 명시성 추론 코드는 없다 (C3)', () => {
   const panel = readFileSync('src/components/erd/DslCodeEditorPanel.tsx', 'utf8');
-  assert.match(panel, /const shouldPreferLegacySharedDraft = hasLegacySharedDraftState;/);
+  assert.match(panel, /const shouldPreferLegacySharedDraft = restore\.source === 'text';/);
   const restore = readFileSync('src/lib/shared-draft-dsl-restore.ts', 'utf8');
   assert.doesNotMatch(
     restore,

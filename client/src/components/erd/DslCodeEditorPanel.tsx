@@ -41,6 +41,7 @@ import { useDictionaryProjection } from '@/components/erd/useDictionaryProjectio
 import { formatDslPreservingSource } from '@/lib/dsl-canonical-format';
 import { buildSharedDraftInputKey, decideSharedDraftWrite } from '@/lib/shared-draft-write-key';
 import { generateDslFromSharedSchemaDraftSnapshot } from '@/lib/shared-draft-dsl-restore';
+import { resolveSharedDraftRestore } from '@/lib/shared-draft-restore-source';
 import {
   buildParsedSchemaHash,
   buildPersistedDiagramSchemaHash,
@@ -301,7 +302,11 @@ export default function DslCodeEditorPanel({
   const lastSharedDraftTextKeyRef = useRef<string | null>(null);
   /** 마지막으로 승격을 판정한 레거시 원문 키 — 사전 등록만으로 같은 원문을 다시 승격하지 않는다(C2) */
   const lastLegacyPromotionKeyRef = useRef<string | null>(null);
-  const draftHydrationSourceRef = useRef<'shared' | 'local' | 'generated' | null>(null);
+  const draftHydrationSourceRef = useRef<
+    'shared' | 'shared-structure' | 'local' | 'generated' | null
+  >(null);
+  /** 원문 없는 구조 초안에서 재생성해 보인 텍스트 (나중에 원문이 오면 원문으로 바꾼다, 규칙 D) */
+  const structureHydratedTextRef = useRef<string | null>(null);
   const userStartedLocalEditRef = useRef(false);
   const finalizeRequestedRef = useRef(false);
   const finalizeExecutionArmedRef = useRef(false);
@@ -1644,12 +1649,11 @@ export default function DslCodeEditorPanel({
     const hasSharedDraftBootstrapState = hasSharedSchemaDraftContent(sharedSchemaDraftBootstrap);
     const legacySharedDraft = codeModeSharedDraftBootstrap;
     const hasLegacySharedDraftState = hasLegacyCodeModeSharedDraftContent(legacySharedDraft);
-    const migratedLegacySharedDraft =
-      hasDictionary && legacySharedDraft
-        ? buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(legacySharedDraft, dictionary)
-        : null;
     // 규칙 D: 공유 초안에 원문(Y.Text)이 있으면 원문을 그대로 복원한다. 구조에서 재생성하지 않는다.
-    const shouldPreferLegacySharedDraft = hasLegacySharedDraftState;
+    const restore = resolveSharedDraftRestore(legacySharedDraft, sharedSchemaDraftBootstrap);
+    const shouldPreferLegacySharedDraft = restore.source === 'text';
+    /** 복원할 미리보기 위치 (dev와 같이 더 최신 초안의 좌표) */
+    const restorePositions = restore.source === null ? {} : restore.positions;
     const storedDraft = sanitizeHydrationDraftRecord(
       loadDiagramDslDraftRecord(draftScope),
       persistedDiagramHasContent,
@@ -1688,17 +1692,17 @@ export default function DslCodeEditorPanel({
       lastPersistedDraftRecordRef.current = JSON.stringify({
         text: legacySharedDraft.text,
         baselineRevision: draftBaselineRevisionRef.current,
-        previewPositions: migratedLegacySharedDraft?.positions ?? {},
+        previewPositions: restorePositions,
         isIntentionalBlank: legacySharedDraft.isIntentionalBlank,
         isConfirmedBlank: legacySharedDraft.isConfirmedBlank,
       });
       setRequiresApplyBeforeFinalize(true);
       setRequiresPublishedSave(true);
-      onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
+      onPreviewPositionOverridesChange?.(restorePositions);
       // 공유 초안 복원은 사용자 입력이 아니다: 복원한 입력을 소모해 편집 전에는 초안을 다시 쓰지 않는다(C2·C3).
       lastSharedDraftWriteKeyRef.current = buildSharedDraftInputKey(legacySharedDraft.text, {
         baselineRevision: draftBaselineRevisionRef.current,
-        positions: migratedLegacySharedDraft?.positions ?? {},
+        positions: restorePositions,
         confirmedBlank: confirmedBlankDraftRef.current,
       });
       lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
@@ -1711,7 +1715,8 @@ export default function DslCodeEditorPanel({
         sharedSchemaDraftBootstrap.isConfirmedBlank === true;
       pendingHydratedTextRef.current = sharedSchemaDraftBootstrapText;
       generatedFallbackTextRef.current = null;
-      draftHydrationSourceRef.current = 'shared';
+      draftHydrationSourceRef.current = 'shared-structure';
+      structureHydratedTextRef.current = sharedSchemaDraftBootstrapText;
       lastPersistedDraftRecordRef.current = JSON.stringify({
         text: sharedSchemaDraftBootstrapText,
         baselineRevision: draftBaselineRevisionRef.current,
@@ -1885,48 +1890,75 @@ export default function DslCodeEditorPanel({
   ]);
 
   useEffect(() => {
+    // 늦게 도착한 공유 초안 (규칙 D, 도착 순서 무관): 원문이 있으면 항상 원문, 원문이 없을 때만 구조 재생성.
+    // 기본(생성) 텍스트나 구조 재생성 텍스트를 보이는 중이고 사용자가 아직 편집하지 않았을 때만 바꾼다.
+    const source = draftHydrationSourceRef.current;
     if (
       !persistDraft ||
       !draftHydrated ||
-      !sharedSchemaDraftBootstrap ||
-      draftHydrationSourceRef.current !== 'generated' ||
-      userStartedLocalEditRef.current
+      userStartedLocalEditRef.current ||
+      (source !== 'generated' && source !== 'shared-structure')
     ) {
       return;
     }
-
-    const sharedSchemaDraftBootstrapText = generateDslFromSharedSchemaDraft(
+    const restore = resolveSharedDraftRestore(
+      codeModeSharedDraftBootstrap,
       sharedSchemaDraftBootstrap,
     );
-    const currentText = readCurrentDslText();
-    const generatedFallbackText = generatedFallbackTextRef.current;
-    if (
-      !generatedFallbackText ||
-      currentText !== generatedFallbackText ||
-      currentText === sharedSchemaDraftBootstrapText
-    ) {
+    if (restore.source === null || (source === 'shared-structure' && restore.source !== 'text')) {
       return;
     }
+    const shownText =
+      source === 'generated' ? generatedFallbackTextRef.current : structureHydratedTextRef.current;
+    const currentText = readCurrentDslText();
+    if (shownText == null || currentText !== shownText) {
+      return;
+    }
+    const nextText =
+      restore.source === 'text' ? restore.text : generateDslFromSharedSchemaDraft(restore.snapshot);
+    if (currentText === nextText) {
+      return;
+    }
+    const baselineRevision =
+      restore.source === 'text'
+        ? restore.legacy.baselineRevision
+        : restore.snapshot.baselineRevision;
+    const isIntentionalBlank =
+      restore.source === 'text'
+        ? restore.legacy.isIntentionalBlank
+        : restore.snapshot.isIntentionalBlank;
+    const isConfirmedBlank =
+      restore.source === 'text'
+        ? restore.legacy.isConfirmedBlank
+        : restore.snapshot.isConfirmedBlank;
 
-    draftBaselineRevisionRef.current =
-      sharedSchemaDraftBootstrap.baselineRevision ?? draftBaselineRevisionRef.current;
+    draftBaselineRevisionRef.current = baselineRevision ?? draftBaselineRevisionRef.current;
     confirmedBlankDraftRef.current =
-      sharedSchemaDraftBootstrap.isIntentionalBlank && sharedSchemaDraftBootstrap.isConfirmedBlank;
-    pendingHydratedTextRef.current = sharedSchemaDraftBootstrapText;
+      nextText.trim().length === 0 && isIntentionalBlank && isConfirmedBlank;
+    pendingHydratedTextRef.current = nextText;
     generatedFallbackTextRef.current = null;
-    draftHydrationSourceRef.current = 'shared';
+    draftHydrationSourceRef.current = restore.source === 'text' ? 'shared' : 'shared-structure';
+    structureHydratedTextRef.current = restore.source === 'text' ? null : nextText;
     lastPersistedDraftRecordRef.current = JSON.stringify({
-      text: sharedSchemaDraftBootstrapText,
+      text: nextText,
       baselineRevision: draftBaselineRevisionRef.current,
-      previewPositions: sharedSchemaDraftBootstrap.positions,
-      isIntentionalBlank: sharedSchemaDraftBootstrap.isIntentionalBlank,
-      isConfirmedBlank: sharedSchemaDraftBootstrap.isConfirmedBlank,
+      previewPositions: restore.positions,
+      isIntentionalBlank,
+      isConfirmedBlank,
     });
     setRequiresApplyBeforeFinalize(true);
     setRequiresPublishedSave(true);
-    onPreviewPositionOverridesChange?.(sharedSchemaDraftBootstrap.positions);
-    syncCodeChange(sharedSchemaDraftBootstrapText);
+    onPreviewPositionOverridesChange?.(restore.positions);
+    // 공유 초안 복원은 사용자 입력이 아니다(C2): 원문·구조 쓰기 예약을 모두 소모한다.
+    lastSharedDraftWriteKeyRef.current = buildSharedDraftInputKey(nextText, {
+      baselineRevision: draftBaselineRevisionRef.current,
+      positions: restore.positions,
+      confirmedBlank: confirmedBlankDraftRef.current,
+    });
+    lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
+    syncCodeChange(nextText);
   }, [
+    codeModeSharedDraftBootstrap,
     draftHydrated,
     onPreviewPositionOverridesChange,
     persistDraft,
@@ -1934,83 +1966,6 @@ export default function DslCodeEditorPanel({
     sharedSchemaDraftBootstrap,
     setRequiresApplyBeforeFinalize,
     setRequiresPublishedSave,
-    syncCodeChange,
-  ]);
-
-  useEffect(() => {
-    if (
-      !persistDraft ||
-      !draftHydrated ||
-      !codeModeSharedDraftBootstrap ||
-      draftHydrationSourceRef.current !== 'generated' ||
-      userStartedLocalEditRef.current
-    ) {
-      return;
-    }
-
-    if (
-      sharedSchemaDraftBootstrap &&
-      !isLegacyCodeModeSharedDraftNewer(codeModeSharedDraftBootstrap, sharedSchemaDraftBootstrap)
-    ) {
-      return;
-    }
-
-    const currentText = readCurrentDslText();
-    const generatedFallbackText = generatedFallbackTextRef.current;
-    if (
-      !generatedFallbackText ||
-      currentText !== generatedFallbackText ||
-      currentText === codeModeSharedDraftBootstrap.text
-    ) {
-      return;
-    }
-
-    const migratedLegacySharedDraft =
-      hasDictionary && hasLegacyCodeModeSharedDraftContent(codeModeSharedDraftBootstrap)
-        ? buildSharedSchemaDraftSnapshotFromLegacyCodeModeDraft(
-            codeModeSharedDraftBootstrap,
-            dictionary,
-          )
-        : null;
-
-    draftBaselineRevisionRef.current =
-      codeModeSharedDraftBootstrap.baselineRevision ?? draftBaselineRevisionRef.current;
-    confirmedBlankDraftRef.current =
-      codeModeSharedDraftBootstrap.text.trim().length === 0 &&
-      codeModeSharedDraftBootstrap.isConfirmedBlank;
-    pendingHydratedTextRef.current = codeModeSharedDraftBootstrap.text;
-    generatedFallbackTextRef.current = null;
-    draftHydrationSourceRef.current = 'shared';
-    lastPersistedDraftRecordRef.current = JSON.stringify({
-      text: codeModeSharedDraftBootstrap.text,
-      baselineRevision: draftBaselineRevisionRef.current,
-      previewPositions: migratedLegacySharedDraft?.positions ?? {},
-      isIntentionalBlank: codeModeSharedDraftBootstrap.isIntentionalBlank,
-      isConfirmedBlank: codeModeSharedDraftBootstrap.isConfirmedBlank,
-    });
-    setRequiresApplyBeforeFinalize(true);
-    setRequiresPublishedSave(true);
-    onPreviewPositionOverridesChange?.(migratedLegacySharedDraft?.positions ?? {});
-    // 공유 초안 복원은 사용자 입력이 아니다(C2): 원문·구조 쓰기 예약을 모두 소모한다.
-    lastSharedDraftWriteKeyRef.current = buildSharedDraftInputKey(
-      codeModeSharedDraftBootstrap.text,
-      {
-        baselineRevision: draftBaselineRevisionRef.current,
-        positions: migratedLegacySharedDraft?.positions ?? {},
-        confirmedBlank: confirmedBlankDraftRef.current,
-      },
-    );
-    lastSharedDraftTextKeyRef.current = lastSharedDraftWriteKeyRef.current;
-    syncCodeChange(codeModeSharedDraftBootstrap.text);
-  }, [
-    codeModeSharedDraftBootstrap,
-    dictionary,
-    draftHydrated,
-    hasDictionary,
-    onPreviewPositionOverridesChange,
-    persistDraft,
-    readCurrentDslText,
-    sharedSchemaDraftBootstrap,
     syncCodeChange,
   ]);
 

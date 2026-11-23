@@ -56,7 +56,7 @@ export interface SharedSchemaDraftSnapshot {
  * @param snapshot legacy code-mode shared draft snapshot
  * @returns preview 위치 레코드
  */
-function extractLegacyDraftPositions(
+export function extractLegacyDraftPositions(
   snapshot: CodeModeSharedDraftSnapshot,
 ): DiagramPreviewPositionRecord {
   const normalized: DiagramPreviewPositionRecord = {};
