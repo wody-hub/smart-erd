@@ -1875,6 +1875,7 @@
       "applyButton": "Apply to ERD",
       "applyOnlyButton": "Apply only",
       "dictionaryIncompleteApply": "Applying to the ERD is blocked because the dictionary could not be fully loaded. Apply again after the dictionary loads so term and domain links are not removed.",
+      "parseErrorApply": "The code has errors, so nothing was applied to the ERD. Fix the errors and apply again.",
       "applying": "Applying...",
       "confirmTitle": "Replace ERD",
       "confirmDescription": "Applying the code replaces the existing tables and relationships with the parsed result. This cannot be undone. Do you want to continue?",

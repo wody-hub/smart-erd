@@ -247,6 +247,7 @@ function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
           canEdit: true,
           parsing: false,
           parseResult: parsed,
+          hasBlockingParseErrors: PARSE_ERROR_RESULTS.has(parsed),
           dictionaryProjection: { projectTable },
           parseBaselineText: () => synced?.parsed ?? null,
         }),
@@ -334,6 +335,9 @@ function applyHarness(doc: Y.Doc, path: 'diff' | 'replace') {
   };
   return Object.assign(apply, { toasts, manual, mark, confirmText, restore });
 }
+
+/** 편집기에 오류가 표시되는 파싱 결과 (패널이 훅에 알려 주는 오류 여부) */
+const PARSE_ERROR_RESULTS = new WeakSet<DdlParseResult>();
 
 const DSL_TEXT = 'Table 회원 {\n  등록 일시\n  비고 ::TEXT\n  번호 ::BIGINT\n  수량\n}';
 const DDL_TEXT =
@@ -1856,6 +1860,44 @@ for (const path of ['diff', 'replace'] as const) {
     assert.equal(memberAgain().termUnlinked, undefined);
     assert.equal(await apply(draft, v1.project), true, '자동 반영');
     assert.equal(memberAgain().termUnlinked, true);
+    doc.destroy();
+  });
+}
+
+for (const path of ['diff', 'replace'] as const) {
+  test(`사용자 결정 (${path}): 파싱 오류가 1건 이상인 DSL·DDL은 수동 반영을 막고 문서를 바꾸지 않는다`, async () => {
+    const v1 = dictionaryOf(V1);
+    const nodes: TableNode[] = [
+      {
+        ...MEMBER_QTY[0],
+        data: {
+          ...MEMBER_QTY[0].data,
+          columns: [...MEMBER_QTY[0].data.columns, { id: 'm', name: 'memo', type: 'TEXT' }],
+        },
+      },
+    ];
+    const doc = new Y.Doc();
+    migrateJsonToYDoc(doc, JSON.stringify({ nodes, edges: [] }), 'test');
+    const stored = yDocToJson(doc);
+    // DSL: 이름을 비우려다 생긴 구문 오류(리뷰 15) — 부분 파싱 결과에는 남은 줄만 있어 반영하면 memo가 지워진다
+    const parsedDsl = parseDsl("Table 회원 {\n  수량\n  '' ::TEXT\n}", v1.dsl);
+    const broken = parsedDsl.result;
+    assert.equal(broken.tables[0]?.columns.length ?? 0, 1, '오류 줄은 빠진 부분 결과');
+    // 편집기 오류 표시 기준(DSL 진단)과 같게 패널이 훅에 알린다
+    assert.ok(parsedDsl.diagnostics.some((d) => d.severity === 'error'));
+    PARSE_ERROR_RESULTS.add(broken);
+    const apply = applyHarness(doc, path);
+    await apply.manual(broken, v1.project);
+    assert.equal(yDocToJson(doc), stored, 'DSL 오류: 문서 불변');
+    assert.deepEqual(apply.toasts, ['erd.codeEditor.parseErrorApply']);
+    // DDL: 문장 하나가 깨진 스크립트도 같다
+    const ddl = await parseDdl(
+      'CREATE TABLE mbr (qty BIGINT);\nCREATE TABLE broken (;',
+      'postgresql',
+    );
+    assert.ok(ddl.errors.length > 0);
+    await apply.manual(ddl, v1.project);
+    assert.equal(yDocToJson(doc), stored, 'DDL 오류: 문서 불변');
     doc.destroy();
   });
 }

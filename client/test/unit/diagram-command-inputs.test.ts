@@ -62,7 +62,7 @@ for (const status of ['rejected', 'applied']) {
       useDdlParse: {
         useDdlParse: () => ({
           ddlText: 'CREATE TABLE a (id INT)',
-          parseResult: { tables: [{}], relations: [], errors: [] },
+          parseResult: { tables: [{}], relations: [], errors: [], diagnostics: [] },
           resetParse: () => reset++,
         }),
       },
@@ -190,7 +190,11 @@ test('schema success followed by layout rejection reports partial apply without 
     hook({
       canEdit: true,
       dictionaryProjection: { projectTable: (data: unknown) => data },
-      parseResult: { tables: [{ name: 'schema-applied', columns: [] }], errors: [] },
+      parseResult: {
+        tables: [{ name: 'schema-applied', columns: [] }],
+        errors: [],
+        diagnostics: [],
+      },
       parsing: false,
     }),
   );
@@ -305,7 +309,12 @@ for (const rejection of ['diff', 'replace']) {
         canEdit: true,
         dictionaryProjection: { projectTable: (data: unknown) => data },
         parsing: false,
-        parseResult: { tables: [{ name: 'a', columns: [] }], relations: [], errors: [] },
+        parseResult: {
+          tables: [{ name: 'a', columns: [] }],
+          relations: [],
+          errors: [],
+          diagnostics: [],
+        },
       }),
     );
     assert.equal(await actions.applyParsedToErd(), false);

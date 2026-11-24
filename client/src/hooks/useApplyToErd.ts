@@ -44,6 +44,11 @@ interface UseApplyToErdOptions {
   parseResult: DdlParseResult | null;
   /** 파싱 중 여부 */
   parsing: boolean;
+  /**
+   * 편집기에 오류가 표시된 파싱인지 (DSL은 진단이 파싱 결과 밖에 있어 패널이 알려 준다).
+   * 오류가 있으면 수동·자동 반영 모두 막는다 — 부분 결과는 오류 줄의 항목을 지운다(사용자 결정).
+   */
+  hasBlockingParseErrors?: boolean;
   /** 다이어그램 단위 정책 스코프 */
   policyScope?: SyncPolicyScope;
   /** 구조 변경 차단 여부 */
@@ -130,6 +135,21 @@ const EMPTY_BASELINE: DdlParseResult = {
   errors: [],
   tableRanges: [],
 };
+
+/**
+ * 파싱 오류가 1건 이상인지 판정한다. 오류가 있는 부분 파싱 결과를 반영하면 파서가 빠뜨린 줄의 항목이 지워진다.
+ * 오류 진단(편집기 오류 표시와 같은 기준)과, SQL DDL의 실패한 문장을 오류로 본다. DSL의 `errors`에는 막지 않는
+ * 미등록 용어 안내가 섞여 있어(편집기도 경고로 표시하지 않음) 진단만 쓴다.
+ *
+ * @param result 파싱 결과
+ * @returns 오류가 있으면 true
+ */
+function hasParseErrors(result: DdlParseResult): boolean {
+  return (
+    result.diagnostics.some(({ severity }) => severity === 'error') ||
+    (result.dialect !== undefined && result.errors.length > 0)
+  );
+}
 
 type ApplySource = 'manual' | 'auto';
 type ApplyPath = 'diff' | 'full-replace' | 'full-replace-fallback';
@@ -398,6 +418,7 @@ export function useApplyToErd({
   canEdit,
   parseResult: currentParseResult,
   parsing,
+  hasBlockingParseErrors = false,
   policyScope = {},
   hasBlockingStructureLocks = false,
   isDictionaryComplete = true,
@@ -529,7 +550,13 @@ export function useApplyToErd({
     parseResult != null && !(parseResult.tables.length === 0 && parseResult.errors.length > 0);
 
   /** Apply 버튼 활성화 여부 */
-  const canApply = canEdit && hasApplicableParseResult && !parsing && isDictionaryComplete;
+  const canApply =
+    canEdit &&
+    hasApplicableParseResult &&
+    !parsing &&
+    isDictionaryComplete &&
+    !hasBlockingParseErrors &&
+    !(parseResult && hasParseErrors(parseResult));
   /** 교체 확인 다이얼로그 설명 문구 */
   const confirmDescription = useMemo(() => {
     const description = isLargeDiagram
@@ -597,6 +624,13 @@ export function useApplyToErd({
       // 수동 적용은 포맷 후 원문을 다시 파싱한 결과(override)로 진행한다.
       const parseResult = parseResultOverride ?? currentParseResult;
       if (!parseResult || (parseResult.tables.length === 0 && parseResult.errors.length > 0)) {
+        return false;
+      }
+      // 파싱 오류가 있으면 반영하지 않는다(사용자 결정): 부분 결과는 오류 줄의 항목을 지운다.
+      if (hasBlockingParseErrors || hasParseErrors(parseResult)) {
+        if (source === 'manual') {
+          toast.error(t('erd.codeEditor.parseErrorApply'));
+        }
         return false;
       }
       const beforeState = diagramErdApplyRuntime.captureBeforeState();
@@ -819,6 +853,7 @@ export function useApplyToErd({
       parseResult,
       syncPolicy,
       hasBlockingStructureLocks,
+      hasBlockingParseErrors,
       isDictionaryComplete,
       dictionaryProjection,
       beforeManualApply,

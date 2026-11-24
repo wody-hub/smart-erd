@@ -669,6 +669,8 @@ export default function DslCodeEditorPanel({
     canEdit,
     parseResult: parseResult?.result ?? null,
     parsing,
+    // 편집기에 오류가 표시되면 반영하지 않는다(부분 결과는 오류 줄의 항목을 지운다).
+    hasBlockingParseErrors: errorCount > 0,
     policyScope: { teamId, projectId, diagramId },
     hasBlockingStructureLocks: remoteEditLocks.hasBlockingStructureLocks,
     isDictionaryComplete: isDictionaryApplySafe,
