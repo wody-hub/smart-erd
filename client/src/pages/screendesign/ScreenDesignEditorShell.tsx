@@ -39,7 +39,7 @@ interface ScreenDesignEditorShellProps {
   /** 현재 문서 이름 */
   documentName: string;
   /** 협업 연결 준비 여부 */
-  collaborationReady: boolean;
+  canEdit: boolean;
   /** 현재 선택된 프레임 preset 식별자 */
   framePresetId: ScreenDesignFramePresetId;
   /** 현재 선택된 프레임 preset 정보 */
@@ -104,7 +104,7 @@ interface ScreenDesignEditorShellProps {
  */
 export default function ScreenDesignEditorShell({
   documentName,
-  collaborationReady,
+  canEdit,
   framePresetId,
   framePreset,
   viewport,
@@ -200,8 +200,13 @@ export default function ScreenDesignEditorShell({
               <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                 {t('screenSpec.toolbar.frameLabel')}
               </p>
-              <Select value={framePresetId} onValueChange={onFramePresetChange}>
-                <SelectTrigger className="h-9">
+              <Select
+                key={String(canEdit)}
+                disabled={!canEdit || !selectedScreenId}
+                value={framePresetId}
+                onValueChange={canEdit && selectedScreenId ? onFramePresetChange : undefined}
+              >
+                <SelectTrigger className="h-9" aria-label={t('screenSpec.toolbar.frameLabel')}>
                   <SelectValue placeholder={t('screenSpec.toolbar.frameLabel')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -238,12 +243,7 @@ export default function ScreenDesignEditorShell({
             >
               <ZoomIn className="h-4 w-4" />
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onSave}
-              disabled={savePending || !collaborationReady}
-            >
+            <Button variant="outline" size="sm" onClick={onSave} disabled={savePending || !canEdit}>
               <Save className="mr-1 h-4 w-4" />
               {savePending ? t('common.button.saving') : t('common.button.save')}
             </Button>

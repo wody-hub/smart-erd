@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Y from 'yjs';
+import { YjsSharedDocumentEngine } from '../../src/collaboration/core/engines/yjs-shared-document-engine.js';
+import { ScreenSpecDocumentReadContextFactory } from '../../src/collaboration/plugins/screen-spec/query/screen-spec-document-read-context-factory.js';
 import { ScreenSpecYjsDocumentAdapter } from '../../src/collaboration/yjs/screen-spec-yjs-document-adapter.js';
 import { createScreenSpecDocumentPlugin } from '../../src/collaboration/plugins/screen-spec/screen-spec-document-plugin.js';
 import {
@@ -129,9 +131,18 @@ test('screen spec bootstrap migrates legacy instance dimensions to the current s
           width: 620,
           height: 320,
         },
+        'instance-2': {
+          id: 'instance-2',
+          screenId: 'screen-1',
+          masterId: 'master-report',
+          x: 80,
+          y: 96,
+          width: 540,
+          height: 280,
+        },
       },
       layers: {
-        'screen-1': ['instance-1'],
+        'screen-1': ['instance-1', 'instance-2'],
       },
     },
   });
@@ -158,6 +169,81 @@ test('screen spec bootstrap migrates legacy instance dimensions to the current s
   assert.equal(instance?.height, 320);
   assert.equal(instance?.overrideState.width, true);
   assert.equal(instance?.overrideState.height, true);
+
+  const matching = snapshot.instancesByScreenId['screen-1']?.[1];
+  assert.equal(matching?.width, 540);
+  assert.equal(matching?.height, 280);
+  assert.equal(matching?.overrideState.width, false);
+  assert.equal(matching?.overrideState.height, false);
+
+  const matchingMap = instanceMap.get('instance-2');
+  assert.ok(matchingMap instanceof Y.Map);
+  const savedMaster = matchingMap.get('masterSnapshot');
+  assert.ok(savedMaster instanceof Y.Map);
+  assert.equal(savedMaster.get('label'), 'Report Summary');
+  assert.equal(savedMaster.get('width'), 540);
+  doc.destroy();
+});
+
+test('reading a persisted legacy screen preserves its dimensions without writing to the document', () => {
+  const engine = new YjsSharedDocumentEngine();
+  const doc = engine.getDocument();
+  const root = doc.getMap('screenSpec');
+  root.set('schemaVersion', 1);
+  root.set('screenOrder', Y.Array.from(['screen-1']));
+  root.set(
+    'screens',
+    new Y.Map([
+      [
+        'screen-1',
+        new Y.Map<unknown>([
+          ['name', 'Dashboard'],
+          ['width', 1280],
+          ['height', 900],
+        ]),
+      ],
+    ]),
+  );
+  root.set(
+    'masters',
+    new Y.Map([
+      [
+        'master-1',
+        new Y.Map<unknown>([
+          ['name', 'Report'],
+          ['width', 540],
+          ['height', 280],
+        ]),
+      ],
+    ]),
+  );
+  root.set(
+    'instances',
+    new Y.Map([
+      [
+        'instance-1',
+        new Y.Map<unknown>([
+          ['screenId', 'screen-1'],
+          ['masterId', 'master-1'],
+          ['width', 620],
+          ['height', 320],
+        ]),
+      ],
+    ]),
+  );
+  root.set('layers', new Y.Map([['screen-1', Y.Array.from(['instance-1'])]]));
+  const original = engine.exportSnapshot();
+  let updates = 0;
+  doc.on('update', () => updates++);
+
+  const reader = new ScreenSpecDocumentReadContextFactory(engine, { getRevision: () => '7' });
+  const instance = reader.create().getEntity({ kind: 'instance', id: 'instance-1' });
+
+  assert.equal(instance?.props.width, 620);
+  assert.equal(instance?.props.height, 320);
+  assert.deepEqual(engine.exportSnapshot(), original);
+  assert.equal(updates, 0);
+  doc.destroy();
 });
 
 test('screen spec plugin schema version follows the screen design document schema', () => {

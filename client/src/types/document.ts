@@ -55,6 +55,12 @@ export interface DocumentBootstrapPayload extends DocumentBootstrapHeader {
   engineId: string;
 }
 
+/** A read of the server's saved content made independently of the open document. */
+export type DocumentRecoveryCopy =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'ready'; content: string | null; checkedAt: number };
+
 /** markdown 문서 export 포맷. */
 export type DocumentExportFormat = 'md' | 'html';
 

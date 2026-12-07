@@ -68,11 +68,11 @@ export default function DocumentEditorRoute() {
   }
 
   if (bootstrapQuery.data?.pluginId === 'markdown') {
-    return <MarkdownDocumentPage />;
+    return <MarkdownDocumentPage key={diagramId} />;
   }
 
   if (bootstrapQuery.data?.pluginId && isScreenSpecPluginId(bootstrapQuery.data.pluginId)) {
-    return <ScreenDesignPage />;
+    return <ScreenDesignPage key={diagramId} />;
   }
 
   if (bootstrapQuery.data?.pluginId !== 'erd') {

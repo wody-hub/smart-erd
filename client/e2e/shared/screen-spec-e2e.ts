@@ -36,6 +36,9 @@ export async function openScreenSpecDocumentSession(
     timeout: 30_000,
   });
   await waitForScreenSpecEditorReady(page);
+  await expect(page.getByTestId('screen-spec-collaboration-status')).not.toContainText(
+    /다른 사용자가 같은 범위를 편집 중|another user is editing this scope/i,
+  );
   return page;
 }
 

@@ -23,8 +23,8 @@ import {
 } from './screen-design-frame-presets';
 import {
   EMPTY_SCREEN_DESIGN_DOCUMENT,
-  ensureScreenDesignDocumentStructure,
   readScreenDesignDocument,
+  readScreenDesignDocumentView,
   resolveLibraryItemById,
   type ScreenDesignLibraryCategoryId,
   type ScreenDesignDocumentSnapshot,
@@ -102,7 +102,9 @@ interface UseScreenDesignDocumentParams {
   sharedDocumentEngine: YjsSharedDocumentEngine | null;
   documentMutationSession: DocumentMutationSession | null;
   projectionVersion: number;
-  collaborationReady: boolean;
+  canEdit: boolean;
+  canWriteNow: () => boolean;
+  previewDocument: ScreenDesignDocumentSnapshot | null;
   lastDocumentChangeSummary: DocumentChangeSummary | null;
 }
 
@@ -121,8 +123,14 @@ interface RemoteScopeLock {
 export function useScreenDesignDocument(
   params: UseScreenDesignDocumentParams,
 ): UseScreenDesignDocumentResult {
-  const { sharedDocumentEngine, documentMutationSession, projectionVersion, collaborationReady } =
-    params;
+  const {
+    sharedDocumentEngine,
+    documentMutationSession,
+    projectionVersion,
+    canEdit,
+    canWriteNow,
+    previewDocument,
+  } = params;
   const { lastDocumentChangeSummary } = params;
   const [document, setDocument] = useState<ScreenDesignDocumentSnapshot>(
     EMPTY_SCREEN_DESIGN_DOCUMENT,
@@ -149,6 +157,10 @@ export function useScreenDesignDocument(
   );
   const commandAdapter = canvasInputAdapter ?? fallbackCanvasInputAdapter;
   const syncSnapshot = useCallback(() => {
+    if (previewDocument) {
+      setDocument(previewDocument);
+      return;
+    }
     if (!sharedDocumentEngine) {
       setDocument(EMPTY_SCREEN_DESIGN_DOCUMENT);
       setSelectedScreenId(null);
@@ -156,22 +168,20 @@ export function useScreenDesignDocument(
     }
 
     const doc = sharedDocumentEngine.getDocument();
-    if (collaborationReady) {
-      ensureScreenDesignDocumentStructure(doc);
-    }
-    setDocument(readScreenDesignDocument(doc, { ensureStructure: collaborationReady }));
-  }, [collaborationReady, sharedDocumentEngine]);
+    setDocument(
+      canEdit && canWriteNow() ? readScreenDesignDocument(doc) : readScreenDesignDocumentView(doc),
+    );
+  }, [canEdit, canWriteNow, previewDocument, sharedDocumentEngine]);
 
   useEffect(() => {
     syncSnapshot();
-  }, [collaborationReady, projectionVersion, syncSnapshot]);
+  }, [projectionVersion, syncSnapshot]);
 
   useEffect(() => {
     if (!sharedDocumentEngine) {
       return;
     }
 
-    const timeoutIds = new Set<number>();
     const root = sharedDocumentEngine.getDocument().getMap(SCREEN_SPEC_ROOT_KEY);
     /**
      * Y.Doc root 변경을 React snapshot과 임시 remote lock 상태로 반영한다.
@@ -196,22 +206,9 @@ export function useScreenDesignDocument(
         ),
       };
       setRemoteScopeLock(nextLock);
-
-      const timeoutId = window.setTimeout(() => {
-        timeoutIds.delete(timeoutId);
-        setRemoteScopeLock((currentLock) =>
-          currentLock?.changedAt === nextLock.changedAt ? null : currentLock,
-        );
-      }, REMOTE_SCOPE_LOCK_TTL_MS);
-      timeoutIds.add(timeoutId);
     };
     root.observeDeep(handleDocumentChange);
-    return () => {
-      root.unobserveDeep(handleDocumentChange);
-      for (const timeoutId of timeoutIds) {
-        window.clearTimeout(timeoutId);
-      }
-    };
+    return () => root.unobserveDeep(handleDocumentChange);
   }, [sharedDocumentEngine, syncSnapshot]);
 
   useEffect(() => {
@@ -224,7 +221,7 @@ export function useScreenDesignDocument(
 
     const nextLock: RemoteScopeLock = {
       changedAt: lastDocumentChangeSummary.changedAt,
-      expiresAt: Date.now() + REMOTE_SCOPE_LOCK_TTL_MS,
+      expiresAt: lastDocumentChangeSummary.changedAt + REMOTE_SCOPE_LOCK_TTL_MS,
       scopes: lastDocumentChangeSummary.affectedScopes.map((scope) => ({
         kind: scope.kind,
         id: scope.id,
@@ -232,15 +229,18 @@ export function useScreenDesignDocument(
       })),
     };
     setRemoteScopeLock(nextLock);
-
-    const timeoutId = window.setTimeout(() => {
-      setRemoteScopeLock((currentLock) =>
-        currentLock?.changedAt === nextLock.changedAt ? null : currentLock,
-      );
-    }, REMOTE_SCOPE_LOCK_TTL_MS);
-
-    return () => window.clearTimeout(timeoutId);
   }, [lastDocumentChangeSummary]);
+
+  useEffect(() => {
+    if (!remoteScopeLock) return;
+    const timeoutId = window.setTimeout(
+      () => {
+        setRemoteScopeLock((currentLock) => (currentLock === remoteScopeLock ? null : currentLock));
+      },
+      Math.max(remoteScopeLock.expiresAt - Date.now(), 0),
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [remoteScopeLock]);
 
   useEffect(() => {
     if (document.screens.length === 0) {
@@ -295,6 +295,8 @@ export function useScreenDesignDocument(
   );
   const dispatchCommandWithResult = useCallback(
     <T>(command: DocumentCommand): DocumentCommandDispatchResult<T> => {
+      if (!canEdit || !canWriteNow()) return { status: 'unavailable' };
+
       if (
         hasActiveRemoteScopeConflict(
           fallbackMutationPolicy.toMutation(command, {
@@ -331,6 +333,8 @@ export function useScreenDesignDocument(
     },
     [
       applyFallbackCommandWithResult,
+      canEdit,
+      canWriteNow,
       documentMutationSession,
       fallbackMutationPolicy,
       remoteScopeLock,

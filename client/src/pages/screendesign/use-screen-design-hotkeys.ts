@@ -14,6 +14,7 @@ import type { ScreenDesignInstance } from './screen-design-document';
 import type { UpdateInstanceParams } from './use-screen-design-document';
 
 interface UseScreenDesignHotkeysParams {
+  canEdit: boolean;
   selectedInstanceId: string | null;
   setSelectedInstanceId: (instanceId: string | null) => void;
   currentInstances: ScreenDesignInstance[];
@@ -30,6 +31,7 @@ interface UseScreenDesignHotkeysParams {
  * @param params selection/instance/screen 이동에 필요한 액션 집합
  */
 export function useScreenDesignHotkeys({
+  canEdit,
   selectedInstanceId,
   setSelectedInstanceId,
   currentInstances,
@@ -47,15 +49,15 @@ export function useScreenDesignHotkeys({
   useHotkeys(
     SCREEN_DESIGN_HOTKEY_DELETE_INSTANCE,
     (event) => {
-      if (shouldBypassCanvasHotkeys() || !selectedInstanceId) {
+      if (!canEdit || shouldBypassCanvasHotkeys() || !selectedInstanceId) {
         return;
       }
       event.preventDefault();
       deleteInstance(selectedInstanceId);
       setSelectedInstanceId(null);
     },
-    { enabled: Boolean(selectedInstanceId) },
-    [deleteInstance, selectedInstanceId, setSelectedInstanceId, shouldBypassCanvasHotkeys],
+    { enabled: canEdit && Boolean(selectedInstanceId) },
+    [canEdit, deleteInstance, selectedInstanceId, setSelectedInstanceId, shouldBypassCanvasHotkeys],
   );
 
   useHotkeys(
@@ -108,7 +110,7 @@ export function useScreenDesignHotkeys({
   useHotkeys(
     SCREEN_DESIGN_HOTKEY_MOVE_INSTANCE,
     (event) => {
-      if (shouldBypassCanvasHotkeys() || !selectedInstance) {
+      if (!canEdit || shouldBypassCanvasHotkeys() || !selectedInstance) {
         return;
       }
       event.preventDefault();
@@ -130,7 +132,7 @@ export function useScreenDesignHotkeys({
           break;
       }
     },
-    { enabled: Boolean(selectedInstance) },
-    [selectedInstance, shouldBypassCanvasHotkeys, updateInstance],
+    { enabled: canEdit && Boolean(selectedInstance) },
+    [canEdit, selectedInstance, shouldBypassCanvasHotkeys, updateInstance],
   );
 }

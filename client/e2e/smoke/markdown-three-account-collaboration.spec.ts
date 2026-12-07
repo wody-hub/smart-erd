@@ -459,7 +459,9 @@ test('three separate accounts collaborate on one markdown document @smoke', asyn
     await waitForMarkdownFragment(memberOnePage, memberTwoLine);
 
     await ownerPage.getByRole('button', { name: /저장|save/i }).click();
-    await expect(ownerPage.getByText(/저장됨|saved/i)).toBeVisible({ timeout: 10_000 });
+    await expect(
+      ownerPage.getByText(/^(Markdown 문서를 저장했습니다|Markdown document saved)$/i),
+    ).toBeVisible({ timeout: 10_000 });
 
     const persistedContent = await apiJson<{ content: string }>(
       request,

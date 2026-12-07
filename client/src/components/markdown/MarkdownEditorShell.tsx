@@ -23,6 +23,7 @@ interface MarkdownEditorShellProps {
   onModeChange: (mode: 'write' | 'split' | 'preview') => void;
   /** 저장 핸들러 */
   onSave: () => void;
+  canEdit: boolean;
   /** 정보 패널 열기 핸들러 */
   onOpenInfo: () => void;
   /** export 핸들러 */
@@ -61,6 +62,7 @@ export default function MarkdownEditorShell({
   mode,
   onModeChange,
   onSave,
+  canEdit,
   onOpenInfo,
   onExport,
   dirty,
@@ -92,6 +94,7 @@ export default function MarkdownEditorShell({
           mode={mode}
           onModeChange={onModeChange}
           onSave={onSave}
+          canEdit={canEdit}
           onOpenInfo={onOpenInfo}
           onExport={onExport}
           savePending={savePending}

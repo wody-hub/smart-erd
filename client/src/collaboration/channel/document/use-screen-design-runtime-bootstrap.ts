@@ -37,7 +37,7 @@ interface UseScreenDesignRuntimeBootstrapResult {
 export function useScreenDesignRuntimeBootstrap(
   documentDetail: DiagramDetail | undefined,
   documentBootstrap: DocumentBootstrapPayload | undefined,
-  setupAttempt: number,
+  documentKey: string,
 ): UseScreenDesignRuntimeBootstrapResult {
   const resolvedSessionBootstrapRef = useRef<{
     key: string | null;
@@ -70,9 +70,9 @@ export function useScreenDesignRuntimeBootstrap(
       documentBootstrap.engineId,
       documentBootstrap.pluginSchemaVersion,
       documentBootstrap.snapshotFormatVersion,
-      setupAttempt,
+      documentKey,
     ].join(':');
-  }, [documentBootstrap, setupAttempt]);
+  }, [documentBootstrap, documentKey]);
   const resolvedSessionBootstrap = useMemo(() => {
     if (!documentBootstrap || !resolvedBootstrapKey) {
       resolvedSessionBootstrapRef.current = {

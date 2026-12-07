@@ -583,6 +583,26 @@
       "retry": "다시 시도"
     }
   },
+  "documentRecovery": {
+    "title": "문서 복구가 필요합니다",
+    "instructions": "협업 이력을 확인할 수 없어 이 문서를 읽기 전용으로 열었습니다. 권한 있는 프로젝트 담당자는 이용 가능한 사본을 마지막으로 승인된 버전과 비교한 뒤 필요하면 확인된 내용을 새 문서에 옮길 수 있습니다.",
+    "unsavedWarning": "미리보기에는 이 탭에 남아 있는 내용이 표시됩니다. 미저장 입력을 보관하려면 새로고침하거나 탭을 닫기 전에 사본을 내려받으세요.",
+    "projectionWarning": "미리보기에는 이 탭에 표시된 화면 데이터가 보입니다. 나중에 검토하려면 새로고침하거나 탭을 닫기 전에 JSON을 내려받으세요.",
+    "previewFromEarlierLoad": "미리보기에는 이전에 불러온 내용이 표시됩니다. 오래된 내용일 수 있습니다.",
+    "previewFromServer": "미리보기에는 서버에서 조회한 저장본이 표시됩니다.",
+    "previewUnavailable": "미리 볼 문서 사본이 없습니다.",
+    "serverReading": "서버 저장본을 확인하고 있습니다…",
+    "serverReadAt": "{{time}}에 서버 저장본을 조회했습니다.",
+    "serverCopyMissingAt": "{{time}}에 확인한 결과 서버에 저장된 문서 본문이 없습니다.",
+    "serverReadFailed": "최신 서버 저장본을 확인하지 못했습니다.",
+    "downloadTabCopy": "이 탭의 사본 다운로드",
+    "downloadEarlierCopy": "이전에 불러온 사본 다운로드",
+    "downloadTabProjection": "이 탭의 화면 데이터 JSON 다운로드",
+    "downloadEarlierProjection": "이전에 불러온 화면 데이터 JSON 다운로드",
+    "projectionDescription": "이 JSON은 표시된 화면, 요소, 라이브러리 데이터를 담은 검토용 사본입니다.",
+    "downloadServerCopy": "서버 저장본 다운로드",
+    "retryServerRead": "서버 저장본 다시 확인"
+  },
   "markdown": {
     "outline": {
       "title": "Outline",
@@ -767,6 +787,7 @@
       "deleteSelection": "선택 삭제",
       "selectionEmpty": "캔버스에서 인스턴스를 선택하면 여기서 확인할 수 있습니다.",
       "keyboardHint": "Tab으로 선택을 순환하고, 방향키로 이동합니다. Shift+방향키는 더 크게 이동하고, Shift+PageUp/PageDown으로 화면을 바꿉니다.",
+      "viewKeyboardHint": "Tab으로 선택을 순환하고 Shift+PageUp/PageDown으로 화면을 바꿉니다.",
       "previewHint": "인스턴스 배치가 켜지면 라이브러리에서 스테이지로 바로 드래그할 수 있습니다.",
       "view": "뷰",
       "zoom": "확대 비율",

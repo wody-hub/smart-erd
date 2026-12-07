@@ -20,6 +20,7 @@ import {
 } from './screen-design-labels';
 
 interface ScreenDesignLibraryProps {
+  canEdit: boolean;
   screens: ScreenDesignScreen[];
   selectedScreenId: string | null;
   screenInstanceCounts: Map<string, number>;
@@ -45,6 +46,7 @@ interface ScreenDesignLibraryProps {
  * @returns 좌측 라이브러리 pane JSX
  */
 export default function ScreenDesignLibrary({
+  canEdit,
   screens,
   selectedScreenId,
   screenInstanceCounts,
@@ -72,17 +74,25 @@ export default function ScreenDesignLibrary({
     [groupedLibraryItems, selectedMasterId],
   );
   const [masterNameDraft, setMasterNameDraft] = useState('');
+  const selectedMasterLabel = selectedMaster
+    ? resolveScreenDesignLibraryItemLabel(t, selectedMaster)
+    : '';
+  const canEditSelectedMaster = canEdit && !!selectedMaster && !selectedMaster.preset;
 
   useEffect(() => {
-    setMasterNameDraft(
-      selectedMaster ? resolveScreenDesignLibraryItemLabel(t, selectedMaster) : '',
-    );
-  }, [selectedMaster, t]);
+    setMasterNameDraft(selectedMasterLabel);
+  }, [canEditSelectedMaster, selectedMaster?.id, selectedMasterLabel]);
+
+  useEffect(() => {
+    if (canEdit) return;
+    setCreateMasterOpen(false);
+    setNewMasterName('');
+  }, [canEdit]);
 
   const handleCreateMaster = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const normalizedName = newMasterName.trim();
-    if (!normalizedName) {
+    if (!canEdit || !normalizedName) {
       return;
     }
     const masterId = onAddMaster(normalizedName);
@@ -94,15 +104,15 @@ export default function ScreenDesignLibrary({
   };
 
   const commitMasterNameDraft = (): void => {
-    if (!selectedMaster || selectedMaster.preset) {
+    if (!selectedMaster || !canEditSelectedMaster) {
       return;
     }
     const normalizedName = masterNameDraft.trim();
     if (!normalizedName) {
-      setMasterNameDraft(resolveScreenDesignLibraryItemLabel(t, selectedMaster));
+      setMasterNameDraft(selectedMasterLabel);
       return;
     }
-    if (normalizedName !== resolveScreenDesignLibraryItemLabel(t, selectedMaster)) {
+    if (normalizedName !== selectedMasterLabel) {
       onUpdateMaster(selectedMaster.id, { name: normalizedName });
     }
     if (normalizedName !== masterNameDraft) {
@@ -117,7 +127,13 @@ export default function ScreenDesignLibrary({
           <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             {t('screenSpec.screenList.title')}
           </p>
-          <Button variant="outline" size="sm" className="h-8 px-2.5" onClick={onAddScreen}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 px-2.5"
+            onClick={onAddScreen}
+            disabled={!canEdit}
+          >
             <Plus className="mr-1 h-4 w-4" />
             {t('screenSpec.screenList.add')}
           </Button>
@@ -159,7 +175,7 @@ export default function ScreenDesignLibrary({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8"
-                    disabled={index === 0}
+                    disabled={!canEdit || index === 0}
                     onClick={() => onMoveScreen(screen.id, 'up')}
                     aria-label={t('screenSpec.screenList.moveUp')}
                   >
@@ -169,7 +185,7 @@ export default function ScreenDesignLibrary({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8"
-                    disabled={index === screens.length - 1}
+                    disabled={!canEdit || index === screens.length - 1}
                     onClick={() => onMoveScreen(screen.id, 'down')}
                     aria-label={t('screenSpec.screenList.moveDown')}
                   >
@@ -180,6 +196,7 @@ export default function ScreenDesignLibrary({
                     size="icon"
                     className="ml-auto h-8 w-8 text-destructive hover:text-destructive"
                     onClick={() => onDeleteScreen(screen.id)}
+                    disabled={!canEdit}
                     aria-label={t('screenSpec.screenList.delete')}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -203,12 +220,15 @@ export default function ScreenDesignLibrary({
               className="h-8 px-2.5"
               data-testid="screen-spec-master-create"
               onClick={() => setCreateMasterOpen(true)}
+              disabled={!canEdit}
             >
               <Plus className="mr-1 h-4 w-4" />
               {t('screenSpec.library.action.newMaster')}
             </Button>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">{t('screenSpec.library.dragHint')}</p>
+          {canEdit ? (
+            <p className="mt-1 text-xs text-muted-foreground">{t('screenSpec.library.dragHint')}</p>
+          ) : null}
         </div>
 
         <div className="space-y-5">
@@ -224,7 +244,7 @@ export default function ScreenDesignLibrary({
                     <li key={item.id} data-testid={`screen-spec-master-card-${item.id}`}>
                       <button
                         type="button"
-                        draggable
+                        draggable={canEdit}
                         data-testid={`screen-spec-library-item-${item.id}`}
                         className={cn(
                           'flex w-full items-center justify-between gap-3 rounded-md border border-border/70 bg-background/72 px-3 py-2 text-left text-sm text-foreground transition-colors hover:border-primary/35 hover:bg-primary/5',
@@ -242,7 +262,9 @@ export default function ScreenDesignLibrary({
                             {item.width} x {item.height}
                           </p>
                         </div>
-                        <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        {canEdit ? (
+                          <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        ) : null}
                       </button>
                     </li>
                   ))}
@@ -273,8 +295,8 @@ export default function ScreenDesignLibrary({
                   id="screen-spec-master-label-input"
                   data-testid="screen-spec-master-label-input"
                   className="mt-2"
-                  value={masterNameDraft}
-                  readOnly={selectedMaster.preset}
+                  value={canEditSelectedMaster ? masterNameDraft : selectedMasterLabel}
+                  readOnly={!canEditSelectedMaster}
                   onChange={(event) => setMasterNameDraft(event.target.value)}
                   onBlur={commitMasterNameDraft}
                   onKeyDown={(event) => {
@@ -295,10 +317,12 @@ export default function ScreenDesignLibrary({
                   type="color"
                   className="mt-2 h-10 w-16 p-1"
                   value={selectedMaster.accentColor ?? defaultAccentColor}
-                  disabled={selectedMaster.preset}
-                  onChange={(event) =>
-                    onUpdateMaster(selectedMaster.id, { accentColor: event.target.value })
-                  }
+                  disabled={!canEditSelectedMaster}
+                  onChange={(event) => {
+                    if (canEditSelectedMaster) {
+                      onUpdateMaster(selectedMaster.id, { accentColor: event.target.value });
+                    }
+                  }}
                 />
               </div>
               {!selectedMaster.preset ? (
@@ -306,7 +330,9 @@ export default function ScreenDesignLibrary({
                   variant="outline"
                   size="sm"
                   className="justify-start text-destructive hover:text-destructive"
+                  disabled={!canEdit}
                   onClick={() => {
+                    if (!canEdit) return;
                     onDeleteMaster(selectedMaster.id);
                     setSelectedMasterId(null);
                   }}
@@ -320,7 +346,7 @@ export default function ScreenDesignLibrary({
         ) : null}
       </section>
 
-      <Dialog open={createMasterOpen} onOpenChange={setCreateMasterOpen}>
+      <Dialog open={canEdit && createMasterOpen} onOpenChange={setCreateMasterOpen}>
         <DialogContent className="sm:max-w-[420px]">
           <form onSubmit={handleCreateMaster}>
             <DialogHeader>
@@ -338,6 +364,7 @@ export default function ScreenDesignLibrary({
                 className="mt-2"
                 value={newMasterName}
                 onChange={(event) => setNewMasterName(event.target.value)}
+                disabled={!canEdit}
                 autoFocus
               />
             </div>
@@ -345,7 +372,7 @@ export default function ScreenDesignLibrary({
               <Button type="button" variant="outline" onClick={() => setCreateMasterOpen(false)}>
                 {t('common.button.cancel')}
               </Button>
-              <Button type="submit" disabled={!newMasterName.trim()}>
+              <Button type="submit" disabled={!canEdit || !newMasterName.trim()}>
                 {t('common.button.create')}
               </Button>
             </DialogFooter>

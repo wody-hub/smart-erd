@@ -32,7 +32,7 @@ interface UseMarkdownRuntimeBootstrapResult {
 export function useMarkdownRuntimeBootstrap(
   documentDetail: DiagramDetail | undefined,
   documentBootstrap: DocumentBootstrapPayload | undefined,
-  setupAttempt: number,
+  documentKey: string,
 ): UseMarkdownRuntimeBootstrapResult {
   const resolvedSessionBootstrapRef = useRef<{
     key: string | null;
@@ -65,15 +65,9 @@ export function useMarkdownRuntimeBootstrap(
       documentBootstrap.engineId,
       documentBootstrap.pluginSchemaVersion,
       documentBootstrap.snapshotFormatVersion,
-      setupAttempt,
+      documentKey,
     ].join(':');
-  }, [
-    documentBootstrap?.engineId,
-    documentBootstrap?.pluginId,
-    documentBootstrap?.pluginSchemaVersion,
-    documentBootstrap?.snapshotFormatVersion,
-    setupAttempt,
-  ]);
+  }, [documentBootstrap, documentKey]);
   const resolvedSessionBootstrap = useMemo(() => {
     if (!documentBootstrap || !resolvedBootstrapKey) {
       resolvedSessionBootstrapRef.current = {

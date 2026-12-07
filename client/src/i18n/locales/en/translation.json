@@ -583,6 +583,26 @@
       "retry": "Retry"
     }
   },
+  "documentRecovery": {
+    "title": "Document recovery needed",
+    "instructions": "This document is read-only because its collaboration history could not be verified. An authorized project maintainer can compare any available copies with the last approved version and transfer verified content to a new document if needed.",
+    "unsavedWarning": "The preview shows the copy held in this tab. Download it before refreshing or closing the tab to keep unsaved edits.",
+    "projectionWarning": "The preview shows this tab’s screen data. Download the JSON before refreshing or closing the tab if you need to review the displayed data later.",
+    "previewFromEarlierLoad": "The preview shows the copy loaded earlier. It may be out of date.",
+    "previewFromServer": "The preview shows the saved content returned by the server.",
+    "previewUnavailable": "There is no document copy to preview.",
+    "serverReading": "Checking the server for the saved copy…",
+    "serverReadAt": "Server-saved copy retrieved at {{time}}.",
+    "serverCopyMissingAt": "No saved document body was available on the server when checked at {{time}}.",
+    "serverReadFailed": "The latest server-saved copy could not be verified.",
+    "downloadTabCopy": "Download this tab’s copy",
+    "downloadEarlierCopy": "Download earlier copy",
+    "downloadTabProjection": "Download this tab’s screen data as JSON",
+    "downloadEarlierProjection": "Download earlier screen data as JSON",
+    "projectionDescription": "This JSON contains the displayed screens, elements, and library data for review.",
+    "downloadServerCopy": "Download server-saved copy",
+    "retryServerRead": "Check server again"
+  },
   "markdown": {
     "outline": {
       "title": "Outline",
@@ -767,6 +787,7 @@
       "deleteSelection": "Delete selection",
       "selectionEmpty": "Select an instance on the canvas to inspect it.",
       "keyboardHint": "Tab cycles selection. Arrow keys move. Shift+Arrow moves faster. Shift+PageUp/PageDown switches screens.",
+      "viewKeyboardHint": "Tab cycles selection. Shift+PageUp/PageDown switches screens.",
       "previewHint": "Drag from the library to the stage when instance placement is enabled.",
       "view": "View",
       "zoom": "Zoom",

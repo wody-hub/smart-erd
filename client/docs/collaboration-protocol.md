@@ -1,5 +1,7 @@
 # 협업 WebSocket 프로토콜 v3
 
+> 협업 아키텍처 전반의 분석 기준선(실패 시나리오·불변식·대안)은 [collaboration-architecture-baseline.md](./collaboration-architecture-baseline.md)를 본다.
+
 클라이언트는 연결 URL의 `protocolVersion=3`으로 빈 문서 초기화 확인 지원을 알린다.
 서버는 1, 2, 3을 허용하며 미지원 값이나 누락된 값은 기존처럼 1로 처리한다.
 스냅샷 요청/응답의 v1·v2 포맷은 이 handshake 버전과 독립적이다.

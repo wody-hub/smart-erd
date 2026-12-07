@@ -39,7 +39,9 @@ import {
 interface ScreenDesignInspectorProps {
   selectedScreen: ScreenDesignScreen | null;
   activeFramePreset: ScreenDesignFramePreset;
-  collaborationConnected: boolean;
+  collaborationReady: boolean;
+  recoveryRequired?: boolean;
+  canEdit: boolean;
   selectedInstance: ScreenDesignInstance | null;
   viewport: ScreenDesignViewportState;
   rebindMasterId: string;
@@ -65,7 +67,9 @@ interface ScreenDesignInspectorProps {
 export default function ScreenDesignInspector({
   selectedScreen,
   activeFramePreset,
-  collaborationConnected,
+  collaborationReady,
+  recoveryRequired = false,
+  canEdit,
   selectedInstance,
   viewport,
   rebindMasterId,
@@ -79,37 +83,38 @@ export default function ScreenDesignInspector({
   clearSelection,
 }: ScreenDesignInspectorProps) {
   const { t } = useTranslation();
+  const persistedInstanceLabel = selectedInstance?.overrideState.label
+    ? selectedInstance.label
+    : '';
   const [screenNameDraft, setScreenNameDraft] = useState(selectedScreen?.name ?? '');
-  const [instanceLabelDraft, setInstanceLabelDraft] = useState(
-    selectedInstance?.overrideState.label ? selectedInstance.label : '',
-  );
+  const [instanceLabelDraft, setInstanceLabelDraft] = useState(persistedInstanceLabel);
   const skipScreenNameBlurCommitRef = useRef(false);
   const skipInstanceLabelBlurCommitRef = useRef(false);
   const resetLabelButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setScreenNameDraft(selectedScreen?.name ?? '');
-  }, [selectedScreen?.id, selectedScreen?.name]);
+  }, [canEdit, selectedScreen?.id, selectedScreen?.name]);
 
   useEffect(() => {
-    setInstanceLabelDraft(selectedInstance?.overrideState.label ? selectedInstance.label : '');
-  }, [selectedInstance?.id, selectedInstance?.label, selectedInstance?.overrideState.label]);
+    setInstanceLabelDraft(persistedInstanceLabel);
+  }, [canEdit, persistedInstanceLabel, selectedInstance?.id]);
 
   const updateSelectedInstance = useCallback(
     (updates: UpdateInstanceParams): void => {
-      if (!selectedInstance) {
+      if (!canEdit || !selectedInstance) {
         return;
       }
       updateInstance(selectedInstance.id, updates);
     },
-    [selectedInstance, updateInstance],
+    [canEdit, selectedInstance, updateInstance],
   );
   const commitScreenNameDraft = useCallback((): void => {
     if (skipScreenNameBlurCommitRef.current) {
       skipScreenNameBlurCommitRef.current = false;
       return;
     }
-    if (!selectedScreen) {
+    if (!canEdit || !selectedScreen) {
       return;
     }
     const normalizedName = screenNameDraft.trim();
@@ -127,7 +132,7 @@ export default function ScreenDesignInspector({
     if (normalizedName !== screenNameDraft) {
       setScreenNameDraft(normalizedName);
     }
-  }, [onRenameScreen, screenNameDraft, selectedScreen]);
+  }, [canEdit, onRenameScreen, screenNameDraft, selectedScreen]);
   const commitInstanceLabelDraft = useCallback(
     (nextFocusTarget?: EventTarget | null): void => {
       if (skipInstanceLabelBlurCommitRef.current) {
@@ -137,7 +142,7 @@ export default function ScreenDesignInspector({
       if (nextFocusTarget === resetLabelButtonRef.current) {
         return;
       }
-      if (!selectedInstance) {
+      if (!canEdit || !selectedInstance) {
         return;
       }
       const normalizedLabel = instanceLabelDraft.trim();
@@ -150,7 +155,7 @@ export default function ScreenDesignInspector({
         setInstanceLabelDraft(nextLabel ?? '');
       }
     },
-    [instanceLabelDraft, selectedInstance, updateSelectedInstance],
+    [canEdit, instanceLabelDraft, selectedInstance, updateSelectedInstance],
   );
   const handleDraftInputKeyDown = useCallback(
     (
@@ -180,14 +185,14 @@ export default function ScreenDesignInspector({
   const moveSelectedInstanceLayer = (
     direction: 'forward' | 'backward' | 'front' | 'back',
   ): void => {
-    if (!selectedScreen || !selectedInstance) {
+    if (!canEdit || !selectedScreen || !selectedInstance) {
       return;
     }
     moveInstanceLayer(selectedScreen.id, selectedInstance.id, direction);
   };
   /** 선택된 인스턴스를 삭제하고 selection을 비운다. */
   const deleteSelectedInstance = (): void => {
-    if (!selectedInstance) {
+    if (!canEdit || !selectedInstance) {
       return;
     }
     deleteInstance(selectedInstance.id);
@@ -240,7 +245,8 @@ export default function ScreenDesignInspector({
               data-testid="screen-spec-screen-name-input"
               aria-label={t('screenSpec.inspector.screen')}
               className="mt-2"
-              value={screenNameDraft}
+              value={canEdit ? screenNameDraft : (selectedScreen?.name ?? '')}
+              readOnly={!canEdit || !selectedScreen}
               onChange={(event) => setScreenNameDraft(event.target.value)}
               onBlur={commitScreenNameDraft}
               onKeyDown={(event) =>
@@ -266,14 +272,16 @@ export default function ScreenDesignInspector({
                 {selectedScreen ? `${selectedScreen.width} x ${selectedScreen.height}` : '-'}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-muted-foreground">{t('screenSpec.inspector.status')}</dt>
-              <dd className="font-medium text-foreground">
-                {collaborationConnected
-                  ? t('screenSpec.status.ready')
-                  : t('screenSpec.status.connecting')}
-              </dd>
-            </div>
+            {!recoveryRequired && (
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-muted-foreground">{t('screenSpec.inspector.status')}</dt>
+                <dd className="font-medium text-foreground">
+                  {collaborationReady
+                    ? t('screenSpec.status.ready')
+                    : t('screenSpec.status.connecting')}
+                </dd>
+              </div>
+            )}
           </dl>
         </div>
       </section>
@@ -337,17 +345,15 @@ export default function ScreenDesignInspector({
                   data-testid="screen-spec-instance-label-input"
                   aria-label={t('screenSpec.inspector.labelOverride')}
                   className="mt-2"
-                  value={instanceLabelDraft}
+                  value={canEdit ? instanceLabelDraft : persistedInstanceLabel}
+                  readOnly={!canEdit}
                   placeholder={resolveScreenDesignMasterDefaultLabel(t, selectedInstance)}
                   onChange={(event) => setInstanceLabelDraft(event.target.value)}
                   onBlur={(event) => commitInstanceLabelDraft(event.relatedTarget)}
                   onKeyDown={(event) =>
                     handleDraftInputKeyDown(
                       event,
-                      () =>
-                        setInstanceLabelDraft(
-                          selectedInstance.overrideState.label ? selectedInstance.label : '',
-                        ),
+                      () => setInstanceLabelDraft(persistedInstanceLabel),
                       skipInstanceLabelBlurCommitRef,
                     )
                   }
@@ -367,7 +373,7 @@ export default function ScreenDesignInspector({
                       setInstanceLabelDraft('');
                       updateSelectedInstance({ label: null });
                     }}
-                    disabled={!selectedInstance.overrideState.label}
+                    disabled={!canEdit || !selectedInstance.overrideState.label}
                   >
                     {t('screenSpec.inspector.resetLabel')}
                   </Button>
@@ -383,6 +389,7 @@ export default function ScreenDesignInspector({
                     id="screen-spec-instance-accent"
                     aria-label={t('screenSpec.inspector.accentColor')}
                     type="color"
+                    disabled={!canEdit}
                     className="h-10 w-16 p-1"
                     value={
                       selectedInstance.accentColor ??
@@ -405,7 +412,7 @@ export default function ScreenDesignInspector({
                     size="sm"
                     className="h-7 px-2"
                     onClick={() => updateSelectedInstance({ accentColor: null })}
-                    disabled={!selectedInstance.overrideState.accentColor}
+                    disabled={!canEdit || !selectedInstance.overrideState.accentColor}
                   >
                     {t('screenSpec.inspector.resetColor')}
                   </Button>
@@ -424,7 +431,9 @@ export default function ScreenDesignInspector({
                   className="h-7 px-2"
                   onClick={() => updateSelectedInstance({ width: null, height: null })}
                   disabled={
-                    !selectedInstance.overrideState.width && !selectedInstance.overrideState.height
+                    !canEdit ||
+                    (!selectedInstance.overrideState.width &&
+                      !selectedInstance.overrideState.height)
                   }
                 >
                   {t('screenSpec.inspector.resetSize')}
@@ -438,6 +447,7 @@ export default function ScreenDesignInspector({
                     id="screen-spec-instance-x"
                     data-testid="screen-spec-instance-x-input"
                     type="number"
+                    readOnly={!canEdit}
                     className="mt-2"
                     value={Math.round(selectedInstance.x)}
                     onChange={(event) => updateSelectedInstancePosition('x', event.target.value)}
@@ -449,6 +459,7 @@ export default function ScreenDesignInspector({
                     id="screen-spec-instance-y"
                     data-testid="screen-spec-instance-y-input"
                     type="number"
+                    readOnly={!canEdit}
                     className="mt-2"
                     value={Math.round(selectedInstance.y)}
                     onChange={(event) => updateSelectedInstancePosition('y', event.target.value)}
@@ -465,6 +476,7 @@ export default function ScreenDesignInspector({
                     id="screen-spec-instance-width"
                     data-testid="screen-spec-instance-width-input"
                     type="number"
+                    readOnly={!canEdit}
                     min={SCREEN_DESIGN_INSTANCE_MIN_WIDTH}
                     className="mt-2"
                     value={Math.round(selectedInstance.width)}
@@ -485,6 +497,7 @@ export default function ScreenDesignInspector({
                     id="screen-spec-instance-height"
                     data-testid="screen-spec-instance-height-input"
                     type="number"
+                    readOnly={!canEdit}
                     min={SCREEN_DESIGN_INSTANCE_MIN_HEIGHT}
                     className="mt-2"
                     value={Math.round(selectedInstance.height)}
@@ -506,7 +519,12 @@ export default function ScreenDesignInspector({
                   <Label htmlFor="screen-spec-orphan-rebind">
                     {t('screenSpec.orphan.rebindLabel')}
                   </Label>
-                  <Select value={rebindMasterId} onValueChange={onRebindMasterIdChange}>
+                  <Select
+                    key={String(canEdit)}
+                    disabled={!canEdit}
+                    value={rebindMasterId}
+                    onValueChange={canEdit ? onRebindMasterIdChange : undefined}
+                  >
                     <SelectTrigger
                       id="screen-spec-orphan-rebind"
                       className="mt-2"
@@ -527,7 +545,7 @@ export default function ScreenDesignInspector({
                   variant="outline"
                   size="sm"
                   className="justify-start"
-                  disabled={!rebindMasterId}
+                  disabled={!canEdit || !rebindMasterId}
                   onClick={() => {
                     if (!rebindMasterId) {
                       return;
@@ -550,6 +568,7 @@ export default function ScreenDesignInspector({
                   size="sm"
                   className="justify-start"
                   onClick={() => moveSelectedInstanceLayer('front')}
+                  disabled={!canEdit}
                 >
                   <BringToFront className="mr-1 h-4 w-4" />
                   {t('screenSpec.inspector.bringToFront')}
@@ -559,6 +578,7 @@ export default function ScreenDesignInspector({
                   size="sm"
                   className="justify-start"
                   onClick={() => moveSelectedInstanceLayer('back')}
+                  disabled={!canEdit}
                 >
                   <SendToBack className="mr-1 h-4 w-4" />
                   {t('screenSpec.inspector.sendToBack')}
@@ -568,6 +588,7 @@ export default function ScreenDesignInspector({
                   size="sm"
                   className="justify-start"
                   onClick={() => moveSelectedInstanceLayer('forward')}
+                  disabled={!canEdit}
                 >
                   <Layers className="mr-1 h-4 w-4" />
                   {t('screenSpec.inspector.bringForward')}
@@ -577,6 +598,7 @@ export default function ScreenDesignInspector({
                   size="sm"
                   className="justify-start"
                   onClick={() => moveSelectedInstanceLayer('backward')}
+                  disabled={!canEdit}
                 >
                   <Layers className="mr-1 h-4 w-4" />
                   {t('screenSpec.inspector.sendBackward')}
@@ -589,6 +611,7 @@ export default function ScreenDesignInspector({
               size="sm"
               className="justify-start text-destructive hover:text-destructive"
               onClick={deleteSelectedInstance}
+              disabled={!canEdit}
             >
               <Trash2 className="mr-1 h-4 w-4" />
               {t('screenSpec.inspector.deleteSelection')}
@@ -620,7 +643,9 @@ export default function ScreenDesignInspector({
           </div>
         </dl>
         <div className="mt-4 rounded-md border border-border/70 bg-background/72 px-3 py-3 text-xs text-muted-foreground">
-          {t('screenSpec.inspector.keyboardHint')}
+          {t(
+            canEdit ? 'screenSpec.inspector.keyboardHint' : 'screenSpec.inspector.viewKeyboardHint',
+          )}
         </div>
       </section>
     </div>

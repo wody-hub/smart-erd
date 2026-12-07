@@ -30,6 +30,7 @@ interface UseMarkdownDocumentRuntimeParams {
   sharedDocumentEngine: YjsSharedDocumentEngine | null;
   snapshotCodec: DocumentSnapshotCodec | null;
   documentAdapter: MarkdownYjsDocumentAdapter;
+  canWriteNow: () => boolean;
 }
 
 interface UseMarkdownDocumentRuntimeResult {
@@ -48,6 +49,7 @@ export function useMarkdownDocumentRuntime({
   sharedDocumentEngine,
   snapshotCodec,
   documentAdapter,
+  canWriteNow,
 }: UseMarkdownDocumentRuntimeParams): UseMarkdownDocumentRuntimeResult {
   const documentRevisionTracker = useMemo(
     () => new DocumentRevisionTracker(resolvedSessionBootstrap?.bootstrap.revision ?? '0'),
@@ -138,6 +140,7 @@ export function useMarkdownDocumentRuntime({
       command: DocumentCommand,
       meta?: MutationMeta,
     ): DocumentCommandDispatchResult<T> => {
+      if (!canWriteNow()) return { status: 'unavailable' };
       const resolvedMeta: MutationMeta = meta ?? {
         origin: {
           source: 'local',
@@ -166,7 +169,7 @@ export function useMarkdownDocumentRuntime({
         emitCommandWithResult(command, meta).status,
       emitCommandWithResult,
     };
-  }, [documentInputAdapters, documentMutationPolicy, documentStore]);
+  }, [canWriteNow, documentInputAdapters, documentMutationPolicy, documentStore]);
   const documentPersistenceCoordinator = useMemo(() => {
     if (!documentDetail || !resolvedSessionBootstrap || !sharedDocumentEngine || !snapshotCodec) {
       return null;

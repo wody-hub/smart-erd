@@ -827,7 +827,7 @@ export function readScreenDesignDocument(
     };
   }
 
-  const libraryItems = readLibraryItems(root);
+  const libraryItems = readLibraryItems(root.get(MASTERS_KEY));
   const mastersById = buildLibraryItemsById(libraryItems);
   const screens = readScreens(screensMap, screenOrder);
   const instancesByScreenId = readInstancesByScreenId(
@@ -847,6 +847,28 @@ export function readScreenDesignDocument(
     mastersById,
     mastersAvailable: mastersMap !== null && mastersMap.size > 0,
   };
+}
+
+/**
+ * 이전 스키마의 화면기획 문서를 원본 변경 없이 표시한다.
+ *
+ * @param doc 서버에서 받은 Y.Doc
+ * @returns 화면/인스턴스/라이브러리 스냅샷
+ */
+export function readScreenDesignDocumentView(doc: Y.Doc): ScreenDesignDocumentSnapshot {
+  const root = doc.getMap(ROOT_KEY);
+  const schemaVersion = readNumber(root.get(SCHEMA_VERSION_KEY)) ?? 0;
+  if (root.size === 0 || schemaVersion >= SCHEMA_VERSION) {
+    return readScreenDesignDocument(doc, { ensureStructure: false });
+  }
+
+  const preview = new Y.Doc();
+  try {
+    Y.applyUpdate(preview, Y.encodeStateAsUpdate(doc));
+    return readScreenDesignDocument(preview);
+  } finally {
+    preview.destroy();
+  }
 }
 
 /**
@@ -1326,13 +1348,12 @@ function readInstance(
 }
 
 /**
- * root map에서 라이브러리 item 목록을 읽는다.
+ * 현재 masters map에서 라이브러리 item 목록을 읽는다.
  *
- * @param root 화면기획 root Y.Map
+ * @param masters 화면기획 masters Y.Map
  * @returns 정렬된 라이브러리 item 목록
  */
-function readLibraryItems(root: Y.Map<unknown>): ScreenDesignLibraryItem[] {
-  const masters = root.get(MASTERS_KEY);
+function readLibraryItems(masters: unknown): ScreenDesignLibraryItem[] {
   if (!(masters instanceof Y.Map)) {
     return FALLBACK_SCREEN_DESIGN_LIBRARY;
   }
@@ -1419,7 +1440,7 @@ function migrateInstancesForMasterOverrides(
   instancesMap: Y.Map<Y.Map<unknown>>,
   mastersMap: Y.Map<Y.Map<unknown>>,
 ): void {
-  const masterLookup = readMastersLookup(mastersMap);
+  const masterLookup = buildLibraryItemsById(readLibraryItems(mastersMap));
   instancesMap.forEach((instanceYMap) => {
     if (!(instanceYMap instanceof Y.Map)) {
       return;
@@ -1429,7 +1450,8 @@ function migrateInstancesForMasterOverrides(
     const legacyWidth = readPositiveNumber(instanceYMap.get('width'));
     const legacyHeight = readPositiveNumber(instanceYMap.get('height'));
     const overrides = ensureNestedMap(instanceYMap, INSTANCE_OVERRIDES_KEY);
-    if (master && !(instanceYMap.get(INSTANCE_MASTER_SNAPSHOT_KEY) instanceof Y.Map)) {
+    const masterSnapshot = instanceYMap.get(INSTANCE_MASTER_SNAPSHOT_KEY);
+    if (master && (!(masterSnapshot instanceof Y.Map) || masterSnapshot.size === 0)) {
       instanceYMap.set(
         INSTANCE_MASTER_SNAPSHOT_KEY,
         createInstanceMasterSnapshotYMap(createInstanceMasterSnapshot(master)),
@@ -1451,20 +1473,6 @@ function migrateInstancesForMasterOverrides(
 }
 
 /**
- * masters map에서 plain master lookup을 만든다.
- *
- * @param mastersMap 변환할 masters map
- * @returns master id 기준 lookup
- */
-function readMastersLookup(
-  mastersMap: Y.Map<Y.Map<unknown>>,
-): Record<string, ScreenDesignLibraryItem> {
-  const root = new Y.Map<unknown>();
-  root.set(MASTERS_KEY, mastersMap);
-  return buildLibraryItemsById(readLibraryItems(root));
-}
-
-/**
  * instance overrides Y.Map을 plain override 객체로 읽는다.
  *
  * @param overridesValue 원본 overrides 값
@@ -1473,12 +1481,13 @@ function readMastersLookup(
 function readInstanceOverrides(
   overridesValue: unknown,
 ): Partial<Pick<ScreenDesignInstance, 'label' | 'accentColor' | 'width' | 'height'>> {
-  const overridesYMap = overridesValue instanceof Y.Map ? overridesValue : new Y.Map<unknown>();
+  if (!(overridesValue instanceof Y.Map)) return {};
+
   return {
-    label: readString(overridesYMap.get('label')) ?? undefined,
-    accentColor: normalizeScreenDesignColor(overridesYMap.get('accentColor')) ?? undefined,
-    width: readPositiveNumber(overridesYMap.get('width')) ?? undefined,
-    height: readPositiveNumber(overridesYMap.get('height')) ?? undefined,
+    label: readString(overridesValue.get('label')) ?? undefined,
+    accentColor: normalizeScreenDesignColor(overridesValue.get('accentColor')) ?? undefined,
+    width: readPositiveNumber(overridesValue.get('width')) ?? undefined,
+    height: readPositiveNumber(overridesValue.get('height')) ?? undefined,
   };
 }
 

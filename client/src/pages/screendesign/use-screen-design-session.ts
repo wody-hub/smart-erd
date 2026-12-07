@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
+import * as Y from 'yjs';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { persistDiagramYdocSnapshot, requestWsTicket } from '@/api/diagramApi';
-import { YjsProvider } from '@/collaboration/YjsProvider';
+import { persistDiagramYdocSnapshot } from '@/api/diagramApi';
+import { useSeededDocumentProvider } from '@/collaboration/channel/document/use-seeded-document-provider';
+import { ScreenSpecDocumentMutationApplier } from '@/collaboration/plugins/screen-spec/screen-spec-document-mutation-applier';
 import { useScreenDesignDocumentRuntime } from '@/collaboration/channel/document/use-screen-design-document-runtime';
 import { useScreenDesignRuntimeBootstrap } from '@/collaboration/channel/document/use-screen-design-runtime-bootstrap';
 import type { DocumentCheckpointReader } from '@/collaboration/core/contracts/document-checkpoint';
 import type { DocumentMutationSession } from '@/collaboration/core/session/document-mutation-session';
-import type { YjsSharedDocumentEngine } from '@/collaboration/core/engines/yjs-shared-document-engine';
+import { YjsSharedDocumentEngine } from '@/collaboration/core/engines/yjs-shared-document-engine';
 import { queryKeys } from '@/constants/query-keys';
 import { getErrorMessage } from '@/lib/api-error';
 import type { DiagramDetail } from '@/types/diagram';
 import type { DocumentChangeSummary } from '@/types/collaboration';
-import type { DocumentBootstrapPayload } from '@/types/document';
+import type { DocumentBootstrapPayload, DocumentRecoveryCopy } from '@/types/document';
+import {
+  readScreenDesignDocument,
+  SCREEN_DESIGN_INITIAL_SCREEN_ID,
+  type ScreenDesignDocumentSnapshot,
+} from './screen-design-document';
+import { resolveScreenDesignFramePreset } from './screen-design-frame-presets';
 
 interface UseScreenDesignSessionParams {
   teamId: string;
@@ -25,7 +33,14 @@ interface UseScreenDesignSessionParams {
 
 interface UseScreenDesignSessionResult {
   collaborationReady: boolean;
+  canEdit: boolean;
+  canWriteNow: () => boolean;
+  previewDocument: ScreenDesignDocumentSnapshot | null;
   collaborationError: boolean;
+  recoveryRequired: boolean;
+  recoveryCopy: DocumentRecoveryCopy | null;
+  retryRecoveryCopy: () => void;
+  hasLiveDocument: boolean;
   retryCollaborationSetup: () => void;
   savePending: boolean;
   handleSave: () => void;
@@ -51,25 +66,6 @@ export function useScreenDesignSession({
 }: UseScreenDesignSessionParams): UseScreenDesignSessionResult {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  const [setupAttempt, setSetupAttempt] = useState(0);
-  const [collaborationReady, setCollaborationReady] = useState(false);
-  const [collaborationError, setCollaborationError] = useState(false);
-  const seededSetupSignatureRef = useRef<string | null>(null);
-  const snapshotAvailableRef = useRef(false);
-  const localBootstrapReadyRef = useRef(false);
-
-  useEffect(() => {
-    localBootstrapReadyRef.current = false;
-    seededSetupSignatureRef.current = null;
-  }, [diagramId, setupAttempt]);
-
-  useEffect(() => {
-    snapshotAvailableRef.current = documentBootstrap?.snapshotAvailable === true;
-    if (documentBootstrap?.snapshotAvailable) {
-      localBootstrapReadyRef.current = false;
-    }
-  }, [documentBootstrap?.snapshotAvailable]);
-
   const bootstrapQueryKey = useMemo(
     () => queryKeys.diagrams.bootstrap(teamId, projectId, diagramId),
     [diagramId, projectId, teamId],
@@ -80,7 +76,50 @@ export function useScreenDesignSession({
     sharedDocumentEngine,
     snapshotCodec,
     documentAdapter,
-  } = useScreenDesignRuntimeBootstrap(documentDetail, documentBootstrap, setupAttempt);
+  } = useScreenDesignRuntimeBootstrap(
+    documentDetail,
+    documentBootstrap,
+    JSON.stringify([teamId, projectId, diagramId]),
+  );
+
+  const {
+    collaborationReady,
+    collaborationError,
+    canEdit,
+    canWriteNow,
+    hasLiveDocument,
+    recoveryRequired,
+    recoveryCopy,
+    retryRecoveryCopy,
+    viewerPreview,
+    retryCollaborationSetup,
+  } = useSeededDocumentProvider({
+    teamId,
+    projectId,
+    diagramId,
+    bootstrap: documentBootstrap,
+    contentBootstrap: collaborationBootstrap,
+    sharedDocumentEngine,
+    snapshotCodec,
+    documentAdapter,
+    initializeSeed: (doc) => {
+      const { screens } = readScreenDesignDocument(doc, { ensureStructure: false });
+      if (screens.length > 0) return;
+
+      const { width, height } = resolveScreenDesignFramePreset('desktop');
+      const applier = new ScreenSpecDocumentMutationApplier(new YjsSharedDocumentEngine(doc));
+      applier.apply({
+        key: 'screen:add',
+        payload: {
+          screenId: SCREEN_DESIGN_INITIAL_SCREEN_ID,
+          name: t('screenSpec.screen.defaultName', { index: 1 }),
+          width,
+          height,
+        },
+        affectedScopes: [],
+      });
+    },
+  });
   const {
     documentMutationSession,
     documentCheckpointReader,
@@ -92,153 +131,42 @@ export function useScreenDesignSession({
     sharedDocumentEngine,
     snapshotCodec,
     documentAdapter,
+    canWriteNow,
   });
+  const showStoredPreview = viewerPreview || (recoveryRequired && !hasLiveDocument);
+  const serverRecoveryContent =
+    recoveryCopy?.status === 'ready' ? (recoveryCopy.content ?? undefined) : undefined;
+  const previewDocument = useMemo(() => {
+    if (!showStoredPreview || !collaborationBootstrap) return null;
 
-  useEffect(() => {
-    if (
-      !teamId ||
-      !projectId ||
-      !diagramId ||
-      !documentBootstrap ||
-      !collaborationBootstrap ||
-      !sharedDocumentEngine ||
-      !snapshotCodec
-    ) {
-      return;
+    const doc = new Y.Doc();
+    try {
+      const previewBootstrap =
+        serverRecoveryContent === undefined
+          ? collaborationBootstrap
+          : { ...collaborationBootstrap, content: serverRecoveryContent };
+      documentAdapter.applyBootstrapToDoc(doc, previewBootstrap, 'bootstrap');
+      return readScreenDesignDocument(doc, { ensureStructure: false });
+    } finally {
+      doc.destroy();
     }
-    if (documentBootstrap.snapshotAvailable) {
-      return;
-    }
-
-    const seedSignature = [teamId, projectId, diagramId, setupAttempt].join(':');
-    if (seededSetupSignatureRef.current === seedSignature) {
-      return;
-    }
-    seededSetupSignatureRef.current = seedSignature;
-
-    documentAdapter.applyBootstrapToDoc(
-      sharedDocumentEngine.getDocument(),
-      collaborationBootstrap,
-      'bootstrap',
-    );
-    localBootstrapReadyRef.current = true;
-    setCollaborationReady(true);
-    setCollaborationError(false);
-
-    void persistDiagramYdocSnapshot(
-      teamId,
-      projectId,
-      diagramId,
-      collaborationBootstrap.contentRevision,
-      snapshotCodec.encodeForPersistence(sharedDocumentEngine.exportSnapshot()),
-      { persistOnlyIfMissing: true },
-    )
-      .then(() => {
-        queryClient.setQueryData<DocumentBootstrapPayload | undefined>(
-          bootstrapQueryKey,
-          (currentBootstrap) =>
-            currentBootstrap
-              ? {
-                  ...currentBootstrap,
-                  snapshotAvailable: true,
-                }
-              : currentBootstrap,
-        );
-      })
-      .catch((error) => {
-        console.warn('[useScreenDesignSession] screen spec snapshot seed failed', error);
-      });
-  }, [
-    bootstrapQueryKey,
-    collaborationBootstrap,
-    diagramId,
-    documentAdapter,
-    documentBootstrap,
-    projectId,
-    queryClient,
-    setupAttempt,
-    sharedDocumentEngine,
-    snapshotCodec,
-    teamId,
-  ]);
-
-  useEffect(() => {
-    if (!diagramId || !sharedDocumentEngine) {
-      return;
-    }
-
-    let cancelled = false;
-    setCollaborationError(false);
-    setCollaborationReady(localBootstrapReadyRef.current);
-
-    const provider = new YjsProvider(sharedDocumentEngine.getDocument(), {
-      diagramId,
-      getTicket: () => requestWsTicket(diagramId),
-    });
-
-    provider.onSyncStateChange = (synced) => {
-      if (!synced || cancelled) {
-        return;
-      }
-      setCollaborationError(false);
-      localBootstrapReadyRef.current = true;
-      setCollaborationReady(true);
-    };
-
-    provider.onConnectionStatusChange = (status) => {
-      if (cancelled) {
-        return;
-      }
-      if (status === 'connected') {
-        setCollaborationError(false);
-      }
-    };
-
-    provider.onConnectionIssueDetected = (issue) => {
-      if (cancelled) {
-        return;
-      }
-      if (!issue) {
-        setCollaborationError(false);
-        return;
-      }
-      if (snapshotAvailableRef.current && !provider.isSynced()) {
-        setCollaborationError(true);
-        return;
-      }
-      setCollaborationError(true);
-      if (!localBootstrapReadyRef.current) {
-        setCollaborationReady(false);
-      }
-    };
-
-    provider.connect();
-
-    return () => {
-      cancelled = true;
-      provider.onConnectionIssueDetected = null;
-      provider.onConnectionStatusChange = null;
-      provider.onSyncStateChange = null;
-      provider.destroy();
-    };
-  }, [diagramId, sharedDocumentEngine, setupAttempt]);
-
-  const retryCollaborationSetup = useCallback(() => {
-    localBootstrapReadyRef.current = false;
-    seededSetupSignatureRef.current = null;
-    setCollaborationError(false);
-    setCollaborationReady(false);
-    setSetupAttempt((currentAttempt) => currentAttempt + 1);
-  }, []);
+  }, [collaborationBootstrap, documentAdapter, serverRecoveryContent, showStoredPreview]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (!documentDetail || !sharedDocumentEngine || !snapshotCodec) {
+      if (
+        !canEdit ||
+        !canWriteNow() ||
+        !documentDetail ||
+        !sharedDocumentEngine ||
+        !snapshotCodec
+      ) {
         throw new Error(t('screenSpec.toast.saveUnavailable'));
       }
       const snapshot =
         documentCheckpointReader?.getLatestCheckpoint().snapshot ??
         snapshotCodec.encodeForPersistence(sharedDocumentEngine.exportSnapshot());
+      if (!canWriteNow()) throw new Error(t('screenSpec.toast.saveUnavailable'));
       await persistDiagramYdocSnapshot(
         teamId,
         projectId,
@@ -286,11 +214,20 @@ export function useScreenDesignSession({
   return {
     collaborationReady,
     collaborationError,
+    recoveryRequired,
+    recoveryCopy,
+    retryRecoveryCopy,
+    hasLiveDocument,
+    canEdit,
+    canWriteNow,
+    previewDocument,
     retryCollaborationSetup,
     savePending: saveMutation.isPending,
-    handleSave: () => saveMutation.mutate(),
+    handleSave: () => {
+      if (canEdit && canWriteNow()) saveMutation.mutate();
+    },
     sharedDocumentEngine,
-    documentMutationSession,
+    documentMutationSession: canEdit ? documentMutationSession : null,
     documentCheckpointReader,
     projectionVersion,
     lastDocumentChangeSummary,

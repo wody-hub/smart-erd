@@ -6,9 +6,9 @@ import type {
 } from '@/collaboration/core/contracts/document-read-executor';
 import type { YjsSharedDocumentEngine } from '@/collaboration/core/engines/yjs-shared-document-engine';
 import type { DocumentRevisionSource } from '@/collaboration/core/store/document-revision-tracker';
-import { readScreenDesignDocument } from '@/pages/screendesign/screen-design-document';
+import { readScreenDesignDocumentView } from '@/pages/screendesign/screen-design-document';
 
-type ScreenSpecDocumentSnapshot = ReturnType<typeof readScreenDesignDocument>;
+type ScreenSpecDocumentSnapshot = ReturnType<typeof readScreenDesignDocumentView>;
 type ScreenSpecLayerSnapshot = {
   id: string;
   screenId: string;
@@ -27,7 +27,7 @@ export class ScreenSpecDocumentReadContextFactory implements DocumentReadContext
    * @returns 화면기획 문서 read context
    */
   create(): DocumentReadContext {
-    const snapshot = readScreenDesignDocument(this.engine.getDocument());
+    const snapshot = readScreenDesignDocumentView(this.engine.getDocument());
     return new ScreenSpecDocumentReadContext(snapshot, this.revisionSource.getRevision());
   }
 }

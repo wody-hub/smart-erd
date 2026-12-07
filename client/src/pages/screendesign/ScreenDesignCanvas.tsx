@@ -1,4 +1,10 @@
-import type { DragEvent as ReactDragEvent, MutableRefObject, RefObject } from 'react';
+import {
+  useLayoutEffect,
+  type DragEvent as ReactDragEvent,
+  type MutableRefObject,
+  type RefCallback,
+  type RefObject,
+} from 'react';
 import type Konva from 'konva';
 import { Group, Layer, Line, Rect, Stage, Text, Transformer } from 'react-konva';
 import { useTranslation } from 'react-i18next';
@@ -18,12 +24,14 @@ import type { ScreenDesignViewportState } from './use-screen-design-viewport';
 
 interface ScreenDesignCanvasProps {
   collaborationReady: boolean;
+  recoveryRequired?: boolean;
   hasCollaborationError: boolean;
+  canEdit: boolean;
   selectedScreen: ScreenDesignScreen | null;
   currentInstances: ScreenDesignInstance[];
   selectedInstanceId: string | null;
   palette: ScreenDesignCanvasPalette;
-  stageContainerRef: RefObject<HTMLDivElement | null>;
+  onStageContainerChange: RefCallback<HTMLDivElement>;
   transformerRef: RefObject<Konva.Transformer | null>;
   instanceNodeMapRef: MutableRefObject<Map<string, Konva.Group>>;
   stageSize: {
@@ -52,12 +60,14 @@ interface ScreenDesignCanvasProps {
  */
 export default function ScreenDesignCanvas({
   collaborationReady,
+  recoveryRequired = false,
   hasCollaborationError,
+  canEdit,
   selectedScreen,
   currentInstances,
   selectedInstanceId,
   palette,
-  stageContainerRef,
+  onStageContainerChange,
   transformerRef,
   instanceNodeMapRef,
   stageSize,
@@ -77,9 +87,13 @@ export default function ScreenDesignCanvas({
 }: ScreenDesignCanvasProps) {
   const { t } = useTranslation();
 
+  useLayoutEffect(() => {
+    if (!canEdit) transformerRef.current?.stopTransform();
+  }, [canEdit, transformerRef]);
+
   return (
     <div
-      ref={stageContainerRef}
+      ref={onStageContainerChange}
       data-testid="screen-spec-canvas-dropzone"
       className="relative h-full w-full cursor-grab active:cursor-grabbing"
       onDragOver={onCanvasDragOver}
@@ -117,7 +131,9 @@ export default function ScreenDesignCanvas({
               scaleX={viewport.zoom}
               scaleY={viewport.zoom}
               draggable
-              onDragMove={onCanvasPan}
+              onDragMove={(event) => {
+                if (event.target === event.currentTarget) onCanvasPan(event);
+              }}
             >
               <Rect
                 x={-220}
@@ -172,12 +188,16 @@ export default function ScreenDesignCanvas({
               ) : null}
               {currentInstances.map((instance) => {
                 const selected = instance.id === selectedInstanceId;
+                // Restore local geometry even if Konva ends a gesture while applying props.
                 return (
                   <Group
                     key={instance.id}
                     x={instance.x}
                     y={instance.y}
-                    draggable
+                    scaleX={1}
+                    scaleY={1}
+                    _useStrictMode={!canEdit}
+                    draggable={canEdit}
                     name="screen-design-instance"
                     ref={(node) => {
                       if (node) {
@@ -199,6 +219,10 @@ export default function ScreenDesignCanvas({
                       onSelectInstance(instance.id);
                     }}
                     onDragEnd={(event) => {
+                      if (!canEdit || !event.target.draggable()) {
+                        event.target.position({ x: instance.x, y: instance.y });
+                        return;
+                      }
                       onUpdateInstance(instance.id, {
                         x: event.target.x(),
                         y: event.target.y(),
@@ -206,6 +230,11 @@ export default function ScreenDesignCanvas({
                     }}
                     onTransformEnd={(event) => {
                       const node = event.target;
+                      if (!canEdit || !node.draggable()) {
+                        node.position({ x: instance.x, y: instance.y });
+                        node.scale({ x: 1, y: 1 });
+                        return;
+                      }
                       const { width: nextWidth, height: nextHeight } =
                         resolveScreenDesignTransformedSize({
                           width: instance.width,
@@ -234,6 +263,7 @@ export default function ScreenDesignCanvas({
               })}
               <Transformer
                 ref={transformerRef}
+                resizeEnabled={canEdit}
                 rotateEnabled={false}
                 flipEnabled={false}
                 keepRatio={false}
@@ -252,7 +282,7 @@ export default function ScreenDesignCanvas({
         </Stage>
       ) : null}
 
-      {libraryDragActive && selectedScreen ? (
+      {canEdit && libraryDragActive && selectedScreen ? (
         <div
           className={cn(
             'pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity',
@@ -265,7 +295,7 @@ export default function ScreenDesignCanvas({
         </div>
       ) : null}
 
-      {!collaborationReady ? (
+      {!collaborationReady && !recoveryRequired ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/38">
           <div className="flex items-center gap-3 rounded-md border border-border/70 bg-background/95 px-4 py-3 text-sm text-foreground shadow-sm">
             <Spinner />

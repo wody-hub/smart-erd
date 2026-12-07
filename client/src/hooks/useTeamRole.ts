@@ -9,7 +9,7 @@ import { queryKeys } from '@/constants/query-keys';
  * @returns { role, isAdmin, canEdit, isLoading }
  */
 export function useTeamRole(teamId: string | undefined) {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: queryKeys.teams.myRole(teamId!),
     queryFn: () => fetchMyRole(teamId!),
     enabled: !!teamId,
@@ -27,5 +27,7 @@ export function useTeamRole(teamId: string | undefined) {
     canEdit: role === 'ADMIN' || role === 'MEMBER',
     /** 로딩 중 여부 */
     isLoading,
+    isError,
+    refetch,
   };
 }

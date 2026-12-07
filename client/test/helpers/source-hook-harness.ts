@@ -8,6 +8,7 @@ export function sourceHookHarness(
   file: string,
   mocks: Record<string, unknown>,
   globals: Record<string, unknown> = {},
+  sourceModules: Record<string, string> = {},
 ) {
   const states: unknown[] = [];
   const refs: { current: unknown }[] = [];
@@ -17,6 +18,9 @@ export function sourceHookHarness(
   let timerId = 0;
   const effects: (() => void | (() => void))[] = [];
   const cleanups: (() => void)[] = [];
+  const enqueueEffect = (effect: () => void | (() => void)) => {
+    effects.push(effect);
+  };
   const hooks = {
     useId: () => ':test:',
     useState: (initial: unknown) => {
@@ -33,46 +37,58 @@ export function sourceHookHarness(
     useMemo: (fn: () => unknown) => fn(),
     useCallback: (fn: unknown) => fn,
     memo: (component: unknown) => component,
-    useEffect: (effect: () => void | (() => void)) => {
-      effects.push(effect);
-    },
+    useEffect: enqueueEffect,
+    useLayoutEffect: enqueueEffect,
   };
   const require = createRequire(import.meta.url);
   const fallback = new Proxy(() => null, {
     get: (_target, key) => (key === '__esModule' ? true : fallback),
   });
-  const module = { exports: {} as Record<string, unknown> };
-  const source = ts.transpileModule(
-    readFileSync(file, 'utf8').replaceAll('import.meta.env', '({})'),
-    {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.ReactJSX,
-        target: ts.ScriptTarget.ES2022,
-        esModuleInterop: true,
+  const loaded = new Map<string, Record<string, unknown>>();
+  const loadSource = (path: string): Record<string, unknown> => {
+    const existing = loaded.get(path);
+    if (existing) return existing;
+
+    const module = { exports: {} as Record<string, unknown> };
+    loaded.set(path, module.exports);
+    const source = ts.transpileModule(
+      readFileSync(path, 'utf8').replaceAll('import.meta.env', '({})'),
+      {
+        fileName: path,
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          jsx: ts.JsxEmit.ReactJSX,
+          target: ts.ScriptTarget.ES2022,
+          esModuleInterop: true,
+        },
       },
-    },
-  ).outputText;
-  runInNewContext(source, {
-    module,
-    exports: module.exports,
-    require: (id: string) =>
-      id === 'react'
-        ? hooks
-        : id === 'react/jsx-runtime'
-          ? require(id)
-          : (mocks[id] ?? mocks[id.split('/').at(-1)!.replace(/\.js$/, '')] ?? fallback),
-    setTimeout: (fn: () => void) => {
-      timers.set(++timerId, fn);
-      return timerId;
-    },
-    clearTimeout: (id: number) => timers.delete(id),
-    performance,
-    console,
-    ...globals,
-  });
+    ).outputText;
+    runInNewContext(source, {
+      module,
+      exports: module.exports,
+      require: (id: string) => {
+        if (id === 'react') return hooks;
+        if (id === 'react/jsx-runtime') return require(id);
+
+        const name = id.split('/').at(-1)!.replace(/\.js$/, '');
+        const sourcePath = sourceModules[name];
+        return sourcePath ? loadSource(sourcePath) : (mocks[id] ?? mocks[name] ?? fallback);
+      },
+      setTimeout: (fn: () => void) => {
+        timers.set(++timerId, fn);
+        return timerId;
+      },
+      clearTimeout: (id: number) => timers.delete(id),
+      AbortController,
+      performance,
+      console,
+      ...globals,
+    });
+    return module.exports;
+  };
+  const exports = loadSource(file);
   return {
-    exports: module.exports,
+    exports,
     refs,
     runEffects() {
       effects.splice(0).forEach((effect) => {

@@ -18,6 +18,7 @@ interface MarkdownToolbarProps {
   onModeChange: (mode: 'write' | 'split' | 'preview') => void;
   /** 저장 핸들러 */
   onSave: () => void;
+  canEdit: boolean;
   /** 정보 패널 열기 핸들러 */
   onOpenInfo: () => void;
   /** export 핸들러 */
@@ -38,6 +39,7 @@ export default function MarkdownToolbar({
   mode,
   onModeChange,
   onSave,
+  canEdit,
   onOpenInfo,
   onExport,
   savePending,
@@ -92,7 +94,7 @@ export default function MarkdownToolbar({
             </Button>
           </>
         )}
-        <Button size="sm" onClick={onSave} disabled={savePending}>
+        <Button size="sm" onClick={onSave} disabled={savePending || !canEdit}>
           <Save className="mr-2 h-4 w-4" />
           {savePending ? t('common.button.saving') : t('common.button.save')}
         </Button>

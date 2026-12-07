@@ -105,15 +105,18 @@ export async function fetchDiagrams(teamId: string, projectId: string): Promise<
  * @param teamId    팀 ID
  * @param projectId 프로젝트 ID
  * @param diagramId 다이어그램 ID
+ * @param options 조회 취소 신호 및 시간 제한
  * @returns 다이어그램 상세
  */
 export async function fetchDiagram(
   teamId: string,
   projectId: string,
   diagramId: string,
+  options?: { signal?: AbortSignal; timeout?: number },
 ): Promise<DiagramDetail> {
   const res = await axiosInstance.get(
     `/teams/${teamId}/projects/${projectId}/diagrams/${diagramId}`,
+    options,
   );
   return normalizeDiagramDetail(res.data);
 }
@@ -124,15 +127,18 @@ export async function fetchDiagram(
  * @param teamId 팀 ID
  * @param projectId 프로젝트 ID
  * @param diagramId 다이어그램 ID
+ * @param options 조회 취소 신호 및 시간 제한
  * @returns bootstrap payload
  */
 export async function fetchDiagramBootstrap(
   teamId: string,
   projectId: string,
   diagramId: string,
+  options?: { signal?: AbortSignal; timeout?: number },
 ): Promise<DocumentBootstrapPayload> {
   const res = await axiosInstance.get(
     `/teams/${teamId}/projects/${projectId}/diagrams/${diagramId}/bootstrap`,
+    options,
   );
   return normalizeDocumentBootstrap(res.data);
 }
@@ -207,6 +213,7 @@ export async function persistDiagramYdocSnapshot(
   ydocSnapshot: Uint8Array,
   options?: {
     persistOnlyIfMissing?: boolean;
+    timeout?: number;
   },
 ): Promise<boolean> {
   if (collaborationProtocolGate.isBlocked()) throw new ProtocolTooOldError();
@@ -217,6 +224,7 @@ export async function persistDiagramYdocSnapshot(
       ydocSnapshot: encodeBytesToBase64(ydocSnapshot),
       persistOnlyIfMissing: options?.persistOnlyIfMissing === true,
     },
+    options?.timeout === undefined ? undefined : { timeout: options.timeout },
   );
   return Boolean(response.data?.persisted);
 }

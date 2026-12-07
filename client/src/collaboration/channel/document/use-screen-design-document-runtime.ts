@@ -33,6 +33,7 @@ interface UseScreenDesignDocumentRuntimeParams {
   sharedDocumentEngine: YjsSharedDocumentEngine | null;
   snapshotCodec: DocumentSnapshotCodec | null;
   documentAdapter: ScreenSpecYjsDocumentAdapter;
+  canWriteNow: () => boolean;
 }
 
 interface UseScreenDesignDocumentRuntimeResult {
@@ -54,6 +55,7 @@ export function useScreenDesignDocumentRuntime({
   sharedDocumentEngine,
   snapshotCodec,
   documentAdapter,
+  canWriteNow,
 }: UseScreenDesignDocumentRuntimeParams): UseScreenDesignDocumentRuntimeResult {
   const [projectionVersion, setProjectionVersion] = useState(0);
   const [lastDocumentChangeSummary, setLastDocumentChangeSummary] =
@@ -159,6 +161,7 @@ export function useScreenDesignDocumentRuntime({
       command: DocumentCommand,
       meta?: MutationMeta,
     ): DocumentCommandDispatchResult<T> => {
+      if (!canWriteNow()) return { status: 'unavailable' };
       const resolvedMeta: MutationMeta = meta ?? {
         origin: {
           source: 'local',
@@ -187,7 +190,7 @@ export function useScreenDesignDocumentRuntime({
         emitCommandWithResult(command, meta).status,
       emitCommandWithResult,
     };
-  }, [documentInputAdapters, documentMutationPolicy, documentStore]);
+  }, [canWriteNow, documentInputAdapters, documentMutationPolicy, documentStore]);
   const documentPersistenceCoordinator = useMemo(() => {
     if (!documentDetail || !resolvedSessionBootstrap || !sharedDocumentEngine || !snapshotCodec) {
       return null;

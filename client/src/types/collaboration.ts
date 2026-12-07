@@ -58,6 +58,14 @@ export interface YjsProviderOptions {
   websocketPath?: string;
   /** 일회용 WebSocket ticket을 발급받는 콜백 */
   getTicket: () => Promise<WsTicketIssueResponse>;
+  /** Receive snapshots and peer updates without sending document updates. */
+  readOnly?: boolean;
+  /** The document has a canonical seed and must receive a snapshot to be ready. */
+  requiresSnapshot?: boolean;
+  /** Detect a missing stored snapshot even when a room can produce a handoff. */
+  checkStoredSnapshot?: (signal: AbortSignal) => Promise<boolean>;
+  /** Reuse a Y.Doc whose previous provider had unsent local changes. */
+  hasPendingLocalChanges?: boolean;
   /** WS 프로토콜 버전 (1/2: 기존 동작, 3: 빈 문서 초기화 확인 지원, 4: 사전 읽기 시점 투영). 기본값 4 */
   protocolVersion?: 1 | 2 | 3 | 4;
 }

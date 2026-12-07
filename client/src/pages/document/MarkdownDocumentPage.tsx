@@ -9,6 +9,7 @@ import { fetchDiagram, fetchDiagramBootstrap } from '@/api/diagramApi';
 import { fetchProject } from '@/api/projectApi';
 import { fetchTeam } from '@/api/teamApi';
 import { RemotePendingBanner } from '@/components/collaboration/RemotePendingBanner';
+import { DocumentRecoveryNotice } from '@/components/collaboration/DocumentRecoveryNotice';
 import MarkdownEditorShell from '@/components/markdown/MarkdownEditorShell';
 import Header from '@/components/layout/Header';
 import { Button } from '@/components/ui/button';
@@ -90,7 +91,12 @@ export default function MarkdownDocumentPage() {
     lastSavedAt,
     savePending,
     collaborationReady,
+    hasLiveDocument,
+    canEdit,
     collaborationError,
+    recoveryRequired,
+    recoveryCopy,
+    retryRecoveryCopy,
     handleSave,
     retryCollaborationSetup,
     documentMutationSession,
@@ -111,12 +117,16 @@ export default function MarkdownDocumentPage() {
 
   const handleBack = () => navigate(ROUTES.DIAGRAMS(resolvedTeamId, resolvedProjectId));
 
-  const handleExport = async (format: DocumentExportFormat) => {
+  const handleExport = async (
+    format: DocumentExportFormat,
+    recovery?: { suffix: string; content: string },
+  ) => {
     if (!documentDetail) {
       return;
     }
     try {
-      exportMarkdownBuffer(documentDetail.name, buffer, format);
+      const filename = recovery ? `${documentDetail.name}-${recovery.suffix}` : documentDetail.name;
+      exportMarkdownBuffer(filename, recovery?.content ?? buffer, format);
       toast.success(t('markdown.toast.exported'));
     } catch {
       toast.error(t('markdown.toast.exportFailed'));
@@ -168,7 +178,7 @@ export default function MarkdownDocumentPage() {
     );
   }
 
-  if (collaborationError) {
+  if (!recoveryRequired && collaborationError && !hasLiveDocument) {
     return (
       <div className="flex h-screen flex-col bg-background">
         <Header
@@ -198,7 +208,12 @@ export default function MarkdownDocumentPage() {
     );
   }
 
-  if (documentBootstrap.snapshotAvailable && !collaborationReady) {
+  if (
+    !recoveryRequired &&
+    documentBootstrap.snapshotAvailable &&
+    !collaborationReady &&
+    !hasLiveDocument
+  ) {
     return (
       <div className="flex h-screen items-center justify-center">
         <Spinner />
@@ -228,6 +243,35 @@ export default function MarkdownDocumentPage() {
               <ArrowLeft className="mr-1 h-4 w-4" />
               {t('workspace.action.backToDocuments')}
             </Button>
+            {recoveryRequired ? (
+              <DocumentRecoveryNotice
+                className="mb-3"
+                mode="markdown"
+                hasLiveDocument={hasLiveDocument}
+                hasPreviewCopy={hasLiveDocument || documentDetail.content !== null}
+                serverCopy={recoveryCopy}
+                onDownloadPreview={() =>
+                  void handleExport('md', {
+                    suffix: hasLiveDocument ? 'tab-recovery' : 'earlier-load',
+                    content: buffer,
+                  })
+                }
+                onDownloadServerCopy={(content) =>
+                  void handleExport('md', {
+                    suffix: 'server-saved',
+                    content,
+                  })
+                }
+                onRetryServerCopy={retryRecoveryCopy}
+              />
+            ) : collaborationError ? (
+              <div className="mb-2 flex items-center gap-2" role="alert">
+                <span>{t('markdown.status.loadFailed')}</span>
+                <Button variant="outline" size="sm" onClick={retryCollaborationSetup}>
+                  {t('workspace.status.retry')}
+                </Button>
+              </div>
+            ) : null}
             <RemotePendingBanner
               remoteMutation={remoteMutation}
               onAccept={onAcceptRemote}
@@ -243,6 +287,7 @@ export default function MarkdownDocumentPage() {
               mode={mode}
               onModeChange={setMode}
               onSave={handleSave}
+              canEdit={canEdit}
               onOpenInfo={() => setInfoDrawerOpen(true)}
               onExport={handleExport}
               dirty={dirty}
@@ -261,7 +306,7 @@ export default function MarkdownDocumentPage() {
                     wordWrap: 'on',
                     fontSize: 14,
                     scrollBeyondLastLine: false,
-                    readOnly: !collaborationReady,
+                    readOnly: !canEdit,
                     padding: { top: 20, bottom: 20 },
                   }}
                 />

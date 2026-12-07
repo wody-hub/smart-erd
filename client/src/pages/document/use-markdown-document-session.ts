@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { persistDiagramYdocSnapshot, requestWsTicket, saveDiagram } from '@/api/diagramApi';
-import { YjsProvider } from '@/collaboration/YjsProvider';
+import { persistDiagramYdocSnapshot, saveDiagram } from '@/api/diagramApi';
+import { useSeededDocumentProvider } from '@/collaboration/channel/document/use-seeded-document-provider';
 import { useMarkdownDocumentRuntime } from '@/collaboration/channel/document/use-markdown-document-runtime';
 import { useMarkdownRuntimeBootstrap } from '@/collaboration/channel/document/use-markdown-runtime-bootstrap';
 import type { DocumentMutationSession } from '@/collaboration/core/session/document-mutation-session';
@@ -12,7 +12,7 @@ import { parseMarkdownBuffer } from '@/lib/markdown';
 import { buildSectionCommands } from '@/collaboration/plugins/markdown/markdown-section-projector';
 import type { RemoteMutationInfo } from '@/components/collaboration/RemotePendingBanner';
 import type { DiagramDetail } from '@/types/diagram';
-import type { DocumentBootstrapPayload } from '@/types/document';
+import type { DocumentBootstrapPayload, DocumentRecoveryCopy } from '@/types/document';
 
 interface UseMarkdownDocumentSessionParams {
   teamId: string;
@@ -29,7 +29,12 @@ interface UseMarkdownDocumentSessionResult {
   lastSavedAt: string | null;
   savePending: boolean;
   collaborationReady: boolean;
+  hasLiveDocument: boolean;
+  canEdit: boolean;
   collaborationError: boolean;
+  recoveryRequired: boolean;
+  recoveryCopy: DocumentRecoveryCopy | null;
+  retryRecoveryCopy: () => void;
   handleSave: () => void;
   retryCollaborationSetup: () => void;
   documentMutationSession: DocumentMutationSession | null;
@@ -62,20 +67,8 @@ export function useMarkdownDocumentSession({
   const [lastSavedBuffer, setLastSavedBuffer] = useState('');
   /** 마지막 저장 시각 */
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
-  /** collaboration bootstrap 재시도 시퀀스 */
-  const [setupAttempt, setSetupAttempt] = useState(0);
-  /** collaboration runtime 활성화 여부 */
-  const [collaborationReady, setCollaborationReady] = useState(false);
-  /** collaboration setup 오류 여부 */
-  const [collaborationError, setCollaborationError] = useState(false);
-  /** 현재 setup attempt에서 snapshot seed를 이미 반영했는지 기록 */
-  const seededSetupSignatureRef = useRef<string | null>(null);
   /** malformed snapshot 복구를 content revision별로 1회만 수행한다 */
   const repairedSnapshotSignatureRef = useRef<string | null>(null);
-  /** provider 연결 시점의 snapshot 존재 여부 */
-  const snapshotAvailableRef = useRef(false);
-  /** 서버 기준 최신 직렬화 buffer */
-  const loadedContentRef = useRef('');
   /** 이전 body 텍스트 — section-aware 커맨드 발행용 (render 유발 방지를 위해 ref 사용) */
   const prevBodyRef = useRef<string>('');
   /** collaborationReady의 ref 미러 — useEffect 클로저 내에서 최신 값 참조용 */
@@ -96,7 +89,41 @@ export function useMarkdownDocumentSession({
     sharedDocumentEngine,
     snapshotCodec,
     documentAdapter,
-  } = useMarkdownRuntimeBootstrap(documentDetail, documentBootstrap, setupAttempt);
+  } = useMarkdownRuntimeBootstrap(
+    documentDetail,
+    documentBootstrap,
+    JSON.stringify([teamId, projectId, diagramId]),
+  );
+
+  const dirty = buffer !== lastSavedBuffer;
+
+  const {
+    collaborationReady,
+    collaborationError,
+    canEdit,
+    canWriteNow,
+    hasLiveDocument,
+    recoveryRequired,
+    recoveryCopy,
+    retryRecoveryCopy,
+    retryCollaborationSetup,
+  } = useSeededDocumentProvider({
+    teamId,
+    projectId,
+    diagramId,
+    bootstrap: documentBootstrap,
+    contentBootstrap: collaborationBootstrap,
+    sharedDocumentEngine,
+    snapshotCodec,
+    documentAdapter,
+    onInitialSync: () => {
+      if (!sharedDocumentEngine) return;
+      const syncedBuffer = documentAdapter.serializeBuffer(sharedDocumentEngine.getDocument());
+      prevBodyRef.current = parseMarkdownBuffer(syncedBuffer).body.replace(/\r\n/g, '\n');
+      collaborationReadyRef.current = true;
+      setBuffer(syncedBuffer);
+    },
+  });
   const {
     documentMutationSession,
     documentCheckpointReader,
@@ -108,17 +135,8 @@ export function useMarkdownDocumentSession({
     sharedDocumentEngine,
     snapshotCodec,
     documentAdapter,
+    canWriteNow,
   });
-
-  const dirty = buffer !== lastSavedBuffer;
-
-  useEffect(() => {
-    snapshotAvailableRef.current = documentBootstrap?.snapshotAvailable === true;
-  }, [documentBootstrap?.snapshotAvailable]);
-
-  useEffect(() => {
-    loadedContentRef.current = documentDetail?.content ?? '';
-  }, [documentDetail?.content]);
 
   useEffect(() => {
     if (!documentDetail) {
@@ -164,7 +182,8 @@ export function useMarkdownDocumentSession({
       !documentBootstrap?.snapshotAvailable ||
       !sharedDocumentEngine ||
       !snapshotCodec ||
-      !collaborationReady
+      !canEdit ||
+      !canWriteNow()
     ) {
       return;
     }
@@ -190,6 +209,7 @@ export function useMarkdownDocumentSession({
       'bootstrap-repair',
     );
     setBuffer(readSerializedBuffer());
+    if (!canWriteNow()) return;
     void persistDiagramYdocSnapshot(
       teamId,
       projectId,
@@ -200,7 +220,8 @@ export function useMarkdownDocumentSession({
       console.warn('[useMarkdownDocumentSession] markdown snapshot repair failed', error);
     });
   }, [
-    collaborationReady,
+    canEdit,
+    canWriteNow,
     diagramId,
     documentAdapter,
     documentBootstrap?.snapshotAvailable,
@@ -212,158 +233,15 @@ export function useMarkdownDocumentSession({
     teamId,
   ]);
 
-  useEffect(() => {
-    if (
-      !teamId ||
-      !projectId ||
-      !diagramId ||
-      !documentBootstrap ||
-      !collaborationBootstrap ||
-      !sharedDocumentEngine ||
-      !snapshotCodec
-    ) {
-      return;
-    }
-
-    if (documentBootstrap.snapshotAvailable) {
-      return;
-    }
-    const seedSignature = [teamId, projectId, diagramId, setupAttempt].join(':');
-    if (seededSetupSignatureRef.current === seedSignature) {
-      return;
-    }
-    seededSetupSignatureRef.current = seedSignature;
-    const doc = sharedDocumentEngine.getDocument();
-    documentAdapter.applyBootstrapToDoc(doc, collaborationBootstrap, 'bootstrap');
-    const seedBuffer = readSerializedBuffer();
-    prevBodyRef.current = parseMarkdownBuffer(seedBuffer).body.replace(/\r\n/g, '\n');
-    setBuffer(seedBuffer);
-    setCollaborationReady(true);
-    collaborationReadyRef.current = true;
-    void persistDiagramYdocSnapshot(
-      teamId,
-      projectId,
-      diagramId,
-      collaborationBootstrap.contentRevision,
-      snapshotCodec.encodeForPersistence(sharedDocumentEngine.exportSnapshot()),
-      { persistOnlyIfMissing: true },
-    )
-      .then(() => {
-        queryClient.setQueryData<DocumentBootstrapPayload | undefined>(
-          bootstrapQueryKey,
-          (currentBootstrap) =>
-            currentBootstrap
-              ? {
-                  ...currentBootstrap,
-                  snapshotAvailable: true,
-                }
-              : currentBootstrap,
-        );
-        return queryClient.invalidateQueries({
-          queryKey: bootstrapQueryKey,
-          exact: true,
-        });
-      })
-      .catch((error) => {
-        console.warn('[useMarkdownDocumentSession] markdown snapshot seed failed', error);
-      });
-  }, [
-    bootstrapQueryKey,
-    collaborationBootstrap,
-    diagramId,
-    documentBootstrap,
-    documentAdapter,
-    projectId,
-    queryClient,
-    readSerializedBuffer,
-    sharedDocumentEngine,
-    snapshotCodec,
-    setupAttempt,
-    teamId,
-  ]);
-
-  useEffect(() => {
-    if (!teamId || !projectId || !diagramId || !sharedDocumentEngine || !snapshotCodec) {
-      return;
-    }
-
-    let cancelled = false;
-    const alreadyHydrated =
-      snapshotAvailableRef.current && readSerializedBuffer() === loadedContentRef.current;
-    setCollaborationError(false);
-    if (alreadyHydrated) {
-      setCollaborationReady(true);
-      collaborationReadyRef.current = true;
-    } else if (snapshotAvailableRef.current) {
-      setCollaborationReady(false);
-    }
-
-    const doc = sharedDocumentEngine.getDocument();
-    const provider = new YjsProvider(doc, {
-      diagramId,
-      getTicket: () => requestWsTicket(diagramId),
-    });
-
-    provider.onSyncStateChange = (synced) => {
-      if (!synced || cancelled) {
-        return;
-      }
-      setCollaborationError(false);
-      setCollaborationReady(true);
-      collaborationReadyRef.current = true;
-      const syncedBuffer = readSerializedBuffer();
-      prevBodyRef.current = parseMarkdownBuffer(syncedBuffer).body.replace(/\r\n/g, '\n');
-      setBuffer(syncedBuffer);
-    };
-
-    provider.onConnectionStatusChange = (status) => {
-      if (cancelled) {
-        return;
-      }
-      if (status === 'connected') {
-        setCollaborationError(false);
-      }
-    };
-
-    provider.onConnectionIssueDetected = (issue) => {
-      if (cancelled) {
-        return;
-      }
-      if (!issue) {
-        setCollaborationError(false);
-        return;
-      }
-      if (snapshotAvailableRef.current && !provider.isSynced()) {
-        setCollaborationError(true);
-      }
-    };
-
-    provider.connect();
-
-    return () => {
-      cancelled = true;
-      provider.onConnectionIssueDetected = null;
-      provider.onConnectionStatusChange = null;
-      provider.onSyncStateChange = null;
-      provider.destroy();
-    };
-  }, [
-    diagramId,
-    projectId,
-    readSerializedBuffer,
-    sharedDocumentEngine,
-    snapshotCodec,
-    teamId,
-    setupAttempt,
-  ]);
-
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (!canEdit || !canWriteNow()) throw new Error(t('markdown.toast.saveFailed'));
       // editor buffer를 content artifact로 직접 사용한다.
       // frontmatter가 YAML invalid 상태일 때 Y.Doc serialization은 이전 frontmatter를 복원하므로,
       // 사용자 편집 내용을 보존하기 위해 항상 editor buffer를 우선한다.
       const contentToPersist = buffer;
       const latestCheckpoint = documentCheckpointReader?.getLatestCheckpoint() ?? null;
+      if (!canWriteNow()) throw new Error(t('markdown.toast.saveFailed'));
       return {
         contentToPersist,
         result: await saveDiagram(
@@ -418,7 +296,7 @@ export function useMarkdownDocumentSession({
 
   const setEditorBuffer = useCallback(
     (nextBuffer: string) => {
-      if (!documentMutationSession?.enabled || !collaborationReady) {
+      if (!documentMutationSession?.enabled || !canEdit || !canWriteNow()) {
         return;
       }
       const prevBody = prevBodyRef.current;
@@ -442,7 +320,7 @@ export function useMarkdownDocumentSession({
         });
       }
     },
-    [collaborationReady, documentMutationSession],
+    [canEdit, canWriteNow, documentMutationSession],
   );
 
   /** 원격 pending mutation 수락 — Yjs가 이미 자동 병합하므로 배너 닫기만 수행 */
@@ -455,22 +333,30 @@ export function useMarkdownDocumentSession({
     setRemoteMutation(null);
   }, []);
 
-  const retryCollaborationSetup = useCallback(() => {
-    setCollaborationError(false);
-    setSetupAttempt((currentAttempt) => currentAttempt + 1);
-  }, []);
+  const savedRecoveryContent = recoveryCopy?.status === 'ready' ? recoveryCopy.content : null;
+  const displayedBuffer =
+    recoveryRequired && !hasLiveDocument
+      ? (savedRecoveryContent ?? documentDetail?.content ?? '')
+      : buffer;
 
   return {
-    buffer,
+    buffer: displayedBuffer,
     setEditorBuffer,
     dirty,
     lastSavedAt,
     savePending: saveMutation.isPending,
     collaborationReady,
+    hasLiveDocument,
+    canEdit,
     collaborationError,
-    handleSave: () => saveMutation.mutate(),
+    recoveryRequired,
+    recoveryCopy,
+    retryRecoveryCopy,
+    handleSave: () => {
+      if (canEdit && canWriteNow()) saveMutation.mutate();
+    },
     retryCollaborationSetup,
-    documentMutationSession,
+    documentMutationSession: canEdit ? documentMutationSession : null,
     activeSectionId,
     remoteMutation,
     onAcceptRemote,

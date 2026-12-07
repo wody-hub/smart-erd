@@ -14,6 +14,7 @@ import type { AddInstanceParams } from './use-screen-design-document';
 import { useScreenDesignViewport } from './use-screen-design-viewport';
 
 interface UseScreenDesignCanvasControllerParams {
+  canEdit: boolean;
   selectedScreen: ScreenDesignScreen | null;
   activeFramePreset: ScreenDesignFramePreset;
   libraryItemMap: Map<string, ScreenDesignLibraryItem>;
@@ -30,6 +31,7 @@ interface UseScreenDesignCanvasControllerParams {
  * @returns 캔버스 렌더링에 필요한 상태와 이벤트 핸들러
  */
 export function useScreenDesignCanvasController({
+  canEdit,
   selectedScreen,
   activeFramePreset,
   libraryItemMap,
@@ -38,7 +40,7 @@ export function useScreenDesignCanvasController({
   setSelectedInstanceId,
   addInstance,
 }: UseScreenDesignCanvasControllerParams) {
-  const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const [stageContainer, setStageContainer] = useState<HTMLDivElement | null>(null);
   const transformerRef = useRef<Konva.Transformer | null>(null);
   const instanceNodeMapRef = useRef(new Map<string, Konva.Group>());
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -59,23 +61,22 @@ export function useScreenDesignCanvasController({
   });
 
   useEffect(() => {
-    const element = stageContainerRef.current;
-    if (!element) {
+    if (!stageContainer) {
       return;
     }
 
     const updateStageSize = (): void => {
       setStageSize({
-        width: Math.max(element.clientWidth, 1),
-        height: Math.max(element.clientHeight, 1),
+        width: Math.max(stageContainer.clientWidth, 1),
+        height: Math.max(stageContainer.clientHeight, 1),
       });
     };
 
     updateStageSize();
     const observer = new ResizeObserver(updateStageSize);
-    observer.observe(element);
+    observer.observe(stageContainer);
     return () => observer.disconnect();
-  }, []);
+  }, [stageContainer]);
 
   useEffect(() => {
     if (!selectedInstanceId) {
@@ -128,11 +129,15 @@ export function useScreenDesignCanvasController({
 
   const handleLibraryDragStart = useCallback(
     (event: DragEvent<HTMLButtonElement>, item: ScreenDesignLibraryItem): void => {
+      if (!canEdit) {
+        event.preventDefault();
+        return;
+      }
       event.dataTransfer.setData(SCREEN_DESIGN_LIBRARY_DRAG_MIME, item.id);
       event.dataTransfer.effectAllowed = 'copy';
       setLibraryDragActive(true);
     },
-    [],
+    [canEdit],
   );
 
   const handleLibraryDragEnd = useCallback((): void => {
@@ -142,14 +147,18 @@ export function useScreenDesignCanvasController({
 
   const handleCanvasDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>): void => {
-      if (!selectedScreen || !event.dataTransfer.types.includes(SCREEN_DESIGN_LIBRARY_DRAG_MIME)) {
+      if (
+        !canEdit ||
+        !selectedScreen ||
+        !event.dataTransfer.types.includes(SCREEN_DESIGN_LIBRARY_DRAG_MIME)
+      ) {
         return;
       }
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
       setCanvasDropActive(true);
     },
-    [selectedScreen],
+    [canEdit, selectedScreen],
   );
 
   const handleCanvasDragLeave = useCallback((event: DragEvent<HTMLDivElement>): void => {
@@ -163,18 +172,18 @@ export function useScreenDesignCanvasController({
     (event: DragEvent<HTMLDivElement>): void => {
       setCanvasDropActive(false);
       setLibraryDragActive(false);
-      if (!selectedScreen) {
+      if (!canEdit || !selectedScreen) {
         return;
       }
 
       const masterId = event.dataTransfer.getData(SCREEN_DESIGN_LIBRARY_DRAG_MIME);
       const libraryItem = libraryItemMap.get(masterId);
-      if (!masterId || !libraryItem || !stageContainerRef.current) {
+      if (!masterId || !libraryItem || !stageContainer) {
         return;
       }
 
       event.preventDefault();
-      const containerRect = stageContainerRef.current.getBoundingClientRect();
+      const containerRect = stageContainer.getBoundingClientRect();
       const x =
         (event.clientX - containerRect.left - viewport.x) / viewport.zoom - libraryItem.width / 2;
       const y =
@@ -189,7 +198,15 @@ export function useScreenDesignCanvasController({
         setSelectedInstanceId(nextInstanceId);
       }
     },
-    [addInstance, libraryItemMap, selectedScreen, setSelectedInstanceId, viewport],
+    [
+      addInstance,
+      canEdit,
+      libraryItemMap,
+      selectedScreen,
+      setSelectedInstanceId,
+      stageContainer,
+      viewport,
+    ],
   );
 
   const handleCanvasMouseDown = useCallback(
@@ -203,7 +220,7 @@ export function useScreenDesignCanvasController({
   );
 
   return {
-    stageContainerRef,
+    setStageContainer,
     transformerRef,
     instanceNodeMapRef,
     stageSize,

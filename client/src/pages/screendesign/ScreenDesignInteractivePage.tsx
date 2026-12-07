@@ -3,8 +3,11 @@ import type Konva from 'konva';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import ExportProgressDialog from '@/components/erd/ExportProgressDialog';
+import { DocumentRecoveryNotice } from '@/components/collaboration/DocumentRecoveryNotice';
 import Header from '@/components/layout/Header';
+import { Button } from '@/components/ui/button';
 import { ROUTES } from '@/constants/routes';
+import { downloadBlobFile } from '@/lib/export/export-core';
 import useThemeStore from '@/stores/useThemeStore';
 import ScreenDesignCanvas from './ScreenDesignCanvas';
 import ScreenDesignEditorShell from './ScreenDesignEditorShell';
@@ -21,11 +24,7 @@ import {
   resolveScreenDesignFramePresetIdBySize,
   type ScreenDesignFramePreset,
 } from './screen-design-frame-presets';
-import {
-  SCREEN_DESIGN_INITIAL_SCREEN_ID,
-  type ScreenDesignInstance,
-  type ScreenDesignLibraryItem,
-} from './screen-design-document';
+import { type ScreenDesignInstance, type ScreenDesignLibraryItem } from './screen-design-document';
 import { resolveScreenDesignInstanceLabel } from './screen-design-labels';
 import { useScreenDesignCanvasController } from './use-screen-design-canvas-controller';
 import { useScreenDesignExport } from './use-screen-design-export';
@@ -65,7 +64,12 @@ export default function ScreenDesignInteractivePage() {
     retryDocumentSetup,
     collaborationReady,
     collaborationError,
-    sharedDocumentEngine,
+    recoveryRequired,
+    recoveryCopy,
+    retryRecoveryCopy,
+    hasLiveDocument,
+    canEdit,
+    retryCollaborationSetup,
     savePending,
     handleSave,
     lastDocumentChangeSummary,
@@ -156,7 +160,7 @@ export default function ScreenDesignInteractivePage() {
   );
 
   const {
-    stageContainerRef,
+    setStageContainer,
     transformerRef,
     instanceNodeMapRef,
     stageSize,
@@ -178,6 +182,7 @@ export default function ScreenDesignInteractivePage() {
     handleCanvasDrop,
     handleCanvasMouseDown,
   } = useScreenDesignCanvasController({
+    canEdit,
     selectedScreen,
     activeFramePreset,
     libraryItemMap,
@@ -188,35 +193,7 @@ export default function ScreenDesignInteractivePage() {
   });
 
   useEffect(() => {
-    if (
-      !collaborationReady ||
-      !sharedDocumentEngine ||
-      documentBootstrap?.snapshotAvailable ||
-      screenDocument.screens.length > 0
-    ) {
-      return;
-    }
-    const nextScreenId = addScreen(
-      t('screenSpec.screen.defaultName', { index: screenDocument.screens.length + 1 }),
-      activeFramePreset.id,
-      SCREEN_DESIGN_INITIAL_SCREEN_ID,
-    );
-    if (nextScreenId) {
-      setSelectedScreenId(nextScreenId);
-    }
-  }, [
-    activeFramePreset.id,
-    addScreen,
-    collaborationReady,
-    documentBootstrap?.snapshotAvailable,
-    screenDocument.screens.length,
-    setSelectedScreenId,
-    sharedDocumentEngine,
-    t,
-  ]);
-
-  useEffect(() => {
-    if (!selectedInstance?.isOrphan) {
+    if (!canEdit || !selectedInstance?.isOrphan) {
       setRebindMasterId('');
       return;
     }
@@ -224,7 +201,7 @@ export default function ScreenDesignInteractivePage() {
       (item) => item.id !== selectedInstance.masterId,
     )?.id;
     setRebindMasterId(nextMasterId ?? '');
-  }, [screenDocument.libraryItems, selectedInstance]);
+  }, [canEdit, screenDocument.libraryItems, selectedInstance]);
 
   /**
    * export용 Stage ref를 화면 ID 기준으로 등록하거나 해제한다.
@@ -274,8 +251,10 @@ export default function ScreenDesignInteractivePage() {
     },
     [currentScreenIndex, handleSelectScreen, screenDocument.screens],
   );
-  const collaborationConnected = collaborationReady && !collaborationError;
   const collaborationStatus = useMemo(() => {
+    if (recoveryRequired) {
+      return { label: t('documentRecovery.title'), tone: 'warning' as const };
+    }
     if (collaborationRuntimeStatus.commandRejectedAt !== null) {
       return {
         label: t('screenSpec.status.editRejected') as string,
@@ -316,10 +295,12 @@ export default function ScreenDesignInteractivePage() {
     collaborationRuntimeStatus.commandRejectedAt,
     collaborationRuntimeStatus.remoteLockActive,
     lastDocumentChangeSummary?.origin,
+    recoveryRequired,
     t,
   ]);
 
   useScreenDesignHotkeys({
+    canEdit,
     selectedInstanceId,
     setSelectedInstanceId,
     currentInstances,
@@ -331,6 +312,7 @@ export default function ScreenDesignInteractivePage() {
   });
 
   const liveStatusMessage = useMemo(() => {
+    if (recoveryRequired) return t('documentRecovery.title');
     if (collaborationError) {
       return t('screenSpec.aria.connectionIssue') as string;
     }
@@ -360,6 +342,7 @@ export default function ScreenDesignInteractivePage() {
     collaborationReady,
     currentInstances.length,
     lastDocumentChangeSummary?.origin,
+    recoveryRequired,
     selectedInstance,
     selectedScreen,
     t,
@@ -428,11 +411,39 @@ export default function ScreenDesignInteractivePage() {
         {liveStatusMessage}
       </p>
       <main className="flex min-h-0 flex-1 flex-col">
+        {recoveryRequired ? (
+          <DocumentRecoveryNotice
+            className="mx-4 mt-4"
+            mode="screen-spec"
+            hasLiveDocument={hasLiveDocument}
+            hasPreviewCopy={hasLiveDocument || documentDetail.content !== null}
+            serverCopy={recoveryCopy}
+            onDownloadPreview={() => {
+              const json = JSON.stringify(screenDocument, null, 2);
+              const suffix = hasLiveDocument ? 'tab-projection' : 'earlier-projection';
+              downloadBlobFile(
+                new Blob([json], { type: 'application/json' }),
+                `screen-spec-${resolvedDiagramId}-${suffix}.json`,
+              );
+            }}
+            onDownloadServerCopy={(content) =>
+              downloadBlobFile(
+                new Blob([content], { type: 'application/json' }),
+                `screen-spec-${resolvedDiagramId}-server-saved.json`,
+              )
+            }
+            onRetryServerCopy={retryRecoveryCopy}
+          />
+        ) : collaborationError ? (
+          <Button className="m-4 self-center" variant="outline" onClick={retryCollaborationSetup}>
+            {t('workspace.status.retry')}
+          </Button>
+        ) : null}
         <div className="workspace-shell flex min-h-0 flex-1 overflow-hidden p-4 md:p-6">
           <div className="workspace-container flex min-h-0 max-w-[1600px] flex-1">
             <ScreenDesignEditorShell
               documentName={documentDetail.name}
-              collaborationReady={collaborationConnected}
+              canEdit={canEdit}
               framePresetId={activeFramePreset.id}
               framePreset={activeFramePreset}
               viewport={viewport}
@@ -466,6 +477,7 @@ export default function ScreenDesignInteractivePage() {
               onExportPdf={() => void exportPdf()}
               libraryPane={
                 <ScreenDesignLibrary
+                  canEdit={canEdit}
                   screens={screenDocument.screens}
                   selectedScreenId={selectedScreenId}
                   screenInstanceCounts={screenInstanceCounts}
@@ -484,13 +496,15 @@ export default function ScreenDesignInteractivePage() {
               }
               viewportPane={
                 <ScreenDesignCanvas
+                  canEdit={canEdit}
                   collaborationReady={collaborationReady}
+                  recoveryRequired={recoveryRequired}
                   hasCollaborationError={Boolean(collaborationError)}
                   selectedScreen={selectedScreen}
                   currentInstances={currentInstances}
                   selectedInstanceId={selectedInstanceId}
                   palette={screenDesignPalette}
-                  stageContainerRef={stageContainerRef}
+                  onStageContainerChange={setStageContainer}
                   transformerRef={transformerRef}
                   instanceNodeMapRef={instanceNodeMapRef}
                   stageSize={stageSize}
@@ -513,7 +527,9 @@ export default function ScreenDesignInteractivePage() {
                 <ScreenDesignInspector
                   selectedScreen={selectedScreen}
                   activeFramePreset={activeFramePreset}
-                  collaborationConnected={collaborationConnected}
+                  collaborationReady={collaborationReady}
+                  recoveryRequired={recoveryRequired}
+                  canEdit={canEdit}
                   selectedInstance={selectedInstance}
                   viewport={viewport}
                   rebindMasterId={rebindMasterId}

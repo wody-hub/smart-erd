@@ -637,19 +637,72 @@ function providerHarness() {
       ws,
       platform: { getWsBaseUrl: () => 'ws://local' },
     },
-    { WebSocket: Socket, TextEncoder, ArrayBuffer, ...clock.globals },
+    { WebSocket: Socket, TextEncoder, ArrayBuffer, AbortController, ...clock.globals },
   );
   const Provider = h.exports.YjsProvider as new (...args: unknown[]) => {
     connect: () => void;
+    retrySync: () => void;
     destroy: () => void;
     isSynced: () => boolean;
     hasUnsentLocalChanges: () => boolean;
     onConnectionIssueDetected: ((issue: string | null) => void) | null;
+    onInitializationDelayed: (() => void) | null;
   };
   const updates = (socket: { sent: Uint8Array[] }) =>
     socket.sent.filter((m) => m[0] === ws.WS_MSG_TYPE.YJS_UPDATE);
   return { clock, sockets, Provider, updates, settle: () => new Promise<void>((r) => setImmediate(r)) };
 }
+
+test('retry replaces a socket missing its capability and preserves the queued Y.Doc edits', async () => {
+  const { clock, sockets, Provider, updates, settle } = providerHarness();
+  let tickets = 0;
+  let delayed = 0;
+  const doc = new Y.Doc();
+  const remote = new Y.Doc();
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: String(++tickets) }),
+    requiresSnapshot: true,
+  });
+  try {
+    provider.onInitializationDelayed = () => delayed++;
+    doc.getText('body').insert(0, 'Queued edit');
+    provider.connect();
+    await settle();
+    sockets[0]!.open();
+    clock.advance(8_000);
+    assert.equal(delayed, 1);
+    assert.equal(provider.hasUnsentLocalChanges(), true);
+    assert.equal(updates(sockets[0]!).length, 0);
+
+    provider.retrySync();
+    await settle();
+    assert.equal(tickets, 2, 'missing capability requires a new ticket');
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[0]!.closed, true);
+    assert.equal(provider.hasUnsentLocalChanges(), true);
+
+    sockets[1]!.open();
+    sockets[0]!.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    assert.equal(updates(sockets[1]!).length, 0, 'old socket capability cannot unlock writes');
+    sockets[1]!.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    assert.equal(updates(sockets[1]!).length, 0);
+    assert.equal(provider.isSynced(), false);
+    remote.getMap('metadata').set('origin', 'server');
+    sockets[1]!.receive(
+      new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(remote)]),
+    );
+    assert.equal(provider.isSynced(), true);
+    assert.equal(updates(sockets[1]!).length, 1);
+    Y.applyUpdate(remote, updates(sockets[1]!)[0]!.subarray(1));
+    assert.equal(remote.getText('body').toString(), 'Queued edit');
+    assert.equal(doc.getText('body').toString(), 'Queued edit');
+  } finally {
+    provider.destroy();
+    doc.destroy();
+    remote.destroy();
+  }
+});
 
 test('Astra 공백 1: 4→3 capability는 강등으로 종결된다 — 대기 0x03 0건, 스냅샷 뒤에도 편집 잠김, 자동 재연결 없음', async () => {
   const { clock, sockets, Provider, updates, settle } = providerHarness();
@@ -742,4 +795,586 @@ test('Astra 공백 1: 문서 전환(A→B)에서 세션은 되살리기를 하�
   sessionB.dispose();
   a.destroy();
   b.destroy();
+});
+
+test('seeded documents retry a delayed handoff on the negotiated socket and preserve early live updates', async () => {
+  const { clock, sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: '' }),
+    requiresSnapshot: true,
+  });
+  let delayed = 0;
+  provider.onInitializationDelayed = () => delayed++;
+
+  doc.getText('body').insert(0, 'pending text');
+  provider.connect();
+  await settle();
+  const socket = sockets[0]!;
+  socket.open();
+  const snapshotRequests = () =>
+    socket.sent.filter((frame) => frame[0] === ws.WS_MSG_TYPE.SNAPSHOT_REQUEST_V2).length;
+  assert.equal(snapshotRequests(), 1);
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+  const serverDoc = new Y.Doc();
+  try {
+    assert.equal(updates(socket).length, 0);
+    serverDoc.getMap('metadata').set('origin', 'server');
+    const snapshot = Y.encodeStateAsUpdate(serverDoc);
+    const stateVector = Y.encodeStateVector(serverDoc);
+    serverDoc.getMap('metadata').set('raced', true);
+    socket.receive(new Uint8Array([
+      ws.WS_MSG_TYPE.YJS_UPDATE,
+      ...Y.encodeStateAsUpdate(serverDoc, stateVector),
+    ]));
+    assert.equal(doc.getMap('metadata').has('raced'), false);
+    assert.equal(provider.isSynced(), false);
+    clock.advance(8_000);
+    assert.equal(snapshotRequests(), 4);
+    assert.equal(delayed, 1);
+
+    const retryable = provider as typeof provider & { retrySync: () => void };
+    retryable.retrySync();
+    assert.equal(snapshotRequests(), 5);
+    assert.equal(sockets.length, 1);
+    assert.equal(provider.isSynced(), false);
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...snapshot]));
+    assert.equal(provider.isSynced(), true);
+    assert.deepEqual(doc.getMap('metadata').toJSON(), { origin: 'server', raced: true });
+    assert.equal(doc.getText('body').toString(), 'pending text');
+    assert.equal(updates(socket).length, 1);
+  } finally {
+    provider.destroy();
+    doc.destroy();
+    serverDoc.destroy();
+  }
+});
+
+test('read-only document providers request and receive handoff and updates without sending document writes', async () => {
+  const { sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const peer = new Y.Doc();
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: '' }),
+    requiresSnapshot: true,
+    readOnly: true,
+  });
+  doc.getText('body').insert(0, 'retained local edit');
+  provider.connect();
+  await settle();
+  const socket = sockets[0]!;
+  socket.open();
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+  assert.equal(updates(socket).length, 0);
+  peer.getText('body').insert(0, 'seed');
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(peer)]));
+  assert.equal(provider.isSynced(), true);
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP1, ...Y.encodeStateVector(peer)]));
+  assert.equal(socket.sent.some((frame) => frame[0] === ws.WS_MSG_TYPE.SYNC_STEP2), false);
+  peer.getText('body').insert(4, ' and ensuing edit');
+  socket.receive(new Uint8Array([ws.WS_MSG_TYPE.YJS_UPDATE, ...Y.encodeStateAsUpdate(peer)]));
+  assert.match(doc.getText('body').toString(), /seed and ensuing edit/);
+  provider.destroy();
+  doc.destroy();
+  peer.destroy();
+});
+
+test('required-snapshot sessions with an empty handoff isolate prior peer history and pending writes', async () => {
+  const { sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const peer = new Y.Doc();
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: '' }),
+    requiresSnapshot: true,
+  });
+  let recoveryNeeded = 0;
+  Object.assign(provider, { onHandoffRecoveryRequired: () => recoveryNeeded++ });
+  try {
+    doc.getText('body').insert(0, 'Local pending');
+    provider.connect();
+    await settle();
+    const socket = sockets[0]!;
+    socket.open();
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    assert.equal(updates(socket).length, 0, 'document pending state waits for the server handoff');
+    peer.getText('body').insert(0, 'Old peer history');
+    const old = Y.encodeStateAsUpdate(peer);
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SYNC_STEP2, ...old]));
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.YJS_UPDATE, ...old]));
+    assert.equal(doc.getText('body').toString(), 'Local pending');
+
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.EMPTY_DOCUMENT_INITIALIZED]));
+    assert.equal(recoveryNeeded, 1);
+    provider.retrySync();
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...old]));
+    assert.equal(sockets.length, 1);
+    assert.equal(provider.isSynced(), false);
+    assert.equal(provider.hasUnsentLocalChanges(), true);
+    assert.equal(doc.getText('body').toString(), 'Local pending');
+  } finally {
+    provider.destroy();
+    doc.destroy();
+    peer.destroy();
+  }
+});
+
+test('a nonempty handoff cannot unlock a document after the stored snapshot disappears', async () => {
+  const { sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const peer = new Y.Doc();
+  peer.getText('body').insert(0, 'Prior room history');
+  let resolveStoredSnapshot!: (available: boolean) => void;
+  const snapshotAvailability = new Promise<boolean>((resolve) => {
+    resolveStoredSnapshot = resolve;
+  });
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: '' }),
+    requiresSnapshot: true,
+    checkStoredSnapshot: () => snapshotAvailability,
+  });
+  let recoveryNeeded = 0;
+  Object.assign(provider, { onHandoffRecoveryRequired: () => recoveryNeeded++ });
+
+  try {
+    doc.getText('body').insert(0, 'Pending text');
+    provider.connect();
+    await settle();
+    const socket = sockets[0]!;
+    socket.open();
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    socket.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(peer)]));
+    assert.equal(provider.isSynced(), false);
+    assert.equal(doc.getText('body').toString(), 'Pending text');
+    resolveStoredSnapshot(false);
+    await settle();
+    assert.equal(recoveryNeeded, 1);
+    assert.equal(updates(socket).length, 0);
+    assert.equal(provider.hasUnsentLocalChanges(), true);
+    assert.equal(doc.getText('body').toString(), 'Pending text');
+  } finally {
+    provider.destroy();
+    doc.destroy();
+    peer.destroy();
+  }
+});
+
+for (const invalid of ['independent', 'omitted-deletion', 'conflicting-client-id'] as const) {
+  test(`document reconnect rejects ${invalid} before modifying the open Y.Doc or sending pending edits`, async () => {
+    const { sockets, Provider, updates, settle } = providerHarness();
+    const doc = new Y.Doc();
+    const prior = new Y.Doc({ gc: false });
+    const replacement = new Y.Doc();
+    prior.getText('body').insert(0, 'Prior content');
+    if (invalid === 'omitted-deletion') {
+      Y.applyUpdate(replacement, Y.encodeStateAsUpdate(prior));
+    } else {
+      if (invalid === 'conflicting-client-id') replacement.clientID = prior.clientID;
+      replacement.getText('body').insert(0, 'Replacement!!');
+      if (invalid === 'conflicting-client-id') {
+        assert.deepEqual(Y.encodeStateVector(prior), Y.encodeStateVector(replacement));
+      }
+    }
+    const options = {
+      diagramId: 'd',
+      getTicket: async () => ({ ticket: '' }),
+      requiresSnapshot: true,
+      checkStoredSnapshot: async () => true,
+    };
+    let provider = new Provider(doc, options);
+    let recoveries = 0;
+    Object.assign(provider, { onHandoffRecoveryRequired: () => recoveries++ });
+    try {
+      provider.connect();
+      await settle();
+      const first = sockets[0]!;
+      first.open();
+      first.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+      first.receive(
+        new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(prior)]),
+      );
+      await settle();
+      assert.equal(provider.isSynced(), true);
+
+      if (invalid === 'omitted-deletion') {
+        prior.getText('body').delete(0, 'Prior '.length);
+        assert.deepEqual(Y.encodeStateVector(prior), Y.encodeStateVector(replacement));
+        first.receive(
+          new Uint8Array([
+            ws.WS_MSG_TYPE.YJS_UPDATE,
+            ...Y.encodeStateAsUpdate(prior, Y.encodeStateVector(replacement)),
+          ]),
+        );
+        assert.equal(doc.getText('body').toString(), 'content');
+      }
+      first.close();
+      doc.getText('body').insert(0, 'Local pending ');
+      const beforeAttempt = Y.encodeStateAsUpdate(doc);
+      if (invalid === 'independent') {
+        provider.destroy();
+        provider = new Provider(doc, { ...options, hasPendingLocalChanges: true });
+        Object.assign(provider, { onHandoffRecoveryRequired: () => recoveries++ });
+      }
+      provider.retrySync();
+      await settle();
+      const second = sockets[1]!;
+      second.open();
+      second.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+      second.receive(
+        new Uint8Array([
+          ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2,
+          ...Y.encodeStateAsUpdate(replacement),
+        ]),
+      );
+      await settle();
+
+      assert.equal(recoveries, 1);
+      assert.equal(provider.isSynced(), false);
+      assert.equal(updates(second).length, 0);
+      assert.equal(provider.hasUnsentLocalChanges(), true);
+      assert.deepEqual(Y.encodeStateAsUpdate(doc), beforeAttempt);
+    } finally {
+      provider.destroy();
+      doc.destroy();
+      prior.destroy();
+      replacement.destroy();
+    }
+  });
+}
+
+function snapshotEnvelope(...updates: Uint8Array[]): Uint8Array {
+  const result = new Uint8Array(4 + updates.reduce((sum, bytes) => sum + bytes.length + 4, 0));
+  result.set([0x59, 0x4c, 0x50, 0x46]);
+  const view = new DataView(result.buffer);
+  let offset = 4;
+  for (const bytes of updates) {
+    view.setInt32(offset, bytes.length, false);
+    result.set(bytes, offset + 4);
+    offset += bytes.length + 4;
+  }
+  return result;
+}
+
+for (const format of ['legacy', 'compacted', 'length-prefixed'] as const) {
+  test(`same-lineage ${format} handoff preserves remote deletion and unsent local edits`, async () => {
+    const { sockets, Provider, updates, settle } = providerHarness();
+    const doc = new Y.Doc();
+    const server = new Y.Doc({ gc: false });
+    const persisted = new Y.Doc();
+    let provider = new Provider(doc, {
+      diagramId: 'd',
+      getTicket: async () => ({ ticket: '' }),
+      requiresSnapshot: true,
+    });
+
+    const body = server.getText('body');
+    body.insert(0, 'Remove keep');
+    server.getMap('nested').set('to-delete', new Y.Text('nested contents'));
+    const initial = Y.encodeStateAsUpdate(server);
+    try {
+      provider.connect();
+      await settle();
+      const first = sockets[0]!;
+      first.open();
+      first.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+      first.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...initial]));
+      assert.equal(provider.isSynced(), true);
+
+      const initialVector = Y.encodeStateVector(server);
+      body.insert(body.length, ' live');
+      first.receive(
+        new Uint8Array([
+          ws.WS_MSG_TYPE.YJS_UPDATE,
+          ...Y.encodeStateAsUpdate(server, initialVector),
+        ]),
+      );
+      assert.equal(doc.getText('body').toString(), 'Remove keep live');
+
+      first.close();
+      doc.getMap('local').set('pending', true);
+      body.delete(0, 'Remove '.length);
+      server.getMap('nested').delete('to-delete');
+      const current = Y.encodeStateAsUpdate(server);
+      Y.applyUpdate(persisted, current);
+      const handoff =
+        format === 'compacted'
+          ? Y.encodeStateAsUpdate(persisted)
+          : format === 'length-prefixed'
+            ? snapshotEnvelope(initial, Y.encodeStateAsUpdate(server, initialVector))
+            : current;
+      if (format === 'compacted') {
+        // A provider replacement (for example a role change) still uses the open document's proof.
+        provider.destroy();
+        provider = new Provider(doc, {
+          diagramId: 'd',
+          getTicket: async () => ({ ticket: '' }),
+          requiresSnapshot: true,
+          hasPendingLocalChanges: true,
+        });
+      }
+      provider.retrySync();
+      await settle();
+      const second = sockets[1]!;
+      second.open();
+      second.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+      assert.equal(updates(second).length, 0);
+      const message =
+        format === 'legacy'
+          ? ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE
+          : ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2;
+      second.receive(new Uint8Array([message, ...handoff]));
+      assert.equal(provider.isSynced(), true);
+      assert.equal(doc.getText('body').toString(), 'keep live');
+      assert.equal(doc.getMap('nested').has('to-delete'), false);
+      assert.equal(doc.getMap('local').get('pending'), true);
+      assert.equal(updates(second).length, 1);
+      Y.applyUpdate(persisted, updates(second)[0]!.subarray(1));
+      assert.equal(persisted.getText('body').toString(), 'keep live');
+      assert.equal(persisted.getMap('local').get('pending'), true);
+    } finally {
+      provider.destroy();
+      doc.destroy();
+      server.destroy();
+      persisted.destroy();
+    }
+  });
+}
+
+for (const missing of ['candidate dependency', 'observed dependency', 'envelope tail'] as const) {
+  test(`handoff fails closed when it cannot prove continuity because of a missing ${missing}`, async () => {
+    const { sockets, Provider, updates, settle } = providerHarness();
+    const doc = new Y.Doc();
+    const server = new Y.Doc();
+    const provider = new Provider(doc, {
+      diagramId: 'd',
+      getTicket: async () => ({ ticket: '' }),
+      requiresSnapshot: true,
+    });
+    let recoveries = 0;
+    Object.assign(provider, { onHandoffRecoveryRequired: () => recoveries++ });
+
+    const body = server.getText('body');
+    body.insert(0, 'base');
+    const initial = Y.encodeStateAsUpdate(server);
+    try {
+      provider.connect();
+      await settle();
+      const first = sockets[0]!;
+      first.open();
+      first.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+      first.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...initial]));
+      assert.equal(provider.isSynced(), true);
+      body.insert(body.length, ' missing');
+      const vectorWithDependency = Y.encodeStateVector(server);
+      body.insert(body.length, ' dependent');
+      const partial = Y.encodeStateAsUpdate(server, vectorWithDependency);
+      if (missing === 'observed dependency') {
+        first.receive(new Uint8Array([ws.WS_MSG_TYPE.YJS_UPDATE, ...partial]));
+      }
+
+      first.close();
+      doc.getMap('local').set('pending', true);
+      const before = Y.encodeStateAsUpdate(doc);
+      provider.retrySync();
+      await settle();
+      const second = sockets[1]!;
+      second.open();
+      second.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+      const candidate =
+        missing === 'envelope tail'
+          ? new Uint8Array([...snapshotEnvelope(initial), 0, 0, 0, 4])
+          : missing === 'observed dependency'
+            ? Y.encodeStateAsUpdate(server)
+            : partial;
+      second.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...candidate]));
+      assert.equal(recoveries, 1);
+      assert.equal(provider.isSynced(), false);
+      assert.equal(updates(second).length, 0);
+      assert.deepEqual(Y.encodeStateAsUpdate(doc), before);
+    } finally {
+      provider.destroy();
+      doc.destroy();
+      server.destroy();
+    }
+  });
+}
+
+test('an update sent before transport failure stays local when the server handoff never saw it', async () => {
+  const { sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const server = new Y.Doc();
+  const peer = new Y.Doc();
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: '' }),
+    requiresSnapshot: true,
+    checkStoredSnapshot: async () => true,
+  });
+  try {
+    server.getText('body').insert(0, 'Previously saved');
+    const snapshot = Y.encodeStateAsUpdate(server);
+    provider.connect();
+    await settle();
+    const first = sockets[0]!;
+    first.open();
+    first.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    first.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...snapshot]));
+    await settle();
+    assert.equal(provider.isSynced(), true);
+
+    doc.getText('body').delete(0, 'Previously '.length);
+    assert.equal(updates(first).length, 1);
+    assert.equal(provider.hasUnsentLocalChanges(), false);
+    // The socket accepted the frame locally, but it never reached the server.
+    first.close();
+    provider.retrySync();
+    await settle();
+    const second = sockets[1]!;
+    second.open();
+    second.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    second.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...snapshot]));
+    await settle();
+    assert.equal(provider.isSynced(), true);
+    assert.equal(updates(second).length, 0);
+    assert.equal(doc.getText('body').toString(), 'saved');
+    Y.applyUpdate(peer, snapshot);
+    assert.equal(peer.getText('body').toString(), 'Previously saved');
+
+    // The very same protocol evidence would carry a deletion the server had refused.
+    assert.deepEqual(Y.encodeStateVector(doc), Y.encodeStateVector(server));
+    const hypotheticalReplay = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server));
+    Y.applyUpdate(peer, hypotheticalReplay);
+    assert.equal(peer.getText('body').toString(), 'saved');
+    assert.equal(server.getText('body').toString(), 'Previously saved');
+  } finally {
+    provider.destroy();
+    doc.destroy();
+    server.destroy();
+    peer.destroy();
+  }
+});
+
+test('a handoff backlog over 10 MiB allows a fresh retry without permanently locking the document', async () => {
+  const { clock, sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const canonical = new Y.Doc();
+  const writer = new Y.Doc();
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: '' }),
+    requiresSnapshot: true,
+  });
+  let recoveries = 0;
+  Object.assign(provider, { onHandoffRecoveryRequired: () => recoveries++ });
+  try {
+    canonical.getText('body').insert(0, 'Known server copy');
+    const snapshot = Y.encodeStateAsUpdate(canonical);
+    provider.connect();
+    await settle();
+    const first = sockets[0]!;
+    first.open();
+    first.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    first.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...snapshot]));
+    assert.equal(provider.isSynced(), true);
+
+    first.close();
+    doc.getMap('local').set('pending', true);
+    provider.retrySync();
+    await settle();
+    const backlogged = sockets[1]!;
+    backlogged.open();
+    backlogged.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    writer.getText('body').insert(0, 'x'.repeat(950 * 1024));
+    const remoteUpdate = Y.encodeStateAsUpdate(writer);
+    const frame = new Uint8Array(remoteUpdate.length + 1);
+    frame[0] = ws.WS_MSG_TYPE.YJS_UPDATE;
+    frame.set(remoteUpdate, 1);
+    assert.ok(frame.byteLength < 1024 * 1024);
+    for (let i = 0; i < 11; i++) backlogged.receive(frame);
+    assert.ok(frame.byteLength * 11 > 10 * 1024 * 1024);
+    assert.equal(recoveries, 0, 'transport backlog alone does not establish lineage failure');
+    assert.equal(backlogged.closed, true);
+    assert.equal(provider.isSynced(), false);
+    assert.equal(provider.hasUnsentLocalChanges(), true);
+    assert.equal(updates(backlogged).length, 0);
+    assert.equal(doc.getText('body').toString(), 'Known server copy');
+
+    clock.advance(8_000);
+    await settle();
+    assert.equal(sockets.length, 2, 'sustained overflow waits for explicit retry');
+    provider.retrySync();
+    await settle();
+    const retried = sockets[2]!;
+    retried.open();
+    retried.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    retried.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...snapshot]));
+    assert.equal(provider.isSynced(), true);
+    assert.equal(updates(retried).length, 1);
+    assert.equal(doc.getMap('local').get('pending'), true);
+  } finally {
+    provider.destroy();
+    doc.destroy();
+    canonical.destroy();
+    writer.destroy();
+  }
+});
+
+test('a genuine peer update based on a sender-only local edit can leave the remote proof incomplete', async () => {
+  const { sockets, Provider, updates, settle } = providerHarness();
+  const doc = new Y.Doc();
+  const server = new Y.Doc();
+  const peer = new Y.Doc();
+  const provider = new Provider(doc, {
+    diagramId: 'd',
+    getTicket: async () => ({ ticket: '' }),
+    requiresSnapshot: true,
+  });
+  let recoveries = 0;
+  Object.assign(provider, { onHandoffRecoveryRequired: () => recoveries++ });
+  try {
+    server.getText('body').insert(0, 'original');
+    const initial = Y.encodeStateAsUpdate(server);
+    provider.connect();
+    await settle();
+    const first = sockets[0]!;
+    first.open();
+    first.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    first.receive(new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...initial]));
+    assert.equal(provider.isSynced(), true);
+
+    doc.getText('body').insert(8, ' local');
+    const outbound = updates(first)[0]!.subarray(1);
+    Y.applyUpdate(server, outbound);
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(server));
+    const beforePeerEdit = Y.encodeStateVector(peer);
+    peer.getText('body').insert(peer.getText('body').length, ' peer');
+    const peerUpdate = Y.encodeStateAsUpdate(peer, beforePeerEdit);
+    Y.applyUpdate(server, peerUpdate);
+    // Just like the server, the socket relays the peer's update without echoing our own.
+    first.receive(new Uint8Array([ws.WS_MSG_TYPE.YJS_UPDATE, ...peerUpdate]));
+    assert.equal(doc.getText('body').toString(), 'original local peer');
+    assert.equal(server.getText('body').toString(), 'original local peer');
+
+    first.close();
+    provider.retrySync();
+    await settle();
+    const second = sockets[1]!;
+    second.open();
+    second.receive(new Uint8Array([ws.WS_MSG_TYPE.PROTOCOL_CAPABILITY, 4]));
+    second.receive(
+      new Uint8Array([ws.WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2, ...Y.encodeStateAsUpdate(server)]),
+    );
+    assert.equal(recoveries, 1);
+    assert.equal(provider.isSynced(), false);
+    assert.equal(doc.getText('body').toString(), 'original local peer');
+    assert.equal(updates(second).length, 0);
+  } finally {
+    provider.destroy();
+    doc.destroy();
+    server.destroy();
+    peer.destroy();
+  }
 });

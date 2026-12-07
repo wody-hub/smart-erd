@@ -33,6 +33,37 @@ const MAX_SNAPSHOT_REQUESTS_PER_MINUTE = 6;
 /** 초기 snapshot 재요청 간격과 최대 횟수 */
 const INITIALIZATION_RETRY_MS = 2_000;
 const MAX_INITIALIZATION_RETRIES = 3;
+const MAX_DEFERRED_HANDOFF_BYTES = 10 * 1024 * 1024;
+
+// Keep the observed remote history with the open document across socket and provider replacements.
+const documentRemoteHistory = new WeakMap<Y.Doc, Y.Doc>();
+
+/** A handoff must resolve its own structures and delete ranges without the open document. */
+function isCompleteHistory(doc: Y.Doc): boolean {
+  return !doc.store.pendingStructs && !doc.store.pendingDs;
+}
+
+/**
+ * Check that the candidate absorbs the previous remote state, including deletes and item content.
+ * Replaying into fresh docs normalizes standard Yjs garbage collection and update encodings.
+ */
+function continuesRemoteHistory(previous: Y.Doc, candidate: Y.Doc, snapshot: Uint8Array): boolean {
+  // A previously unresolved dependency can hide a conflict when replayed after the candidate.
+  if (!isCompleteHistory(previous)) return false;
+  const replay = new Y.Doc();
+  try {
+    Y.applyUpdate(replay, Y.encodeStateAsUpdate(previous));
+    Y.applyUpdate(replay, snapshot);
+    if (!isCompleteHistory(replay)) return false;
+    const expected = Y.encodeStateAsUpdate(candidate);
+    const actual = Y.encodeStateAsUpdate(replay);
+    return (
+      expected.length === actual.length && expected.every((byte, index) => byte === actual[index])
+    );
+  } finally {
+    replay.destroy();
+  }
+}
 
 /**
  * WebSocket 종료 코드와 reason을 사용자 노출용 연결 이슈로 매핑한다.
@@ -137,6 +168,9 @@ export class YjsProvider {
   /** 현재 연결에서 서버가 빈 문서를 확인했음을 알리는 콜백 (실제 sync와 구분) */
   onEmptyDocumentInitialized: (() => void) | null = null;
 
+  /** A document that requires a snapshot must remain read-only until manually recovered. */
+  onHandoffRecoveryRequired: (() => void) | null = null;
+
   /** 초기화 재시도 소진 시 기존 동기화 배너를 표시하는 콜백 */
   onInitializationDelayed: (() => void) | null = null;
 
@@ -196,6 +230,10 @@ export class YjsProvider {
 
   /** 현재 연결에서 서버의 빈 문서 초기화 확인을 받았는지 여부 */
   private emptyDocumentInitialized = false;
+  private handoffRecoveryRequired = false;
+  private deferredHandoffUpdates: Uint8Array[] = [];
+  private deferredHandoffBytes = 0;
+  private storedSnapshotCheck: AbortController | null = null;
 
   /** 서버가 이번 연결에서 수락한 버전. 응답이 없는 구 서버는 기존 STEP2 규칙을 유지한다. */
   private negotiatedProtocolVersion: number | null = null;
@@ -222,10 +260,11 @@ export class YjsProvider {
     this.doc = doc;
     this.options = options;
     this.clientId = doc.clientID;
+    this.hasPendingLocalStatePush = !options.readOnly && !!options.hasPendingLocalChanges;
 
     // Y.Doc update 이벤트 -> 'remote' origin이 아닌 경우만 WebSocket 전송
     this.updateHandler = (update: Uint8Array, origin: unknown) => {
-      if (!shouldSendLocalUpdate(origin)) {
+      if (options.readOnly || !shouldSendLocalUpdate(origin)) {
         return;
       }
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
@@ -234,7 +273,7 @@ export class YjsProvider {
         }
         return;
       }
-      if (!this.canSendDocument()) {
+      if (!this.canSendDocument() || (options.requiresSnapshot && !this.synced)) {
         // 협상 확정 전(또는 강등)에는 문서를 보내지 않는다. 확정되면 전체 상태를 한 번에 보낸다.
         this.hasPendingLocalStatePush = true;
         return;
@@ -256,7 +295,7 @@ export class YjsProvider {
    * WebSocket 연결을 시작한다.
    */
   connect(): void {
-    if (this.destroyed) {
+    if (this.destroyed || this.handoffRecoveryRequired) {
       return;
     }
     this.unsubscribeProtocolGate ??= collaborationProtocolGate.subscribe(() =>
@@ -281,6 +320,35 @@ export class YjsProvider {
   }
 
   /**
+   * Retry the handoff on a negotiated socket. A fresh join is needed to receive capability again.
+   */
+  retrySync(): void {
+    if (this.handoffRecoveryRequired) return;
+    const socket = this.ws;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      this.connect();
+      return;
+    }
+    if (this.synced) return;
+    if (!this.canSendDocument()) {
+      // Detach before close so the discarded socket cannot schedule a second reconnect.
+      this.ws = null;
+      this.clearPresenceBootstrapTimer();
+      this.clearSyncRetryTimer();
+      this.cancelStoredSnapshotCheck();
+      socket.close();
+      this.connect();
+      return;
+    }
+
+    this.initializationRetryCount = 0;
+    this.emptyDocumentInitialized = false;
+    this.requestSnapshot();
+    this.requestSync();
+    this.scheduleSyncRetry();
+  }
+
+  /**
    * WebSocket 연결을 종료하고 리소스를 정리한다.
    */
   destroy(): void {
@@ -289,6 +357,8 @@ export class YjsProvider {
     this.unsubscribeProtocolGate?.();
     this.unsubscribeProtocolGate = null;
     this.doc.off('update', this.updateHandler);
+    this.cancelStoredSnapshotCheck();
+    this.clearDeferredHandoffUpdates();
     this.clearReconnectTimer();
     this.clearPresenceBootstrapTimer();
     this.clearSyncRetryTimer();
@@ -330,6 +400,7 @@ export class YjsProvider {
 
   /** 프로토콜 거부 후 재연결, 송신, 편집 준비 상태를 새로고침까지 차단한다. */
   private blockForProtocolUpgrade(): void {
+    this.cancelStoredSnapshotCheck();
     this.intentionalClose = true;
     this.clearReconnectTimer();
     this.clearPresenceBootstrapTimer();
@@ -421,6 +492,8 @@ export class YjsProvider {
         }
         this.clearReconnectTimer();
         this.clearSyncRetryTimer();
+        this.cancelStoredSnapshotCheck();
+        this.clearDeferredHandoffUpdates();
         this.emptyDocumentInitialized = false;
         this.negotiatedProtocolVersion = null;
         this.protocolDowngraded = false;
@@ -461,6 +534,8 @@ export class YjsProvider {
         this.emitSyncState(false);
         this.clearPresenceBootstrapTimer();
         this.clearSyncRetryTimer();
+        this.cancelStoredSnapshotCheck();
+        this.clearDeferredHandoffUpdates();
         const connectionIssue = this.intentionalClose
           ? null
           : mapCloseEventToConnectionIssue(event.code, event.reason);
@@ -490,7 +565,7 @@ export class YjsProvider {
    * @param data 수신 데이터
    */
   private handleMessage(data: Uint8Array): void {
-    if (data.length === 0) return;
+    if (data.length === 0 || this.handoffRecoveryRequired) return;
 
     const messageType = data[0];
     const payload = data.subarray(1);
@@ -519,7 +594,7 @@ export class YjsProvider {
       }
       case WS_MSG_TYPE.SYNC_STEP1: {
         // 상대방의 state vector 수신 -> diff를 SYNC_STEP2로 응답 (협상 확정 전에는 응답하지 않는다)
-        if (!this.canSendDocument()) break;
+        if (this.options.readOnly || this.options.requiresSnapshot || !this.canSendDocument()) break;
         const stateVector = payload;
         const diff = Y.encodeStateAsUpdate(this.doc, stateVector);
         this.sendMessage(WS_MSG_TYPE.SYNC_STEP2, diff);
@@ -527,6 +602,20 @@ export class YjsProvider {
       }
       case WS_MSG_TYPE.SYNC_STEP2:
       case WS_MSG_TYPE.YJS_UPDATE: {
+        if (this.options.requiresSnapshot) {
+          // Seeded documents start from the server handoff, never a peer state vector response.
+          if (messageType === WS_MSG_TYPE.SYNC_STEP2) break;
+          if (!this.synced) {
+            this.deferredHandoffBytes += data.byteLength;
+            if (this.deferredHandoffBytes > MAX_DEFERRED_HANDOFF_BYTES) {
+              // Retry from a new snapshot instead of keeping an unbounded or incomplete backlog.
+              this.reconnectAfterError(false);
+            } else {
+              this.deferredHandoffUpdates.push(payload);
+            }
+            break;
+          }
+        }
         // diff 또는 update 수신 -> Y.Doc에 적용
         probeMark('snapshot-message', {
           messageType,
@@ -539,6 +628,10 @@ export class YjsProvider {
           kind: messageType === WS_MSG_TYPE.SYNC_STEP2 ? 'sync-step-2' : 'update',
         });
         try {
+          const reference = this.options.requiresSnapshot
+            ? documentRemoteHistory.get(this.doc)
+            : undefined;
+          if (reference) Y.applyUpdate(reference, payload);
           Y.applyUpdate(this.doc, payload, 'remote');
           probeEnd('ydoc-apply', applyStartedAt, { messageType });
         } catch (e) {
@@ -563,6 +656,10 @@ export class YjsProvider {
       case WS_MSG_TYPE.EMPTY_DOCUMENT_INITIALIZED: {
         // 협상이 확정되지 않은 연결(capability 없음·강등)의 빈 문서 확인으로는 편집을 열지 않는다.
         if (!this.canSendDocument()) break;
+        if (this.options.requiresSnapshot) {
+          if (payload.length === 0) this.requireHandoffRecovery();
+          break;
+        }
         if (!this.synced && !this.emptyDocumentInitialized) {
           this.emptyDocumentInitialized = true;
           this.clearSyncRetryTimer();
@@ -574,67 +671,9 @@ export class YjsProvider {
         this.handleAwarenessMessage(payload);
         break;
       }
-      case WS_MSG_TYPE.SNAPSHOT_RESPONSE: {
-        // 서버 스냅샷 수신 -> Y.Doc에 적용
-        probeMark('snapshot-message', {
-          messageType,
-          bytes: payload.byteLength,
-          kind: 'snapshot',
-        });
-        const applyStartedAt = probeBegin('ydoc-apply', {
-          messageType,
-          bytes: payload.byteLength,
-          kind: 'snapshot',
-        });
-        try {
-          Y.applyUpdate(this.doc, payload, 'remote');
-          probeEnd('ydoc-apply', applyStartedAt, { messageType });
-          probeRemoteSnapshotApplied();
-        } catch (e) {
-          probeEnd('ydoc-apply', applyStartedAt, { failed: true, messageType });
-          probeMark('ydoc-apply-error', { messageType });
-          console.error('[YjsProvider] Y.applyUpdate 실패 (snapshot):', e);
-          this.reconnectAfterError();
-          return;
-        }
-        this.openSyncFromServerHandoff();
-        break;
-      }
+      case WS_MSG_TYPE.SNAPSHOT_RESPONSE:
       case WS_MSG_TYPE.SNAPSHOT_RESPONSE_V2: {
-        probeMark('snapshot-message', {
-          messageType,
-          bytes: payload.byteLength,
-          kind: 'snapshot-v2',
-        });
-        const mergeStartedAt = probeBegin('snapshot-merge', { bytes: payload.byteLength });
-        let mergedPayload: Uint8Array;
-        try {
-          mergedPayload = this.mergeSnapshotPayload(payload);
-          probeEnd('snapshot-merge', mergeStartedAt, { mergedBytes: mergedPayload.byteLength });
-        } catch (e) {
-          probeEnd('snapshot-merge', mergeStartedAt, { failed: true });
-          probeMark('ydoc-apply-error', { messageType });
-          console.error('[YjsProvider] Y.applyUpdate 실패 (snapshot v2):', e);
-          this.reconnectAfterError();
-          return;
-        }
-        const applyStartedAt = probeBegin('ydoc-apply', {
-          messageType,
-          bytes: mergedPayload.byteLength,
-          kind: 'snapshot-v2',
-        });
-        try {
-          Y.applyUpdate(this.doc, mergedPayload, 'remote');
-          probeEnd('ydoc-apply', applyStartedAt, { messageType });
-          probeRemoteSnapshotApplied();
-        } catch (e) {
-          probeEnd('ydoc-apply', applyStartedAt, { failed: true, messageType });
-          probeMark('ydoc-apply-error', { messageType });
-          console.error('[YjsProvider] Y.applyUpdate 실패 (snapshot v2):', e);
-          this.reconnectAfterError();
-          return;
-        }
-        this.openSyncFromServerHandoff();
+        this.acceptHandoffSnapshot(messageType, payload);
         break;
       }
       case WS_MSG_TYPE.PRESENCE_SNAPSHOT: {
@@ -669,8 +708,9 @@ export class YjsProvider {
    * 자신의 state vector를 SYNC_STEP1로 전송하여 상대방에게 diff를 요청한다.
    */
   private requestSync(): void {
-    const stateVector = Y.encodeStateVector(this.doc);
-    this.sendMessage(WS_MSG_TYPE.SYNC_STEP1, stateVector);
+    if (!this.options.requiresSnapshot) {
+      this.sendMessage(WS_MSG_TYPE.SYNC_STEP1, Y.encodeStateVector(this.doc));
+    }
 
     // Awareness 상태도 전송
     if (this.localAwareness) {
@@ -740,7 +780,11 @@ export class YjsProvider {
    * 한 번 전송하는 편이 초기 연결/재연결 경계에서 더 안전하다.
    */
   private flushPendingLocalState(): void {
-    if (!this.hasPendingLocalStatePush || !this.canSendDocument()) {
+    if (
+      !this.hasPendingLocalStatePush ||
+      !this.canSendDocument() ||
+      (this.options.requiresSnapshot && !this.synced)
+    ) {
       return;
     }
     this.hasPendingLocalStatePush = false;
@@ -802,10 +846,14 @@ export class YjsProvider {
       const length = view.getInt32(offset, false);
       offset += 4;
       if (length <= 0 || offset + length > payload.length) {
+        if (this.options.requiresSnapshot) throw new Error('Incomplete document snapshot update');
         break;
       }
       updates.push(payload.slice(offset, offset + length));
       offset += length;
+    }
+    if (this.options.requiresSnapshot && (offset !== payload.length || !updates.length)) {
+      throw new Error('Incomplete document snapshot envelope');
     }
     return updates;
   }
@@ -989,16 +1037,21 @@ export class YjsProvider {
 
   /**
    * Y.applyUpdate 실패 등 심각한 오류 시 WebSocket을 닫고 재연결을 시도한다.
+   *
+   * @param retryAutomatically 자동 재연결을 예약할지 여부
    */
-  private reconnectAfterError(): void {
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
+  private reconnectAfterError(retryAutomatically = true): void {
+    this.cancelStoredSnapshotCheck();
+    const socket = this.ws;
+    this.ws = null;
+    socket?.close();
     this.emitSyncState(false);
     this.clearPresenceBootstrapTimer();
+    this.clearSyncRetryTimer();
+    this.clearDeferredHandoffUpdates();
     this.emitConnectionStatus('disconnected');
-    this.scheduleReconnect();
+    if (retryAutomatically) this.scheduleReconnect();
+    else this.clearReconnectTimer();
   }
 
   /**
@@ -1058,6 +1111,174 @@ export class YjsProvider {
     }
     this.emitSyncState(true);
     this.clearSyncRetryTimer();
+    if (this.options.requiresSnapshot) this.flushPendingLocalState();
+  }
+
+  /** Check storage independently of the handoff, which may come from a still-active room. */
+  private acceptHandoffSnapshot(messageType: number, payload: Uint8Array): void {
+    if (
+      this.options.requiresSnapshot &&
+      (!this.canSendDocument() || this.synced || this.storedSnapshotCheck)
+    ) {
+      return;
+    }
+    const check = this.options.checkStoredSnapshot;
+    if (!this.options.requiresSnapshot || !check) {
+      this.applyHandoff(messageType, payload);
+      return;
+    }
+
+    const controller = new AbortController();
+    this.storedSnapshotCheck = controller;
+    void check(controller.signal).then(
+      (available) => {
+        if (controller.signal.aborted) return;
+        this.storedSnapshotCheck = null;
+        if (this.ws?.readyState !== WebSocket.OPEN) return;
+        if (!available) {
+          this.requireHandoffRecovery();
+          return;
+        }
+        this.applyHandoff(messageType, payload);
+      },
+      () => {
+        if (!controller.signal.aborted) this.storedSnapshotCheck = null;
+        // Keep the edit gate closed. The regular handoff retry also retries this check.
+      },
+    );
+  }
+
+  /** Release the snapshot check when its socket or handoff is discarded. */
+  private cancelStoredSnapshotCheck(): void {
+    this.storedSnapshotCheck?.abort();
+    this.storedSnapshotCheck = null;
+  }
+
+  /** Decode and apply the requested handoff format after its connection is ready. */
+  private applyHandoff(messageType: number, payload: Uint8Array): void {
+    if (messageType === WS_MSG_TYPE.SNAPSHOT_RESPONSE) {
+      probeMark('snapshot-message', {
+        messageType,
+        bytes: payload.byteLength,
+        kind: 'snapshot',
+      });
+      const applyStartedAt = probeBegin('ydoc-apply', {
+        messageType,
+        bytes: payload.byteLength,
+        kind: 'snapshot',
+      });
+      try {
+        if (!this.applyHandoffSnapshot(payload)) {
+          probeEnd('ydoc-apply', applyStartedAt, { recoveryRequired: true, messageType });
+          return;
+        }
+        probeEnd('ydoc-apply', applyStartedAt, { messageType });
+        probeRemoteSnapshotApplied();
+      } catch (e) {
+        probeEnd('ydoc-apply', applyStartedAt, { failed: true, messageType });
+        probeMark('ydoc-apply-error', { messageType });
+        console.error('[YjsProvider] Y.applyUpdate 실패 (snapshot):', e);
+        if (this.options.requiresSnapshot) this.requireHandoffRecovery();
+        else this.reconnectAfterError();
+        return;
+      }
+      this.openSyncFromServerHandoff();
+      return;
+    }
+
+    probeMark('snapshot-message', {
+      messageType,
+      bytes: payload.byteLength,
+      kind: 'snapshot-v2',
+    });
+    const mergeStartedAt = probeBegin('snapshot-merge', { bytes: payload.byteLength });
+    let mergedPayload: Uint8Array;
+    try {
+      mergedPayload = this.mergeSnapshotPayload(payload);
+      probeEnd('snapshot-merge', mergeStartedAt, { mergedBytes: mergedPayload.byteLength });
+    } catch (e) {
+      probeEnd('snapshot-merge', mergeStartedAt, { failed: true });
+      probeMark('ydoc-apply-error', { messageType });
+      console.error('[YjsProvider] Y.applyUpdate 실패 (snapshot v2):', e);
+      if (this.options.requiresSnapshot) this.requireHandoffRecovery();
+      else this.reconnectAfterError();
+      return;
+    }
+    const applyStartedAt = probeBegin('ydoc-apply', {
+      messageType,
+      bytes: mergedPayload.byteLength,
+      kind: 'snapshot-v2',
+    });
+    try {
+      if (!this.applyHandoffSnapshot(mergedPayload)) {
+        probeEnd('ydoc-apply', applyStartedAt, { recoveryRequired: true, messageType });
+        return;
+      }
+      probeEnd('ydoc-apply', applyStartedAt, { messageType });
+      probeRemoteSnapshotApplied();
+    } catch (e) {
+      probeEnd('ydoc-apply', applyStartedAt, { failed: true, messageType });
+      probeMark('ydoc-apply-error', { messageType });
+      console.error('[YjsProvider] Y.applyUpdate 실패 (snapshot v2):', e);
+      if (this.options.requiresSnapshot) this.requireHandoffRecovery();
+      else this.reconnectAfterError();
+      return;
+    }
+    this.openSyncFromServerHandoff();
+  }
+
+  /** Verify a document handoff without exposing unverified bytes to the open Y.Doc. */
+  private applyHandoffSnapshot(snapshot: Uint8Array): boolean {
+    const deferred = this.deferredHandoffUpdates;
+    this.clearDeferredHandoffUpdates();
+    if (!this.options.requiresSnapshot) {
+      Y.applyUpdate(this.doc, snapshot, 'remote');
+      return true;
+    }
+
+    const previous = documentRemoteHistory.get(this.doc);
+    const candidate = new Y.Doc();
+    let accepted = false;
+    try {
+      Y.applyUpdate(candidate, snapshot);
+      if (
+        !isCompleteHistory(candidate) ||
+        (previous &&
+          ((!previous.store.clients.size &&
+            (this.doc.store.clients.size > 0 || !isCompleteHistory(this.doc))) ||
+            !continuesRemoteHistory(previous, candidate, snapshot)))
+      ) {
+        this.requireHandoffRecovery();
+        return false;
+      }
+
+      // The snapshot alone must establish continuity before applying concurrent broadcasts.
+      const update = deferred.length ? Y.mergeUpdates([snapshot, ...deferred]) : snapshot;
+      for (const remote of deferred) Y.applyUpdate(candidate, remote);
+      Y.applyUpdate(this.doc, update, 'remote');
+      documentRemoteHistory.set(this.doc, candidate);
+      accepted = true;
+      previous?.destroy();
+      return true;
+    } finally {
+      if (!accepted) candidate.destroy();
+    }
+  }
+
+  /** Abandon updates from the socket whose handoff is no longer pending. */
+  private clearDeferredHandoffUpdates(): void {
+    this.deferredHandoffUpdates = [];
+    this.deferredHandoffBytes = 0;
+  }
+
+  /** Stop this provider from applying or sending document state after an unverified handoff. */
+  private requireHandoffRecovery(): void {
+    this.handoffRecoveryRequired = true;
+    this.cancelStoredSnapshotCheck();
+    this.clearSyncRetryTimer();
+    this.clearDeferredHandoffUpdates();
+    this.emitSyncState(false);
+    this.onHandoffRecoveryRequired?.();
   }
 
   /**
@@ -1067,6 +1288,7 @@ export class YjsProvider {
    * @returns 송신 가능 여부
    */
   private canSendDocument(): boolean {
+    if (this.handoffRecoveryRequired) return false;
     if (this.requestedProtocolVersion() < MIN_HANDOFF_PROTOCOL_VERSION) return true;
     return this.negotiatedProtocolVersion !== null && !this.protocolDowngraded;
   }
@@ -1076,6 +1298,7 @@ export class YjsProvider {
    * 사용자가 "다시 연결"을 눌러 새 provider로만 다시 시도한다.
    */
   private blockForServerProtocol(): void {
+    this.cancelStoredSnapshotCheck();
     this.intentionalClose = true;
     this.clearReconnectTimer();
     this.clearPresenceBootstrapTimer();
@@ -1131,6 +1354,7 @@ export class YjsProvider {
    * @param encodedState Y.encodeStateAsUpdate()로 사전 인코딩된 바이트 배열
    */
   requestCompaction(encodedState: Uint8Array): void {
+    if (this.options.requiresSnapshot && (!this.synced || this.options.readOnly)) return;
     this.sendMessage(WS_MSG_TYPE.COMPACTED_SNAPSHOT, encodedState);
   }
 
